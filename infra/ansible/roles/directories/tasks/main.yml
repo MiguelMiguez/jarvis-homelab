@@ -1,0 +1,44 @@
+---
+- name: Ensure JARVIS root directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ directories_owner }}"
+    group: "{{ directories_owner }}"
+    mode: "0750"
+  loop:
+    - "{{ directories_jarvis_root }}"
+    - "{{ directories_jarvis_root }}/compose"
+
+- name: Check whether appdata is a mount point (read-only)
+  ansible.builtin.command: mountpoint -q {{ directories_appdata_root }}
+  register: directories_appdata_mount
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Assert appdata volume is mounted
+  ansible.builtin.assert:
+    that:
+      - directories_appdata_mount.rc == 0
+    fail_msg: >-
+      {{ directories_appdata_root }} is not a mount point. Expected the lv-appdata LVM volume
+      (hardware-inventory.md). Nothing was created.
+    quiet: true
+  when: directories_appdata_require_mount | bool
+
+- name: Ensure appdata service directories exist
+  ansible.builtin.file:
+    path: "{{ directories_appdata_root }}/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ directories_appdata_services }}"
+
+- name: Create data directories only on verified disks
+  ansible.builtin.include_tasks: storage_tree.yml
+  loop: "{{ directories_storage_trees }}"
+  loop_control:
+    loop_var: directories_tree
+    label: "{{ directories_tree.mount_point }}"

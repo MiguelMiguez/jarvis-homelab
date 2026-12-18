@@ -9,9 +9,9 @@ sin acoplar el código a un SDK ni filtrar datos del hogar.
 
 ## Decisión
 - Puerto `LlmProvider` en el módulo `llm` con adaptadores: `ollama` (MVP),
-  `openai-compatible` y `anthropic` (Fase 5).
+  **`gemini`** (Gemini API vía SDK `@google/genai` o endpoint OpenAI-compatible; API key independiente de la suscripción Gemini Pro), `openai-compatible` y `anthropic` (Fase 5).
 - `LlmRouter` decide por: preferencia del usuario → sensibilidad del contexto → disponibilidad → presupuesto.
-- Contexto sensible (domótica, cámaras, documentos personales, auditoría) ⇒ **solo local**.
+- Contexto sensible (domótica, webcam/cámaras, documentos personales, auditoría) ⇒ **solo local** (visión 100 % local).
 - Cloud **deshabilitado por defecto**; claves en `.env` del backend; límite de gasto mensual.
 - Ollama: un modelo cargado (`OLLAMA_MAX_LOADED_MODELS=1`), `KEEP_ALIVE` corto, modelos en `/srv/fast`.
 - Modelos objetivo: 7–8B cuantizados Q4/Q5 que entren completos en VRAM. Elección final

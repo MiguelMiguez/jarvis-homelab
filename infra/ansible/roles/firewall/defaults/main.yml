@@ -1,0 +1,15 @@
+---
+# Private LAN subnet allowed to reach SSH (rescue access if Tailscale fails).
+firewall_lan_subnet: 192.168.1.0/24
+
+firewall_tailscale_interface: tailscale0
+# docs/architecture/network-architecture.md section 4: 22, 443 (JARVIS), 8443 (HA), 8444 (ntfy)
+firewall_tailscale_tcp_ports: [22]
+
+# Explicit LAN exceptions (future: 8096 Jellyfin, 445 Samba). Each needs documentation.
+firewall_lan_tcp_ports: []
+
+# Optional inbound UDP 41641 for direct WireGuard paths. Tailscale works without it (DERP).
+firewall_tailscale_direct_udp: false
+
+firewall_logging: low

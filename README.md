@@ -3,9 +3,9 @@
 Servidor doméstico autoadministrado con IA local, automatizaciones, servicios de red,
 almacenamiento y domótica, operado a través de un asistente llamado **JARVIS**.
 
-> **Estado del proyecto: diseño.** Todavía no hay código de aplicación, playbooks ni
-> archivos Compose. Este repositorio contiene únicamente la arquitectura y las decisiones
-> iniciales. Nada de lo descrito fue instalado ni probado aún.
+> **Estado del proyecto: diseño.** Todavía no hay código de aplicación ni archivos Compose.
+> Existe la configuración de Ansible del host (`infra/ansible`), validada solo de forma
+> estática. Nada fue instalado en el servidor aún.
 
 ## Qué es
 
@@ -58,7 +58,8 @@ jarvis-homelab/
 └── docs/
 ```
 
-Solo existe `docs/` por ahora. El resto se crea en las fases indicadas en el
+Existen `docs/` e `infra/ansible/` ([README](./infra/ansible/README.md); validado solo de
+forma estática, no aplicado aún a un host). El resto se crea en las fases indicadas en el
 [roadmap](./docs/roadmap.md).
 
 ## Principios

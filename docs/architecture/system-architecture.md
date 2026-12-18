@@ -56,6 +56,8 @@ flowchart TB
     end
     subgraph media[stack: media - futuro]
       JF[Jellyfin]
+    end
+    subgraph cameras[stack: cameras - futuro]
       FR[Frigate]
     end
   end
@@ -86,7 +88,11 @@ flowchart TB
 | `ai` | `ollama`, `whisper`, `piper` | Comparten GPU; se reinician juntos sin tocar el core |
 | `home` | `homeassistant` | Debe seguir funcionando aunque JARVIS falle |
 | `notify` | `ntfy` | Independiente: avisa incluso si `core` está caído |
-| `media` (futuro) | `jellyfin`, `frigate` | Carga pesada de disco/GPU, aislable |
+| `media` (futuro) | `jellyfin` | Carga pesada de disco/GPU, aislable |
+| `cameras` (futuro) | `frigate` | Compite por VRAM/CPU; se habilita solo con cámaras compradas |
+
+Implementación, profiles, redes y volúmenes: [`infra/compose/README.md`](../../infra/compose/README.md).
+Ningún servicio arranca sin profile explícito.
 
 El frontend React se compila a estáticos y lo sirve Caddy directamente (sin contenedor
 Node en ejecución). Mismo origen para web y `/api` → sin CORS.

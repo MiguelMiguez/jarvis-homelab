@@ -1,0 +1,31 @@
+---
+# ADR-0004: this role NEVER formats, partitions, wipes or deletes.
+# Disks are prepared by hand (docs/deployment-plan.md, stage 2). This role verifies them.
+
+# Authorization for NON-destructive changes (fstab entry by UUID, mount, empty mount
+# point creation, chattr +i on the unmounted mount point). Disabled by default.
+# Enabling it also requires: -e storage_confirm_host=<inventory_hostname>
+storage_allow_changes: false
+storage_confirm_host: ""
+
+# Each disk is identified by stable references and all of them must match:
+#   model + serial (hardware), by_id (/dev/disk/by-id name of the WHOLE disk),
+#   uuid + label + fstype (filesystem on a partition of THAT disk).
+# Example:
+# - name: data
+#   label: JARVIS_DATA
+#   mount_point: /srv/data
+#   model: "WDC WD10EZEX-00BN5A0"
+#   serial: "WD-WCC3F0000000"
+#   by_id: "ata-WDC_WD10EZEX-00BN5A0_WD-WCC3F0000000"
+#   uuid: "0b1c2d3e-...."
+#   fstype: ext4
+#   required: true
+storage_disks: []
+
+storage_mount_options: defaults,nofail,x-systemd.device-timeout=10s
+storage_sentinel_filename: .jarvis-disk-id
+storage_immutable_mountpoints: true
+
+# Fail when a disk is healthy but not mounted / not in fstab (otherwise only report).
+storage_fail_on_pending: false

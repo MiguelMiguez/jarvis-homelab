@@ -1,0 +1,378 @@
+# Stacks Docker Compose de JARVIS
+
+> Estado: **implementado y validado de forma estática + pruebas de arranque en desarrollo**.
+> **No** se desplegó en el servidor real. La GPU no se probó (ver [VALIDATION.md](./VALIDATION.md)).
+> Arquitectura: [system-architecture](../../docs/architecture/system-architecture.md),
+> [network-architecture](../../docs/architecture/network-architecture.md),
+> [ADR-0002](../../docs/decisions/0002-bare-metal-ubuntu-docker-compose.md),
+> [ADR-0005](../../docs/decisions/0005-network-access-tailscale-caddy.md).
+
+## 1. Alcance
+
+| Stack | Servicios | Profiles | Fase del roadmap | ADR |
+|---|---|---|---|---|
+| [`core`](./core/compose.yaml) | `postgres`, `api`, `docker-socket-proxy` | `db`, `app`, `panel` | 4 (db/app), 7 (panel) | 0006, 0010, 0013 |
+| [`ai`](./ai/compose.yaml) | `ollama`, `whisper`, `piper` | `llm`, `voice` | 3 (llm), 6 (voice) | 0007, 0008 |
+| [`home`](./home/compose.yaml) | `homeassistant` | `home` | 6 | 0009 |
+| [`notify`](./notify/compose.yaml) | `ntfy` | `notify` | 7 | 0012 |
+| [`media`](./media/compose.yaml) | `jellyfin` | `jellyfin` | 9 | 0018 |
+| [`cameras`](./cameras/compose.yaml) | `frigate` | `frigate` | 10 | 0015 |
+
+**Fuera de alcance:** no hay compose para estos servicios hasta que su ADR pase a *Aceptada*.
+
+| Servicio | Stack previsto | ADR (Propuesta) |
+|---|---|---|
+| Mosquitto (MQTT) | `home` | [0019](../../docs/decisions/0019-mqtt-broker-mosquitto.md) |
+| n8n | `workflows` | [0020](../../docs/decisions/0020-workflow-automation-n8n.md) |
+| AdGuard Home | `network` | [0021](../../docs/decisions/0021-dns-adblocker-adguard-home.md) |
+| Open WebUI | `ai` (profile opcional) | [0022](../../docs/decisions/0022-auxiliary-llm-ui-open-webui.md) |
+
+**Frontend:** no es un contenedor en producción. `apps/web` se compila a estáticos y los
+sirve **Caddy en el host**, con el mismo origen que `/api` y sin CORS. Solo en desarrollo hay un
+contenedor con el servidor de Vite (`core/compose.dev.yaml`).
+
+## 2. Estructura
+
+```text
+infra/compose/
+├── README.md            # este documento
+├── VALIDATION.md        # resultados de validación
+├── .gitignore           # ignora .env reales
+├── .gitattributes       # finales de línea LF
+├── .yamllint
+└── <stack>/
+    ├── compose.yaml      # producción (lo copia Ansible deploy.yml a /opt/jarvis/compose/<stack>/)
+    ├── compose.dev.yaml  # override de desarrollo (NO se copia al servidor)
+    └── .env.example      # variables documentadas, sin valores secretos
+```
+
+## 3. Principios aplicados
+
+| Requisito | Implementación |
+|---|---|
+| Nada se despliega por defecto | **Todos** los servicios tienen `profiles`. `docker compose up -d` sin profile no levanta nada. Para fijar qué arranca en cada servidor se usa `COMPOSE_PROFILES` en el `.env`. |
+| Imágenes fijadas | Tag de versión exacto verificado en el registry (nunca `latest`). `jarvis/api` usa `JARVIS_API_TAG` obligatorio. |
+| Puertos | Solo `127.0.0.1:<puerto>`. Caddy (host) es el único borde. Postgres y socket-proxy **no** publican puertos. |
+| Redes privadas | Red `internal` por stack para bases de datos y el proxy. Redes compartidas `internal` entre stacks (§4). |
+| Privilegios | Sin `privileged`. `no-new-privileges` en todos. `cap_drop: [ALL]` donde la imagen lo permite y caps mínimas explícitas donde el init las necesita (§6). |
+| Secretos | Variables `${VAR:?}` obligatorias en `.env` (0600, renderizado desde Ansible Vault). `.env` ignorado por git. |
+| Persistencia | Bind mounts explícitos a `/srv/*` (rutas de [ADR-0003](../../docs/decisions/0003-disk-layout-and-storage-roles.md)). Sin volúmenes anónimos en producción. |
+| Restart | `unless-stopped` en producción (respeta un `stop` manual tras reiniciar el host); `"no"` en desarrollo. |
+| Healthchecks | Todos los servicios. Comandos verificados en la imagen (§9). |
+| Recursos | `mem_limit` en todos; `cpus` en los servicios que transcodifican o hacen inferencia en CPU. |
+| Logs | `json-file` 10 MB × 3 por contenedor (igual que `daemon.json` del rol Ansible `docker`). |
+| GPU | Reserva de dispositivo NVIDIA de Compose (`deploy.resources.reservations.devices`). **Pendiente de verificar en el host** (§7). |
+
+## 4. Redes
+
+```mermaid
+flowchart LR
+  subgraph core
+    PG[(postgres)]
+    API[api]
+    DSP[docker-socket-proxy]
+  end
+  subgraph ai
+    OLL[ollama]
+    WH[whisper]
+    PI[piper]
+  end
+  subgraph notify
+    NT[ntfy]
+  end
+  HA[homeassistant<br/>network_mode: host]
+  CADDY[Caddy - host]
+
+  API -- core_db internal --- PG
+  API -- core_docker-api internal --- DSP
+  API -- jarvis-ai internal --- OLL & WH & PI
+  API -- jarvis-notify internal --- NT
+  HA -- 127.0.0.1:11434/10300/10200 --> OLL & WH & PI
+  API -- host.docker.internal:8123 --> HA
+  CADDY -- 127.0.0.1 --> API & NT & HA
+```
+
+| Red | Tipo | Miembros | Motivo |
+|---|---|---|---|
+| `jarvis-core_db` | internal | postgres, api | Postgres sin salida a Internet ni puerto publicado |
+| `jarvis-core_docker-api` | internal | docker-socket-proxy, api | API Docker de solo lectura |
+| `jarvis-<stack>_default` | bridge | servicios que publican en loopback o descargan (modelos, metadatos) | Docker no publica puertos de contenedores conectados solo a redes `internal` |
+| `jarvis-ai` | **externa**, internal | api, ollama, whisper, piper | Comunicación entre stacks |
+| `jarvis-notify` | **externa**, internal | api, ntfy | Comunicación entre stacks |
+
+### Redes compartidas (una sola vez por host)
+
+Son externas para que cada stack se pueda iniciar, detener o actualizar sin depender de otro.
+En el servidor las crea Ansible (`deploy.yml`). En desarrollo, a mano:
+
+```bash
+docker network create --internal jarvis-ai
+docker network create --internal jarvis-notify
+```
+
+**Home Assistant → API**: la API llega a HA por `host.docker.internal:8123` (gateway del host).
+UFW tiene `deny incoming`, así que en la Fase 6 hará falta una regla que permita la subred de
+`jarvis-core_default` hacia el puerto 8123 del host. Queda **pendiente**: la subred la asigna
+Docker y se debe leer en el servidor (`docker network inspect jarvis-core_default`).
+
+## 5. Almacenamiento
+
+Las rutas salen de [ADR-0003](../../docs/decisions/0003-disk-layout-and-storage-roles.md) y del
+[plan de despliegue](../../docs/deployment-plan.md#0-convenciones-del-host). Los directorios los
+crea el rol Ansible `directories` (`root:root 0755`), y solo sobre discos montados con centinela
+verificado.
+
+| Ruta en el host | Disco | Contenedor → ruta | Contenido | Clase | Backup (restic) |
+|---|---|---|---|---|---|
+| `/srv/appdata/postgres` | M.2 | postgres → `/var/lib/postgresql/data` | Base de datos JARVIS | Crítico | Sí, vía `pg_dump -Fc` (no el directorio en caliente) |
+| `/srv/appdata/homeassistant` | M.2 | homeassistant → `/config` | Config, tokens, historial de HA | Crítico | Sí |
+| `/srv/appdata/ntfy` | M.2 | ntfy → `/var/lib/ntfy` | Usuarios, tokens, caché de mensajes | Crítico | Sí |
+| `/srv/appdata/jellyfin` | M.2 | jellyfin → `/config` | Usuarios, biblioteca indexada, metadatos | Importante | Sí |
+| `/srv/appdata/frigate` | M.2 | frigate → `/config` | `config.yaml` + base SQLite de eventos | Importante | Sí |
+| `/srv/fast/ollama` | SSD | ollama → `/root/.ollama` | Modelos LLM | Reproducible | No (re-descargar) |
+| `/srv/fast/whisper` | SSD | whisper → `/config` | Modelos STT | Reproducible | No |
+| `/srv/fast/piper` | SSD | piper → `/data` | Voces TTS | Reproducible | No |
+| `/srv/fast/jellyfin-cache` | SSD | jellyfin → `/cache` | Caché de transcodificación e imágenes | Reproducible | No |
+| `/srv/data/media` | HDD 1 TB | jellyfin → `/media` (**ro**) | Biblioteca multimedia | Re-obtenible | No |
+| `/srv/data/frigate` | HDD 1 TB | frigate → `/media/frigate` | Grabaciones y snapshots | Privado, con retención | No (no entra en el disco de backup) |
+| `/var/run/docker.sock` | — | docker-socket-proxy (**ro**) | API Docker | — | — |
+| tmpfs | RAM | frigate → `/tmp/cache` | Segmentos de grabación en curso | Volátil | — |
+
+`/opt/jarvis/compose/<stack>/{compose.yaml,.env}` (M.2) entra en el backup diario
+([ADR-0011](../../docs/decisions/0011-backups-restic.md)).
+
+## 6. Privilegios por servicio
+
+| Servicio | Usuario | Capabilities | Otros | Justificación |
+|---|---|---|---|---|
+| postgres | root → `postgres` (gosu) | `ALL` − + `CHOWN DAC_OVERRIDE FOWNER SETGID SETUID` | sin red externa | El entrypoint hace chown de `PGDATA` y baja de privilegios |
+| api | definido por la imagen (Fase 4) | `ALL` − | `read_only`, tmpfs `/tmp` | Proceso Node sin necesidades especiales |
+| docker-socket-proxy | root | por defecto de Docker | `read_only`, socket `:ro`, `POST=0` | HAProxy necesita leer el socket (root:docker) |
+| ollama | root | `ALL` − | — | Escribe en un bind mount de root; no necesita caps |
+| whisper | root → `PUID` (s6) | `ALL` − + `CHOWN DAC_OVERRIDE FOWNER SETGID SETUID` | — | El init s6 de linuxserver hace chown de `/config` y baja a `PUID` |
+| piper | root | `ALL` − | — | — |
+| homeassistant | root | por defecto de Docker | `network_mode: host` | Descubrimiento mDNS/SSDP; integraciones DHCP/ping usan `NET_RAW` |
+| ntfy | root | `ALL` − | `read_only` | — |
+| jellyfin | root | `ALL` − | biblioteca `:ro` | — |
+| frigate | root (s6) | por defecto de Docker | sin `privileged` | El ejemplo oficial marca `privileged` como "puede no ser necesario". La GPU entra por reserva NVIDIA; las cámaras IP no necesitan dispositivos del host |
+
+## 7. GPU (RTX 2060 12 GB) — supuestos y verificaciones pendientes
+
+- Mecanismo: `deploy.resources.reservations.devices` (`driver: nvidia`, `count: 1`,
+  `capabilities: [gpu]`), la sintaxis documentada por Docker para el NVIDIA Container Toolkit.
+  El toolkit lo instala el rol Ansible `nvidia` (driver todavía `CHANGEME`).
+- Imágenes con soporte NVIDIA según su documentación: `ollama/ollama`, `linuxserver/faster-whisper`
+  (tag `gpu` = Turing en adelante; `gpu-legacy` = pre-Turing), `jellyfin/jellyfin` (variables
+  `NVIDIA_*` en la imagen) y `frigate:*-tensorrt` (build oficial amd64 para NVIDIA).
+- **No verificado**: nada de esto se ejecutó con GPU. Criterio de salida de la Fase 1:
+  `nvidia-smi` dentro de un contenedor. Después, en cada stack: `docker compose exec <svc> nvidia-smi`
+  y `nvidia-smi` en el host mientras el servicio trabaja.
+- La aceleración de Jellyfin (NVENC/NVDEC) y el detector de Frigate se activan desde **su propia
+  configuración**. El compose solo expone la GPU.
+
+## 8. Recursos y combinaciones recomendadas
+
+Límites por defecto. Se configuran por `.env` y los consumos son estimados (system-architecture §5).
+
+| Servicio | `mem_limit` | `cpus` | VRAM estimada |
+|---|---|---|---|
+| postgres | 1g | — | — |
+| api | 512m | — | — |
+| docker-socket-proxy | 64m | — | — |
+| ollama | 4g | — | 5–6,5 GB (7–8B Q4) |
+| whisper | 1536m | — | 1–2 GB |
+| piper | 512m | 2 | — |
+| homeassistant | 1g | — | — |
+| ntfy | 128m | — | — |
+| jellyfin | 1536m | 2 | ~0,3 GB/stream |
+| frigate | 3g (incluye tmpfs de 1 GB) | 2 | ~1 GB |
+
+| Escenario | Profiles | RAM máx. (límites) |
+|---|---|---|
+| Fase 3 — benchmark | `ai: llm` | 4 GB |
+| MVP (Fase 4–5) | `core: app` + `ai: llm` | ~5,5 GB |
+| Hogar + voz (Fase 6–7) | `core: app,panel` + `ai: llm,voice` + `home` + `notify` | ~8,7 GB |
+| + multimedia | lo anterior + `jellyfin` | ~10,2 GB |
+| + cámaras | lo anterior + `frigate` | ~13,2 GB → **no recomendado** con 16 GB (SO + Caddy + caché de página). Con Frigate activo, detener `media` o usar un LLM más chico |
+
+Gaming Mode ([ADR-0017](../../docs/decisions/0017-gaming-mode-and-tv-output.md)) libera la VRAM
+deteniendo `ai`, `media` y `cameras` (`docker compose stop`).
+
+## 9. Operación
+
+### 9.1 Producción (servidor)
+
+Ansible copia `compose.yaml` y renderiza `.env` en `/opt/jarvis/compose/<stack>/`.
+Levantar es **manual y por fase** ([ADR-0016](../../docs/decisions/0016-ansible-host-config-secrets.md)).
+
+```bash
+S=/opt/jarvis/compose/<stack>
+sudo docker compose --project-directory $S config --quiet          # validar
+sudo docker compose --project-directory $S --profile <p> up -d     # iniciar profile(s)
+sudo docker compose --project-directory $S ps                      # estado y health
+sudo docker compose --project-directory $S --profile <p> stop      # detener (conserva contenedores)
+sudo docker compose --project-directory $S --profile <p> down      # detener y quitar contenedores (los datos en /srv quedan)
+sudo docker compose --project-directory $S logs -f <servicio>
+```
+
+Para que los profiles de un stack arranquen sin pasarlos a mano, definí `COMPOSE_PROFILES` en
+`vault_deploy_stack_env.<stack>` (por ejemplo `COMPOSE_PROFILES: app`).
+
+**Nunca** usar `down -v`, `docker volume prune` ni `docker system prune --volumes` (CLAUDE.md).
+
+### 9.2 Actualización (todos los stacks)
+
+1. Leer el changelog de la versión nueva (breaking changes, migraciones).
+2. Respaldar antes: `core` → `pg_dump`; `home` → backup propio de HA; resto → backup restic al día.
+3. Cambiar el tag fijado en `infra/compose/<stack>/compose.yaml` (en git, con commit).
+4. `ansible-playbook -i <inv> playbooks/deploy.yml --check --diff` y después sin `--check`.
+5. En el servidor:
+   ```bash
+   sudo docker compose --project-directory $S --profile <p> pull
+   sudo docker compose --project-directory $S --profile <p> up -d
+   sudo docker compose --project-directory $S ps        # esperar (healthy)
+   ```
+6. **Rollback:** revertir el tag en git, `deploy.yml`, `up -d`. Si la versión nueva migró datos
+   (Postgres mayor, HA, Jellyfin, Frigate), restaurar los datos previos (§10).
+
+PostgreSQL de **versión mayor** (17 → 18+): nunca cambiar el tag directamente. Hacer dump,
+levantar una instancia nueva vacía y restaurar. Además, la imagen 18+ cambió la ruta de `PGDATA`.
+
+### 9.3 Desarrollo
+
+Requisitos: Docker Desktop (backend WSL2) o Docker Engine. Repo clonado en el filesystem de WSL2
+para que los bind mounts del monorepo tengan buen rendimiento.
+
+```bash
+cd infra/compose/<stack>
+cp .env.example .env            # completar las variables obligatorias con valores de desarrollo
+docker network create --internal jarvis-ai      # una vez
+docker network create --internal jarvis-notify  # una vez
+docker compose -f compose.yaml -f compose.dev.yaml --profile <p> up
+```
+
+Diferencias de `compose.dev.yaml` con producción:
+
+| Aspecto | Producción | Desarrollo |
+|---|---|---|
+| Datos | bind mounts a `/srv/*` | volúmenes con nombre (`<svc>-dev`) |
+| GPU | reservada | sin GPU (`deploy: !reset {}`); whisper y frigate usan su build CPU |
+| api / web | imagen `jarvis/api:<tag>`; web servida por Caddy | Node 24 con el monorepo montado, `start:dev` y Vite en `127.0.0.1:5173` |
+| Postgres | sin puertos | `127.0.0.1:${DEV_POSTGRES_PORT}` |
+| Home Assistant | `network_mode: host` | bridge + `127.0.0.1:8123` (sin descubrimiento) |
+| Restart | `unless-stopped` | `"no"` |
+
+## 10. Stacks
+
+### core
+
+- **Qué hace:** API NestJS de JARVIS (`api`), su base de datos (`postgres`) y el acceso de solo
+  lectura a la API Docker para el panel del homelab (`docker-socket-proxy`, `CONTAINERS=1`,
+  `INFO=1`, `POST=0`).
+- **Dependencias:** redes externas `jarvis-ai` y `jarvis-notify` creadas. La imagen
+  `jarvis/api:<JARVIS_API_TAG>` se construye en la Fase 4 (todavía no existe `apps/api`).
+  Contrato de la imagen: escucha en `:3000` y responde `GET /api/health` con 2xx sin autenticación.
+  Ollama, ntfy y HA son **opcionales** en tiempo de ejecución: la API debe degradar si no están.
+- **Iniciar:** `--profile db` (solo Postgres, paso 1 del plan) → `--profile app` (Postgres + API)
+  → `--profile panel` (Fase 7).
+- **Detener:** `--profile app --profile panel stop`.
+- **Actualizar:** §9.2. Siempre `pg_dump` antes.
+- **Recuperar datos:**
+  ```bash
+  # 1) Restaurar el dump desde restic a un directorio temporal
+  sudo restic -r /srv/backup/restic restore latest --include /srv/backup/dumps --target /tmp/restore
+  # 2) Postgres vacío y sano
+  sudo docker compose --project-directory $S --profile db up -d
+  # 3) Restaurar (formato custom, ADR-0011)
+  sudo docker compose --project-directory $S exec -T postgres \
+    pg_restore -U jarvis -d jarvis --clean --if-exists < /tmp/restore/<ruta>/<dump>.dump
+  ```
+  La ruta de los dumps la define el timer `jarvis-pgdump` (Fase 2, pendiente). Ajustar `--include`.
+
+### ai
+
+- **Qué hace:** inferencia LLM local (`ollama`, `OLLAMA_MAX_LOADED_MODELS=1`,
+  `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_KEEP_ALIVE` corto), STT (`whisper`, Wyoming, GPU) y TTS
+  (`piper`, Wyoming, CPU), compartidos por JARVIS y Home Assistant.
+- **Dependencias:** driver NVIDIA + NVIDIA Container Toolkit (rol `nvidia`), `/srv/fast` montado,
+  red `jarvis-ai`, salida a Internet para la **primera** descarga de modelos (ollama.com, Hugging Face).
+- **Iniciar:** `--profile llm` (Fase 3); `--profile voice` (Fase 6).
+  Descargar un modelo: `sudo docker compose --project-directory $S exec ollama ollama pull <modelo>`.
+- **Detener:** `--profile llm --profile voice stop` (libera toda la VRAM).
+- **Actualizar:** §9.2. Los modelos se conservan en `/srv/fast`.
+- **Recuperar datos:** no hay backup. Si se pierde `/srv/fast`, volver a hacer `ollama pull` de los
+  modelos (registrados en el benchmark de la Fase 3). Whisper y Piper vuelven a descargar el modelo y
+  la voz configurados en el próximo arranque.
+
+### home
+
+- **Qué hace:** Home Assistant Container, el hub de domótica e integraciones (Google Calendar,
+  TV Samsung, Assist con Wyoming).
+- **Dependencias:** ninguna con otros stacks (debe funcionar aunque `core` falle). Opcional: `ai`
+  (voice) para Assist local. UFW bloquea `8123` desde la LAN. Caddy publica `:8443` en el tailnet.
+- **Iniciar / detener:** `--profile home up -d` / `--profile home stop`.
+- **Actualizar:** §9.2. Antes, crear un backup desde la UI de HA (Settings → System → Backups).
+- **Recuperar datos:** detener el stack, restaurar `/srv/appdata/homeassistant` desde restic y
+  volver a iniciarlo:
+  ```bash
+  sudo docker compose --project-directory $S --profile home stop
+  sudo restic -r /srv/backup/restic restore latest --include /srv/appdata/homeassistant --target /
+  sudo docker compose --project-directory $S --profile home up -d
+  ```
+
+### notify
+
+- **Qué hace:** servidor ntfy privado (`auth-default-access: deny-all`) para avisos push. Es
+  independiente de `core` para avisar aunque la API esté caída.
+- **Dependencias:** red `jarvis-notify`. Caddy publica `:8444` en el tailnet. `NTFY_BASE_URL` es obligatorio.
+- **Iniciar / detener:** `--profile notify up -d` / `--profile notify stop`.
+- **Primer uso:** crear usuarios y permisos dentro del contenedor:
+  `exec ntfy ntfy user add --role=admin <usuario>` y `exec ntfy ntfy access <usuario> <topic> rw`.
+- **Actualizar:** §9.2.
+- **Recuperar datos:** igual que `home`, con `/srv/appdata/ntfy` y `--profile notify`.
+
+### media
+
+- **Qué hace:** servidor multimedia Jellyfin con transcodificación NVENC. La biblioteca se monta en
+  solo lectura.
+- **Dependencias:** `/srv/data` y `/srv/fast` montados, GPU (opcional: sin ella transcodifica en
+  CPU, limitado a 2 cores). Excepción LAN documentada en network-architecture (vía Caddy).
+- **Iniciar / detener:** `--profile jellyfin up -d` / `--profile jellyfin stop`.
+- **Actualizar:** §9.2. Jellyfin migra su base de datos al subir de versión: respaldar
+  `/srv/appdata/jellyfin` antes.
+- **Recuperar datos:** restaurar `/srv/appdata/jellyfin` desde restic (como en `home`). La
+  multimedia no tiene backup (re-obtenible) y la caché se regenera.
+
+### cameras
+
+- **Qué hace:** NVR Frigate con decodificación y detección en GPU. Las grabaciones quedan en
+  `/srv/data/frigate` y nunca salen a la nube.
+- **Dependencias:** cámaras RTSP/ONVIF (todavía no compradas), GPU, `/srv/data` montado. MQTT es
+  opcional en Frigate pero necesario para la integración con HA: depende de
+  [ADR-0019](../../docs/decisions/0019-mqtt-broker-mosquitto.md). Antes de habilitarlo, medir la
+  VRAM con `ai` activo (ADR-0015).
+- **Iniciar:** `--profile frigate up -d`. En el primer arranque Frigate crea `config.yaml` e imprime
+  la contraseña inicial de `admin` en `logs frigate`. Cambiarla enseguida.
+- **Acceso:** `127.0.0.1:8971` sirve **HTTPS con certificado autofirmado** (verificado en dev). En
+  la Fase 10, Caddy debe hacer proxy a `https://127.0.0.1:8971` aceptando ese certificado, o hay que
+  desactivar el TLS propio de Frigate en `config.yaml`. La decisión queda para esa fase.
+- **Detener:** `--profile frigate stop` (`stop_grace_period: 30s` para cerrar las grabaciones).
+- **Actualizar:** §9.2. Leer las notas de migración de `config.yaml` entre versiones menores.
+- **Recuperar datos:** restaurar `/srv/appdata/frigate` (config + base de eventos) desde restic.
+  Las grabaciones no tienen backup.
+
+## 11. Variables de entorno
+
+Cada `<stack>/.env.example` documenta todas sus variables. Obligatorias o secretas:
+
+| Stack | Variable | Tipo | Origen en producción |
+|---|---|---|---|
+| core | `POSTGRES_PASSWORD` | secreto, obligatorio | Vault `vault_deploy_stack_env.core` |
+| core | `SESSION_SECRET` | secreto, obligatorio | Vault |
+| core | `JARVIS_API_TAG` | obligatorio | Vault / variables del deploy |
+| core | `NTFY_TOKEN`, `HA_TOKEN` | secreto, opcional | Vault |
+| notify | `NTFY_BASE_URL` | obligatorio | Vault |
+| cameras | `FRIGATE_RTSP_PASSWORD` | secreto, opcional | Vault |
+
+El resto (`TZ`, límites de memoria/CPU, modelos, `COMPOSE_PROFILES`) tiene valores por defecto en el
+compose y se puede sobrescribir en el `.env`.

@@ -1,0 +1,11 @@
+---
+# Handlers run in the order listed here: validate first, then reload.
+# "reloaded" keeps existing sessions open; restart is never used.
+- name: Validate full sshd configuration
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+
+- name: Reload ssh
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded

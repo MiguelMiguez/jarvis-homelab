@@ -1,0 +1,65 @@
+# Stack cameras: Frigate NVR with NVIDIA decoding/detection (Phase 10, ADR-0015).
+# Profile: frigate. Cameras are not bought yet. On first start Frigate creates
+# /config/config.yaml and prints the initial "admin" password in its logs (official docs).
+# GPU access: Compose device reservation; PENDING verification on the host.
+# Docs: infra/compose/README.md
+name: jarvis-cameras
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  frigate:
+    # "-tensorrt" = official amd64 build for NVIDIA GPUs.
+    image: ghcr.io/blakeblackshear/frigate:0.18.4-tensorrt
+    profiles: [frigate]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    # No "privileged" (Frigate's sample marks it as possibly unnecessary): the GPU is
+    # exposed through the NVIDIA device reservation and IP cameras need no host devices.
+    # Default capabilities are kept for its s6/nginx/go2rtc init.
+    security_opt: ["no-new-privileges:true"]
+    shm_size: ${FRIGATE_SHM_SIZE:-256mb}
+    environment:
+      TZ: ${TZ:-America/Argentina/Buenos_Aires}
+      # Referenced from config.yaml as {FRIGATE_RTSP_PASSWORD}; not the UI login password.
+      FRIGATE_RTSP_PASSWORD: ${FRIGATE_RTSP_PASSWORD:-}
+    volumes:
+      - /srv/appdata/frigate:/config
+      # Recordings and snapshots: HDD, retention set in config.yaml, not backed up.
+      - /srv/data/frigate:/media/frigate
+      - /etc/localtime:/etc/localtime:ro
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: ${FRIGATE_CACHE_TMPFS_BYTES:-1000000000}
+    ports:
+      # Authenticated UI/API (port recommended for reverse proxies). Serves HTTPS with a
+      # self-signed certificate by default: Caddy must proxy to https:// (verified in dev).
+      # 5000 (unauthenticated), 8554 (RTSP) and 8555 (WebRTC) stay unpublished until needed.
+      - "127.0.0.1:8971:8971"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    # Includes the /tmp/cache tmpfs, which is charged to the container memory.
+    mem_limit: ${FRIGATE_MEM_LIMIT:-3g}
+    cpus: ${FRIGATE_CPUS:-2}
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --show-error -o /dev/null http://127.0.0.1:5000/api/version || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 300s
+    networks: [default]
+    logging: *logging
+
+networks:
+  # Bridge with egress (model downloads). Cameras should have no Internet access (ADR-0015).
+  default: {}

@@ -1,0 +1,14 @@
+# Development override for media: CPU transcoding, named volumes, sample media folder.
+# Usage: docker compose -f compose.yaml -f compose.dev.yaml --profile jellyfin up
+services:
+  jellyfin:
+    restart: "no"
+    deploy: !reset {}
+    volumes: !override
+      - jellyfin-config-dev:/config
+      - jellyfin-cache-dev:/cache
+      - ${DEV_MEDIA_DIR:-./.dev-media}:/media:ro
+
+volumes:
+  jellyfin-config-dev: {}
+  jellyfin-cache-dev: {}

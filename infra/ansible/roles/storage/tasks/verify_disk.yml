@@ -1,0 +1,105 @@
+---
+# Read-only verification of one declared disk. Loop var: storage_disk.
+- name: Stat stable by-id reference of disk {{ storage_disk.name }}
+  ansible.builtin.stat:
+    path: "/dev/disk/by-id/{{ storage_disk.by_id }}"
+  register: storage_byid_stat
+
+- name: Fail when a required disk is missing ({{ storage_disk.name }})
+  ansible.builtin.fail:
+    msg: >-
+      /dev/disk/by-id/{{ storage_disk.by_id }} does not exist. The disk is absent, disconnected
+      or the declaration is wrong. Nothing was modified.
+  when:
+    - not storage_byid_stat.stat.exists
+    - storage_disk.required | default(true) | bool
+
+- name: Record optional disk as absent ({{ storage_disk.name }})
+  ansible.builtin.set_fact:
+    storage_verified: "{{ storage_verified | combine({storage_disk.name: {'present': false, 'mounted': false}}) }}"
+  when: not storage_byid_stat.stat.exists
+
+- name: Verify identity of disk {{ storage_disk.name }}
+  when: storage_byid_stat.stat.exists
+  block:
+    - name: Resolve disk and partition from lsblk ({{ storage_disk.name }})
+      ansible.builtin.set_fact:
+        storage_dev: "{{ storage_lsblk | selectattr('path', 'equalto', storage_byid_stat.stat.lnk_source) | first | default({}) }}"
+        storage_uuid: "{{ storage_disk.uuid | lower }}"
+
+    - name: Resolve filesystem partition ({{ storage_disk.name }})
+      ansible.builtin.set_fact:
+        storage_part: "{{ storage_dev.children | default([]) | selectattr('uuid', 'equalto', storage_uuid) | first | default({}) }}"
+        storage_uuid_count: "{{ storage_lsblk | to_json | regex_findall('\"uuid\": ?\"' ~ storage_uuid ~ '\"') | length }}"
+        storage_mounted_at_target: "{{ ansible_facts['mounts'] | selectattr('mount', 'equalto', storage_disk.mount_point) | list }}"
+
+    - name: Assert disk identity matches the declaration ({{ storage_disk.name }})
+      ansible.builtin.assert:
+        that:
+          - storage_dev | length > 0
+          - storage_dev.type == 'disk'
+          - (storage_dev.model | default('', true) | trim) == (storage_disk.model | trim)
+          - (storage_dev.serial | default('', true) | trim) == (storage_disk.serial | trim)
+          - storage_part | length > 0
+          - storage_part.label == storage_disk.label
+          - storage_part.fstype == storage_disk.fstype | default('ext4')
+          - storage_uuid_count | int == 1
+        fail_msg: >-
+          Identity mismatch for "{{ storage_disk.name }}" ({{ storage_disk.by_id }}):
+          found model="{{ storage_dev.model | default('') }}" serial="{{ storage_dev.serial | default('') }}",
+          partition={{ storage_part | default({}) }}, UUID occurrences={{ storage_uuid_count }}.
+          Nothing was modified. Compare with the preflight report.
+        quiet: true
+
+    - name: Assert disk does not host the operating system ({{ storage_disk.name }})
+      ansible.builtin.assert:
+        that:
+          - storage_dev | to_json is not search('"mountpoint":\s?"/(boot[^"]*)?"')
+          - storage_dev | to_json is not search('"mountpoint":\s?"\[SWAP\]"')
+        fail_msg: "{{ storage_disk.by_id }} hosts /, /boot or swap. Refusing to treat it as a data disk."
+        quiet: true
+
+    - name: Assert disk is not mounted elsewhere ({{ storage_disk.name }})
+      ansible.builtin.assert:
+        that:
+          - storage_part.mountpoint in [none, '', storage_disk.mount_point]
+        fail_msg: >-
+          Partition with UUID {{ storage_uuid }} is mounted at {{ storage_part.mountpoint }},
+          expected {{ storage_disk.mount_point }}. Resolve manually.
+        quiet: true
+
+    - name: Assert no other device is mounted at the mount point ({{ storage_disk.name }})
+      ansible.builtin.assert:
+        that:
+          - storage_mounted_at_target | rejectattr('uuid', 'equalto', storage_uuid) | list | length == 0
+        fail_msg: >-
+          {{ storage_disk.mount_point }} is occupied by another device:
+          {{ storage_mounted_at_target | map(attribute='device') | list }}.
+        quiet: true
+
+    - name: Check sentinel file on mounted disk ({{ storage_disk.name }})
+      ansible.builtin.slurp:
+        src: "{{ storage_disk.mount_point }}/{{ storage_sentinel_filename }}"
+      register: storage_sentinel
+      failed_when: false
+      when: storage_part.mountpoint == storage_disk.mount_point
+
+    - name: Assert sentinel matches LABEL:UUID ({{ storage_disk.name }})
+      ansible.builtin.assert:
+        that:
+          - storage_sentinel.content is defined
+          - (storage_sentinel.content | b64decode | trim) == (storage_disk.label ~ ':' ~ storage_uuid)
+        fail_msg: >-
+          Sentinel {{ storage_disk.mount_point }}/{{ storage_sentinel_filename }} is missing or does not
+          contain "{{ storage_disk.label }}:{{ storage_uuid }}". Create it manually (deployment-plan.md stage 2).
+        quiet: true
+      when: storage_part.mountpoint == storage_disk.mount_point
+
+    - name: Record verified disk ({{ storage_disk.name }})
+      ansible.builtin.set_fact:
+        storage_verified: >-
+          {{ storage_verified | combine({storage_disk.name: {
+               'present': true,
+               'mounted': storage_part.mountpoint == storage_disk.mount_point,
+               'device': storage_byid_stat.stat.lnk_source,
+               'size_bytes': storage_dev.size }}) }}

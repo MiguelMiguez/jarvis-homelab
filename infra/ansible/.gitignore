@@ -1,0 +1,12 @@
+# Locally installed collections (ansible-galaxy -r requirements.yml)
+collections/
+.ansible/
+*.retry
+
+# Real inventories: only *.example.yml files are versioned
+inventories/*/hosts.yml
+
+# Secrets: never commit vaults or vault passwords
+inventories/*/group_vars/all/vault.yml
+.vault_pass*
+*.vault_pass

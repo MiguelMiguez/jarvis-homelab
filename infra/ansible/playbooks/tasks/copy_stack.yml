@@ -1,0 +1,36 @@
+---
+# Loop var: deploy_stack. Only runs after every stack passed validation.
+- name: Ensure stack directory exists ({{ deploy_stack }})
+  ansible.builtin.file:
+    path: "/opt/jarvis/compose/{{ deploy_stack }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Copy compose file ({{ deploy_stack }})
+  ansible.builtin.copy:
+    src: "{{ deploy_compose_src_root }}/{{ deploy_stack }}/compose.yaml"
+    dest: "/opt/jarvis/compose/{{ deploy_stack }}/compose.yaml"
+    owner: root
+    group: root
+    mode: "0640"
+
+- name: Render .env from Ansible Vault ({{ deploy_stack }})
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (deploy.yml). Values come from Ansible Vault.
+      {% for key, value in (deploy_stack_env | default({})).get(deploy_stack, {}).items() %}
+      {{ key }}={{ value }}
+      {% endfor %}
+    dest: "/opt/jarvis/compose/{{ deploy_stack }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Validate rendered Compose configuration ({{ deploy_stack }})
+  ansible.builtin.command:
+    cmd: docker compose --project-directory /opt/jarvis/compose/{{ deploy_stack }} config --quiet
+  changed_when: false
+  when: not ansible_check_mode

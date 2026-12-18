@@ -4,14 +4,17 @@
 - Fecha: 2026-12-18
 
 ## Contexto
-Objetivo 5 incluye cámaras, pero todavía no hay cámaras definidas. Las cámaras son
-dispositivos de alto riesgo de privacidad y compiten por VRAM y disco.
+Se cuenta con una **webcam Logitech 720p USB** disponible desde el inicio, y a futuro se
+sumarán cámaras IP. Las cámaras son dispositivos de alto riesgo de privacidad y compiten
+por VRAM y disco.
 
 ## Decisión
-- **Fase 10**, después de HA y voz.
+- **Fase 6/7 (opcional liviano):** captura bajo demanda / detección básica desde la **Logitech 720p USB** (`/dev/video*` vía `go2rtc` local) con análisis de visión **100 % local** (modelo de visión en Ollama, nunca cloud).
+- **Fase 10 (NVR completo):** Frigate con múltiples cámaras IP RTSP/ONVIF.
 - Requisitos de compra: RTSP/ONVIF, funcionamiento 100 % local, sin cuenta cloud obligatoria,
   substream de baja resolución para detección.
-- **Frigate** en stack `media`: decodificación por NVDEC, detector en GPU, grabaciones en
+- **Frigate** en stack propio `cameras` (separado de `media` para poder detenerlo de forma
+  independiente): decodificación por NVDEC, detector en GPU, grabaciones en
   `/srv/data/frigate` con retención acotada, integración con HA.
 - Imágenes de cámaras **nunca** a proveedores cloud; visión con modelos locales (futuro).
 - Bloquear salida a Internet de las cámaras (router actual si lo permite; VLAN futura).

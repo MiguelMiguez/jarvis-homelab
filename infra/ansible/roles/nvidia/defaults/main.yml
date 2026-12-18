@@ -1,0 +1,13 @@
+---
+nvidia_enabled: true
+
+# Explicit driver package (pinned branch). Never auto-selected by Ansible.
+# ASSUMPTION: the right branch for Ubuntu 26.04 + RTX 2060 is pending verification.
+# Pick it from `ubuntu-drivers list --gpgpu` (shown by preflight.yml).
+nvidia_driver_package: ""
+
+nvidia_install_container_toolkit: true
+nvidia_toolkit_gpg_url: https://nvidia.github.io/libnvidia-container/gpgkey
+nvidia_toolkit_repo_url: "https://nvidia.github.io/libnvidia-container/stable/deb/{{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}"
+
+nvidia_persistence_mode: true

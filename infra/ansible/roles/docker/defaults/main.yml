@@ -1,0 +1,35 @@
+---
+# docker_ce: official Docker apt repo. ubuntu: Ubuntu archive packages (docker.io).
+docker_install_source: docker_ce
+
+# ASSUMPTION: Docker may not publish the newest Ubuntu codename immediately.
+# Override with the latest published codename if apt cannot find the repo.
+docker_apt_release: "{{ ansible_facts['distribution_release'] }}"
+docker_apt_arch: "{{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}"
+docker_gpg_url: https://download.docker.com/linux/ubuntu/gpg
+docker_repo_url: https://download.docker.com/linux/ubuntu
+
+docker_ce_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+
+docker_ubuntu_packages:
+  - docker.io
+  - docker-compose-v2
+
+docker_log_max_size: 10m
+docker_log_max_file: 3
+
+# Published ports without an explicit host IP bind to loopback by default.
+# Caddy on the host is the only edge (ADR-0005).
+docker_default_bind_ip: 127.0.0.1
+
+# Adds the "nvidia" runtime to daemon.json (requires the nvidia role).
+docker_enable_nvidia_runtime: false
+
+# Members of the docker group are root-equivalent. Kept empty on purpose:
+# the admin uses sudo and JARVIS apps never get the Docker socket.
+docker_users: []

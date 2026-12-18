@@ -29,5 +29,10 @@ Se requieren avisos push al teléfono (backups, discos, acciones administrativas
   aviso de "hay mensaje", según la documentación de ntfy: a verificar en la implementación).
 - El teléfono necesita Tailscale activo para recibir.
 
+## Evolución a app móvil propia (Fase 11)
+`ntfy` cubre todo el ciclo hasta que el homelab esté completo y estable. Al construir la
+app móvil propia al final del roadmap, se agregará un adaptador **FCM / Web Push** detrás
+del mismo puerto `Notifier`, manteniendo `ntfy` como respaldo de infraestructura.
+
 ## Consecuencias
 Mensajes sin datos sensibles en el cuerpo; enlace a JARVIS para el detalle.

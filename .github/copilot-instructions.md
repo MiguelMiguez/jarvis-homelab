@@ -9,7 +9,8 @@ Fuente de verdad: `docs/` y `docs/decisions/` (ADR). Reglas extendidas: `CLAUDE.
 - Monorepo pnpm: `apps/web` (React+TS+Vite), `apps/api` (NestJS monolito modular),
   `apps/agent` (agente de host), `packages/shared`, `infra/ansible`, `infra/compose/<stack>`.
 - Stacks Compose: `core` (api, postgres, docker-socket-proxy), `ai` (ollama, whisper, piper),
-  `home` (homeassistant), `notify` (ntfy), `media` (futuro).
+  `home` (homeassistant), `notify` (ntfy), `media` (jellyfin), `cameras` (frigate).
+  Todo servicio tiene `profiles`: nada arranca por defecto. Ver `infra/compose/README.md`.
 - En el host (systemd, no Docker): Caddy, tailscaled, restic, jarvis-agent.
 - Integraciones externas detrás de interfaces (`LlmProvider`, `Notifier`, cliente HA).
 - Respetá la fase actual de `docs/roadmap.md`; no adelantes fases.

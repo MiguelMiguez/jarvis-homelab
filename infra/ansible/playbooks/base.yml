@@ -1,0 +1,14 @@
+---
+# Host baseline: packages, admin user, SSH hardening, firewall and minimal monitoring.
+# Order matters: users (keys) -> ssh (key-only) -> firewall (allow SSH, then enable).
+# Usage: ansible-playbook -i inventories/<env>/hosts.yml playbooks/base.yml --check --diff
+- name: Base host configuration
+  hosts: jarvis_servers
+  become: true
+  gather_facts: true
+  roles:
+    - role: common
+    - role: users
+    - role: ssh
+    - role: firewall
+    - role: monitoring

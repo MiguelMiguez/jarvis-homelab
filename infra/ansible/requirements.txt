@@ -1,0 +1,4 @@
+# Control node Python tooling (install inside a venv on WSL2 Ubuntu).
+ansible-core>=2.16
+ansible-lint>=24.0.0
+yamllint>=1.35.0

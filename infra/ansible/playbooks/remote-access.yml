@@ -1,0 +1,10 @@
+---
+# Tailscale join + firewall rules for the tailscale0 interface. No Funnel, no port-forwarding.
+# Usage: ansible-playbook -i inventories/homelab/hosts.yml playbooks/remote-access.yml --check --diff
+- name: Remote access over Tailscale
+  hosts: jarvis_servers
+  become: true
+  gather_facts: true
+  roles:
+    - role: tailscale
+    - role: firewall

@@ -1,0 +1,204 @@
+---
+# READ-ONLY. This playbook never changes the host: no package installs, no file writes,
+# no service changes. Every command is an inspection with changed_when: false.
+# Usage: ansible-playbook -i inventories/homelab/hosts.yml playbooks/preflight.yml
+- name: Preflight inspection (read-only)
+  hosts: jarvis_servers
+  become: true
+  gather_facts: true
+  vars:
+    preflight_strict: false
+
+  tasks:
+    - name: Collect operating system findings
+      ansible.builtin.set_fact:
+        preflight_findings: >-
+          {{ ([] if ansible_facts['distribution'] == 'Ubuntu' else ['OS is not Ubuntu'])
+             + ([] if ansible_facts['distribution_version'] is version('26.04', '>=') else
+                ['Ubuntu ' ~ ansible_facts['distribution_version'] ~ ' < 26.04 (design target)'])
+             + ([] if ansible_facts['architecture'] == 'x86_64' else ['Architecture is not x86_64'])
+             + ([] if ansible_facts['service_mgr'] == 'systemd' else ['Service manager is not systemd']) }}
+
+    - name: Show host summary
+      ansible.builtin.debug:
+        msg:
+          host: "{{ inventory_hostname }}"
+          environment: "{{ jarvis_environment | default('undefined') }}"
+          os: "{{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }} ({{ ansible_facts['distribution_release'] }})"
+          kernel: "{{ ansible_facts['kernel'] }}"
+          cpu: "{{ ansible_facts['processor'][2] | default('unknown') }} x{{ ansible_facts['processor_vcpus'] | default('?') }}"
+          memory_mb: "{{ ansible_facts['memtotal_mb'] }}"
+          default_ipv4: "{{ ansible_facts['default_ipv4']['address'] | default('none') }}"
+          interfaces: "{{ ansible_facts['interfaces'] }}"
+
+    # --- Disks: stable identifiers only -------------------------------------------------
+    - name: Inventory block devices with stable identifiers
+      ansible.builtin.command: lsblk --json --bytes --output NAME,PATH,TYPE,SIZE,MODEL,SERIAL,WWN,UUID,LABEL,FSTYPE,MOUNTPOINT
+      register: preflight_lsblk
+      changed_when: false
+      check_mode: false
+
+    - name: List /dev/disk/by-id references
+      ansible.builtin.command: find /dev/disk/by-id -maxdepth 1 -type l -printf '%f -> %l\n'
+      register: preflight_byid
+      changed_when: false
+      check_mode: false
+
+    - name: Show disks (use model, serial, by-id and UUID in storage_disks)
+      ansible.builtin.debug:
+        msg:
+          disks: >-
+            {{ (preflight_lsblk.stdout | from_json).blockdevices | selectattr('type', 'equalto', 'disk')
+               | map('dict2items') | map('rejectattr', 'key', 'equalto', 'children')
+               | map('items2dict') | list }}
+          by_id: "{{ preflight_byid.stdout_lines | reject('search', '^(wwn-|nvme-eui|.*-part[0-9]+ )') | list }}"
+
+    - name: Show partitions and filesystems
+      ansible.builtin.debug:
+        msg: >-
+          {{ (preflight_lsblk.stdout | from_json).blockdevices | selectattr('children', 'defined')
+             | map(attribute='children') | flatten(levels=1)
+             | map('dict2items') | map('selectattr', 'key', 'in', ['path', 'uuid', 'label', 'fstype', 'mountpoint', 'size'])
+             | map('items2dict') | list }}
+
+    - name: Check declared storage disks are present
+      ansible.builtin.stat:
+        path: "/dev/disk/by-id/{{ item.by_id }}"
+      loop: "{{ storage_disks | default([]) }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: preflight_declared_disks
+      when: item.by_id | default('CHANGEME') != 'CHANGEME'
+
+    - name: Collect storage findings
+      ansible.builtin.set_fact:
+        preflight_findings: >-
+          {{ preflight_findings
+             + (storage_disks | default([]) | selectattr('by_id', 'equalto', 'CHANGEME')
+                | map(attribute='name') | map('regex_replace', '^(.*)$', 'storage_disks.\1 still has CHANGEME values') | list)
+             + (preflight_declared_disks.results | default([]) | selectattr('stat', 'defined')
+                | rejectattr('stat.exists') | map(attribute='item.name')
+                | map('regex_replace', '^(.*)$', 'Declared disk \1 not found in /dev/disk/by-id') | list) }}
+
+    - name: Read SMART health of declared disks
+      ansible.builtin.command: smartctl -H -i /dev/disk/by-id/{{ item.item.by_id }}
+      loop: "{{ preflight_declared_disks.results | default([]) | selectattr('stat', 'defined') | selectattr('stat.exists') | list }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      register: preflight_smart
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Show SMART summaries
+      ansible.builtin.debug:
+        msg: "{{ item.item.item.name }}: {{ item.stdout_lines | select('search', 'Model|Serial|overall-health|SMART Health') | list
+          if item.rc is defined and item.stdout is defined else 'smartctl not available' }}"
+      loop: "{{ preflight_smart.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item.item.name | default('?') }}"
+
+    - name: Show current mounts
+      ansible.builtin.command: findmnt --real --output TARGET,SOURCE,FSTYPE,OPTIONS
+      register: preflight_findmnt
+      changed_when: false
+      check_mode: false
+
+    - name: Print current mounts
+      ansible.builtin.debug:
+        var: preflight_findmnt.stdout_lines
+
+    # --- GPU -----------------------------------------------------------------------------
+    - name: Detect GPUs
+      ansible.builtin.shell: set -o pipefail && lspci -nn | grep -Ei 'vga|3d|nvidia' || true
+      args:
+        executable: /bin/bash
+      register: preflight_gpu
+      changed_when: false
+      check_mode: false
+
+    - name: Read Secure Boot state
+      ansible.builtin.command: mokutil --sb-state
+      register: preflight_secureboot
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: List recommended NVIDIA drivers
+      ansible.builtin.command: ubuntu-drivers list --gpgpu
+      register: preflight_drivers
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Query nvidia-smi
+      ansible.builtin.command: nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
+      register: preflight_nvidia_smi
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Show GPU findings
+      ansible.builtin.debug:
+        msg:
+          gpus: "{{ preflight_gpu.stdout_lines }}"
+          secure_boot: "{{ preflight_secureboot.stdout | default('mokutil not available') }}"
+          ubuntu_drivers: "{{ preflight_drivers.stdout_lines | default(['ubuntu-drivers not available']) }}"
+          nvidia_smi: "{{ preflight_nvidia_smi.stdout if preflight_nvidia_smi.rc == 0 else 'not available' }}"
+
+    # --- Access and network ----------------------------------------------------------------
+    - name: Read effective sshd configuration
+      ansible.builtin.command: sshd -T
+      register: preflight_sshd
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read UFW status
+      ansible.builtin.command: ufw status verbose
+      register: preflight_ufw
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read Tailscale status
+      ansible.builtin.command: tailscale status
+      register: preflight_tailscale
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: List listening TCP sockets
+      ansible.builtin.command: ss -tlnpH
+      register: preflight_listen
+      changed_when: false
+      check_mode: false
+
+    - name: Show access and network findings
+      ansible.builtin.debug:
+        msg:
+          sshd: "{{ preflight_sshd.stdout_lines | select('match', '^(port|permitrootlogin|passwordauthentication|pubkeyauthentication|allowusers) ') | list }}"
+          ufw: "{{ preflight_ufw.stdout_lines | default(['ufw not available']) }}"
+          tailscale: "{{ preflight_tailscale.stdout_lines | default(['tailscale not installed']) }}"
+          listening: "{{ preflight_listen.stdout_lines }}"
+
+    - name: Collect access findings
+      ansible.builtin.set_fact:
+        preflight_findings: >-
+          {{ preflight_findings
+             + ([] if ansible_user is defined and ansible_user != 'root' else ['ansible_user must be a non-root user'])
+             + ([] if (users_admin_authorized_keys | default([]) | select('search', 'REPLACE_WITH') | list | length) == 0
+                else ['users_admin_authorized_keys still has placeholder keys'])
+             + ([] if preflight_listen.stdout is not search('0\.0\.0\.0:(?!22\s)\d+') else
+                ['Services other than SSH listen on 0.0.0.0 (review ss -tlnp output)']) }}
+
+    - name: Show preflight findings
+      ansible.builtin.debug:
+        msg: "{{ preflight_findings if preflight_findings | length > 0 else 'No findings.' }}"
+
+    - name: Fail on findings in strict mode
+      ansible.builtin.fail:
+        msg: "Preflight found {{ preflight_findings | length }} issue(s). See above."
+      when:
+        - preflight_strict | bool
+        - preflight_findings | length > 0

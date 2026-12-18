@@ -1,0 +1,19 @@
+---
+# ADR-0014: minimal observability. No Prometheus/Grafana/exporters here.
+monitoring_packages:
+  - smartmontools
+  - nvme-cli
+  - lm-sensors
+  - sysstat
+
+# Bounded journald usage on the system disk.
+monitoring_journald_system_max_use: 500M
+monitoring_journald_max_retention: 1month
+
+# smartd: short self-test daily at 02:00, long test on Saturdays at 03:00.
+# Results go to the journal; ntfy alerts arrive in a later phase (ADR-0012).
+monitoring_smartd_enabled: true
+monitoring_smartd_schedule: "(S/../.././02|L/../../6/03)"
+monitoring_smartd_temp_warn: "4,45,55"
+
+monitoring_sysstat_enabled: true

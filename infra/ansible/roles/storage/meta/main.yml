@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: jarvis-homelab
+  description: Verify-only storage role. Mounts verified disks by UUID; never formats.
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - all
+dependencies: []

@@ -1,0 +1,89 @@
+---
+- name: Assert Docker install source is valid
+  ansible.builtin.assert:
+    that:
+      - docker_install_source in ['docker_ce', 'ubuntu']
+    quiet: true
+
+- name: Configure official Docker apt repository
+  when: docker_install_source == 'docker_ce'
+  block:
+    - name: Ensure apt keyrings directory exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download Docker apt signing key
+      ansible.builtin.get_url:
+        url: "{{ docker_gpg_url }}"
+        dest: /etc/apt/keyrings/docker.asc
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Add Docker apt repository
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: [deb]
+        uris: ["{{ docker_repo_url }}"]
+        suites: ["{{ docker_apt_release }}"]
+        components: [stable]
+        architectures: ["{{ docker_apt_arch }}"]
+        signed_by: /etc/apt/keyrings/docker.asc
+        state: present
+      register: docker_repo_result
+
+- name: Install Docker packages
+  ansible.builtin.apt:
+    name: "{{ docker_ce_packages if docker_install_source == 'docker_ce' else docker_ubuntu_packages }}"
+    state: present
+    update_cache: "{{ docker_repo_result is defined and docker_repo_result is changed }}"
+  notify: Restart docker
+
+- name: Ensure Docker config directory exists
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy Docker daemon configuration
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart docker
+
+- name: Add explicitly allowed users to the docker group
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: docker
+    append: true
+  loop: "{{ docker_users }}"
+
+- name: Ensure Docker service is enabled and running
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+  when: not ansible_check_mode
+
+- name: Flush handlers before verifying Docker
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify Docker and Compose versions (read-only)
+  ansible.builtin.command: docker compose version
+  register: docker_compose_version
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Show Docker Compose version
+  ansible.builtin.debug:
+    var: docker_compose_version.stdout
+  when: not ansible_check_mode

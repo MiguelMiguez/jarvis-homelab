@@ -1,0 +1,13 @@
+# Managed by Ansible (role: ssh). Manual changes will be overwritten.
+# Port is intentionally not set here: it stays at the default (22).
+PermitRootLogin {{ ssh_permit_root_login }}
+PasswordAuthentication {{ 'yes' if ssh_password_authentication | bool else 'no' }}
+KbdInteractiveAuthentication {{ 'yes' if ssh_kbd_interactive_authentication | bool else 'no' }}
+PubkeyAuthentication yes
+PermitEmptyPasswords no
+AllowUsers {{ ssh_allow_users | join(' ') }}
+X11Forwarding {{ 'yes' if ssh_x11_forwarding | bool else 'no' }}
+MaxAuthTries {{ ssh_max_auth_tries }}
+LoginGraceTime {{ ssh_login_grace_time }}
+ClientAliveInterval {{ ssh_client_alive_interval }}
+ClientAliveCountMax {{ ssh_client_alive_count_max }}

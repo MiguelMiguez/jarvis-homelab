@@ -1,0 +1,83 @@
+---
+# Homelab environment: the real JARVIS server. Non-secret values only.
+# Secrets go in group_vars/all/vault.yml (Ansible Vault, gitignored).
+# See ../vault.example.yml for the expected keys.
+# Values marked CHANGEME must be filled from the preflight report before applying.
+
+jarvis_environment: homelab
+jarvis_admin_user: jarvis
+
+# --- common ---
+common_timezone: America/Argentina/Buenos_Aires
+
+# --- users ---
+users_admin_authorized_keys:
+  - "ssh-ed25519 AAAA_REPLACE_WITH_YOUR_PUBLIC_KEY owner-notebook"
+users_admin_password_hash: "{{ vault_users_admin_password_hash | default('') }}"
+
+# --- firewall (docs/architecture/network-architecture.md section 4) ---
+firewall_lan_subnet: 192.168.1.0/24
+firewall_tailscale_tcp_ports: [22, 443, 8443, 8444]
+firewall_lan_tcp_ports: []
+firewall_tailscale_direct_udp: false
+
+# --- tailscale ---
+tailscale_enabled: true
+tailscale_authkey: "{{ vault_tailscale_authkey | default('') }}"
+tailscale_hostname: jarvis
+tailscale_tags: ["tag:homelab"]
+
+# --- docker ---
+# ASSUMPTION: Docker's apt repo may not publish the Ubuntu 26.04 codename yet.
+# If apt fails, set docker_apt_release to the latest published codename or
+# switch docker_install_source to "ubuntu".
+docker_install_source: docker_ce
+docker_enable_nvidia_runtime: true
+
+# --- nvidia ---
+# ASSUMPTION: driver branch for Ubuntu 26.04 + RTX 2060 not verified yet.
+# Choose it from `ubuntu-drivers list --gpgpu` on the server (preflight shows it).
+nvidia_enabled: true
+nvidia_driver_package: CHANGEME   # e.g. nvidia-driver-580-server
+
+# --- storage (ADR-0003 / ADR-0004) ---
+# Identify each disk by model + serial + /dev/disk/by-id name (whole disk) and
+# filesystem UUID (partition). Never /dev/sdX. Fill from the preflight report.
+storage_allow_changes: false
+storage_disks:
+  - name: fast
+    label: JARVIS_FAST
+    mount_point: /srv/fast
+    model: CHANGEME
+    serial: CHANGEME
+    by_id: CHANGEME   # e.g. ata-<MODEL>_<SERIAL>
+    uuid: CHANGEME
+    fstype: ext4
+    required: true
+  - name: data
+    label: JARVIS_DATA
+    mount_point: /srv/data
+    model: CHANGEME
+    serial: CHANGEME
+    by_id: CHANGEME
+    uuid: CHANGEME
+    fstype: ext4
+    required: true
+  - name: backup
+    label: JARVIS_BACKUP
+    mount_point: /srv/backup
+    model: CHANGEME
+    serial: CHANGEME
+    by_id: CHANGEME
+    uuid: CHANGEME
+    fstype: ext4
+    required: true
+
+# --- directories ---
+# /srv/appdata is an LVM volume created by the installer on the M.2.
+directories_appdata_require_mount: true
+
+# --- deploy ---
+# Stacks under infra/compose/<name>/ to copy to /opt/jarvis (no "up" is run).
+deploy_stacks: []
+deploy_stack_env: "{{ vault_deploy_stack_env | default({}) }}"

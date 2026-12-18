@@ -1,0 +1,53 @@
+# Stack media: Jellyfin with NVENC/NVDEC (Phase 9, ADR-0018).
+# Profile: jellyfin. The *arr services of ADR-0018 are not part of this stack yet.
+# GPU access: same Compose device reservation as the ai stack; PENDING verification on the host.
+# Docs: infra/compose/README.md
+name: jarvis-media
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:12.4
+    profiles: [jellyfin]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    # Runs as root inside the container and writes only to root-owned bind mounts.
+    cap_drop: [ALL]
+    environment:
+      TZ: ${TZ:-America/Argentina/Buenos_Aires}
+      JELLYFIN_PublishedServerUrl: ${JELLYFIN_PUBLISHED_URL:-}
+    volumes:
+      - /srv/appdata/jellyfin:/config
+      # Transcoding/image cache is reproducible: SSD, no backup.
+      - /srv/fast/jellyfin-cache:/cache
+      # Library is read-only for Jellyfin (security-model.md).
+      - /srv/data/media:/media:ro
+    ports:
+      # Caddy publishes it on the tailnet (:8920) and, as a documented exception, on the LAN.
+      - "127.0.0.1:8096:8096"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    mem_limit: ${JELLYFIN_MEM_LIMIT:-1536m}
+    cpus: ${JELLYFIN_CPUS:-2}
+    healthcheck:
+      test: ["CMD", "curl", "-Lfs", "-o", "/dev/null", "http://127.0.0.1:8096/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks: [default]
+    logging: *logging
+
+networks:
+  # Bridge with egress: metadata providers and loopback publishing.
+  default: {}

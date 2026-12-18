@@ -1,0 +1,18 @@
+{# Managed by Ansible (role: docker). Rendered as JSON from a dict to stay valid. #}
+{% set docker_daemon = {
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": docker_log_max_size | string,
+    "max-file": docker_log_max_file | string
+  },
+  "live-restore": true,
+  "ip": docker_default_bind_ip
+} %}
+{% if docker_enable_nvidia_runtime | bool %}
+{%   set docker_daemon = docker_daemon | combine({
+       "runtimes": {
+         "nvidia": {"args": [], "path": "nvidia-container-runtime"}
+       }
+     }) %}
+{% endif %}
+{{ docker_daemon | to_nice_json(indent=2) }}

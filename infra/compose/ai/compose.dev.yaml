@@ -1,0 +1,28 @@
+# Development override for ai: CPU only (no GPU assumed on the dev machine), named volumes.
+# Usage: docker compose -f compose.yaml -f compose.dev.yaml --profile llm up
+# Use small models in dev (e.g. "ollama pull qwen2.5:0.5b"); CPU inference is slow.
+services:
+  ollama:
+    restart: "no"
+    deploy: !reset {}
+    volumes: !override
+      - ollama-dev:/root/.ollama
+    mem_limit: ${OLLAMA_MEM_LIMIT:-3g}
+
+  whisper:
+    # CPU build of the same release.
+    image: lscr.io/linuxserver/faster-whisper:3.13.0
+    restart: "no"
+    deploy: !reset {}
+    volumes: !override
+      - whisper-dev:/config
+
+  piper:
+    restart: "no"
+    volumes: !override
+      - piper-dev:/data
+
+volumes:
+  ollama-dev: {}
+  whisper-dev: {}
+  piper-dev: {}

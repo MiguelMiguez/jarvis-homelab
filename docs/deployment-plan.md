@@ -8,8 +8,8 @@
 | Ruta | Disco | Contenido |
 |---|---|---|
 | `/opt/jarvis/` | M.2 | Checkout del repo (`infra/compose`), `.env` por stack (600) |
-| `/srv/appdata/<servicio>/` | M.2 | Estado persistente (PostgreSQL, HA, ntfy) — **en backup** |
-| `/srv/fast/{ollama,whisper,piper}/` | SSD SATA | Modelos (reproducibles) |
+| `/srv/appdata/<servicio>/` | M.2 | Estado persistente (PostgreSQL, HA, ntfy, Jellyfin, config de Frigate) — **en backup** |
+| `/srv/fast/{ollama,whisper,piper,jellyfin-cache}/` | SSD SATA | Modelos y cachés (reproducibles) |
 | `/srv/data/{media,photos,documents,frigate}/` | HDD 1 TB | Datos de usuario |
 | `/srv/backup/restic/` | HDD 500 GB | Repositorio restic |
 
@@ -53,30 +53,34 @@ Si un disco ya tiene datos valiosos, **no se formatea**: se documenta y se adapt
 
 ## 4. Etapa 3 — Bootstrap con Ansible
 
-Estructura prevista:
+Estructura implementada (detalle en [infra/ansible/README.md](../infra/ansible/README.md)):
 
 ```text
 infra/ansible/
-├── inventory/hosts.yml
-├── group_vars/all/{main.yml,vault.yml}
-├── playbooks/site.yml
+├── inventories/{development,homelab}/   # hosts.example.yml, group_vars/all/{main.yml,vault.yml}
+├── playbooks/   # preflight, base, remote-access, storage, nvidia, docker, deploy, site
 └── roles/
-    ├── base         # paquetes, zona horaria, usuarios, swapfile, unattended-upgrades
-    ├── ssh          # hardening
+    ├── common       # paquetes, zona horaria, unattended-upgrades (solo seguridad)
+    ├── users        # usuario admin, claves SSH, cuentas de servicio
+    ├── ssh          # hardening con verificaciones anti-bloqueo
     ├── firewall     # UFW según network-architecture.md
     ├── tailscale    # instalación, tag, up (auth key en vault)
-    ├── storage      # SOLO verificación: UUID, label, centinela, fstab con nofail
-    ├── nvidia       # driver + nvidia-container-toolkit
+    ├── storage      # SOLO verificación: modelo, serie, by-id, UUID, label, centinela; fstab con nofail
+    ├── directories  # /opt/jarvis, /srv/appdata, subdirectorios solo en discos verificados
+    ├── nvidia       # driver fijado + nvidia-container-toolkit
     ├── docker       # Docker Engine + Compose plugin, daemon.json (log rotation)
-    ├── caddy        # paquete, Caddyfile, permiso de certificados Tailscale
-    └── backup       # restic, scripts, systemd timers
+    └── monitoring   # smartd, sensores, sysstat, límite de journald
 ```
 
-Orden de ejecución: `base → ssh → firewall → tailscale → storage → nvidia → docker → caddy → backup`.
+Pendientes para su fase: rol `caddy` (Fase 1) y rol `backup` (restic + timers, Fase 2).
+
+Orden de ejecución: `preflight → base (common, users, ssh, firewall, monitoring) → remote-access (tailscale)
+→ storage (+ directories) → nvidia → docker → deploy`.
 
 Reglas del rol `storage`:
-- Usa `ansible.posix.mount` con `src: UUID=...`, `opts: defaults,nofail,x-systemd.device-timeout=10s`.
-- Falla (`assert`) si el UUID no existe o el centinela no coincide.
+- Usa `ansible.posix.mount` con `src: UUID=...`, `opts: defaults,nofail,x-systemd.device-timeout=10s`,
+  solo con `-e storage_allow_changes=true -e storage_confirm_host=<host>`.
+- Falla (`assert`) si modelo, serie, by-id, UUID, label o centinela no coinciden.
 - No contiene ninguna tarea de formateo ni particionado.
 
 Ejecución: primero `--check --diff`, luego aplicar.
@@ -106,7 +110,9 @@ dump de PostgreSQL en un contenedor descartable. Documentar resultado real.
 
 ## 6. Etapa 5 — Stacks de servicios
 
-Despliegue por stack, en orden, cada uno con `docker compose -f infra/compose/<stack>/compose.yaml up -d`:
+Despliegue por stack, en orden, cada uno con
+`sudo docker compose --project-directory /opt/jarvis/compose/<stack> --profile <profile> up -d`
+(detalle en [infra/compose/README.md](../infra/compose/README.md)):
 
 | Orden | Stack | Verificación |
 |---|---|---|
@@ -116,7 +122,8 @@ Despliegue por stack, en orden, cada uno con `docker compose -f infra/compose/<s
 | 4 | `notify` | Notificación de prueba llega al teléfono |
 | 5 | `home` | HA accesible en `:8443` por Tailscale y **no** desde LAN en 8123 |
 | 6 | `ai` (whisper, piper) | Transcripción de un audio de prueba; síntesis de voz |
-| 7 | `media` (futuro) | — |
+| 7 | `media` (futuro) | Transcodificación NVENC visible en `nvidia-smi` |
+| 8 | `cameras` (futuro) | VRAM medida con `ai` activo antes de dejarlo corriendo |
 
 Cada `compose.yaml` debe incluir: imágenes fijadas, `restart: unless-stopped`, `mem_limit`,
 healthcheck, rotación de logs, `no-new-privileges`, puertos solo en `127.0.0.1`.

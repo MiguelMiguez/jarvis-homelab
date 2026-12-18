@@ -1,0 +1,13 @@
+---
+# Copy to hosts.yml (gitignored) and adjust:
+#   cp inventories/development/hosts.example.yml inventories/development/hosts.yml
+# Development target: a disposable Ubuntu Server VM (Multipass, VirtualBox, Hyper-V).
+# No NVIDIA GPU and no real data disks: those roles are disabled in group_vars.
+all:
+  children:
+    jarvis_servers:
+      hosts:
+        jarvis-dev:
+          ansible_host: 192.168.56.10
+          ansible_user: jarvis
+          ansible_ssh_private_key_file: ~/.ssh/id_ed25519

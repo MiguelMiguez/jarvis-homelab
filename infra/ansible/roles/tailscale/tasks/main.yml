@@ -1,0 +1,100 @@
+---
+# Funnel is never enabled (ADR-0005). The node is only joined when not logged in;
+# an existing login is never reset.
+- name: Skip Tailscale role when disabled
+  ansible.builtin.debug:
+    msg: "tailscale_enabled is false for {{ inventory_hostname }}: nothing to do."
+  when: not tailscale_enabled | bool
+
+- name: Install and join Tailscale
+  when: tailscale_enabled | bool
+  block:
+    - name: Ensure apt keyrings directory exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download Tailscale apt signing key
+      ansible.builtin.get_url:
+        url: "{{ tailscale_repo_url }}/{{ tailscale_apt_release }}.noarmor.gpg"
+        dest: /etc/apt/keyrings/tailscale-archive-keyring.gpg
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Add Tailscale apt repository
+      ansible.builtin.deb822_repository:
+        name: tailscale
+        types: [deb]
+        uris: ["{{ tailscale_repo_url }}"]
+        suites: ["{{ tailscale_apt_release }}"]
+        components: [main]
+        signed_by: /etc/apt/keyrings/tailscale-archive-keyring.gpg
+        state: present
+      register: tailscale_repo
+
+    - name: Install Tailscale
+      ansible.builtin.apt:
+        name: tailscale
+        state: present
+        update_cache: "{{ tailscale_repo is changed }}"
+
+    - name: Ensure tailscaled is enabled and running
+      ansible.builtin.systemd_service:
+        name: tailscaled
+        enabled: true
+        state: started
+      when: not ansible_check_mode
+
+    - name: Read Tailscale status (read-only)
+      ansible.builtin.command: tailscale status --json
+      register: tailscale_status_raw
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Parse Tailscale backend state
+      ansible.builtin.set_fact:
+        tailscale_backend_state: >-
+          {{ (tailscale_status_raw.stdout | from_json).BackendState
+             if tailscale_status_raw.rc == 0 and tailscale_status_raw.stdout | length > 0
+             else 'Unknown' }}
+
+    - name: Assert auth key is available to join the tailnet
+      ansible.builtin.assert:
+        that:
+          - tailscale_authkey | length > 0
+        fail_msg: >-
+          The node is not logged in (state {{ tailscale_backend_state }}) and tailscale_authkey is empty.
+          Put vault_tailscale_authkey in the vault or run `sudo tailscale up` manually.
+        quiet: true
+      when:
+        - tailscale_backend_state != 'Running'
+        - not ansible_check_mode
+
+    - name: Join the tailnet
+      ansible.builtin.command:
+        argv: >-
+          {{ ['tailscale', 'up',
+              '--auth-key=' ~ tailscale_authkey,
+              '--hostname=' ~ tailscale_hostname,
+              '--accept-dns=' ~ (tailscale_accept_dns | bool | lower),
+              '--ssh=' ~ (tailscale_ssh | bool | lower)]
+             + (['--advertise-tags=' ~ (tailscale_tags | join(','))] if tailscale_tags | length > 0 else []) }}
+      when: tailscale_backend_state != 'Running'
+      changed_when: true
+      no_log: true
+
+    - name: Read Tailscale IPv4 (read-only)
+      ansible.builtin.command: tailscale ip -4
+      register: tailscale_ip
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Report Tailscale address
+      ansible.builtin.debug:
+        msg: "Tailscale IPv4: {{ tailscale_ip.stdout | default('unknown') }} (state before run: {{ tailscale_backend_state }})"

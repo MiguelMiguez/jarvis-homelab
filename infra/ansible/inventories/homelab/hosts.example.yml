@@ -1,0 +1,13 @@
+---
+# Copy to hosts.yml (gitignored) and adjust:
+#   cp inventories/homelab/hosts.example.yml inventories/homelab/hosts.yml
+# Use the LAN IP for the first bootstrap; switch to the Tailscale name
+# (jarvis.<tailnet>.ts.net) once remote-access.yml has been applied.
+all:
+  children:
+    jarvis_servers:
+      hosts:
+        jarvis:
+          ansible_host: 192.168.1.50
+          ansible_user: jarvis
+          ansible_ssh_private_key_file: ~/.ssh/id_ed25519

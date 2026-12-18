@@ -1,0 +1,24 @@
+---
+# Full run in the order of docs/deployment-plan.md (stage 3).
+# Always run first with --check --diff.
+# Usage: ansible-playbook -i inventories/<env>/hosts.yml playbooks/site.yml --check --diff
+- name: Preflight
+  ansible.builtin.import_playbook: preflight.yml
+
+- name: Base
+  ansible.builtin.import_playbook: base.yml
+
+- name: Remote access
+  ansible.builtin.import_playbook: remote-access.yml
+
+- name: Storage
+  ansible.builtin.import_playbook: storage.yml
+
+- name: NVIDIA
+  ansible.builtin.import_playbook: nvidia.yml
+
+- name: Docker
+  ansible.builtin.import_playbook: docker.yml
+
+- name: Deploy
+  ansible.builtin.import_playbook: deploy.yml

@@ -1,0 +1,10 @@
+---
+# Install with: ansible-galaxy collection install -r requirements.yml
+# Modules used:
+#   ansible.posix     -> mount, authorized_key
+#   community.general -> ufw, timezone
+collections:
+  - name: ansible.posix
+    version: ">=1.5.4"
+  - name: community.general
+    version: ">=9.0.0"

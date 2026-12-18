@@ -1,0 +1,18 @@
+---
+users_admin_name: "{{ jarvis_admin_user | default('jarvis') }}"
+users_admin_groups:
+  - sudo
+users_admin_shell: /bin/bash
+
+# Public SSH keys (not secrets). At least one is required: the ssh role
+# disables password authentication and must never lock the admin out.
+users_admin_authorized_keys: []
+
+# Optional SHA-512 password hash for local/sudo login. Comes from Ansible Vault.
+# Empty string = the password is not managed by Ansible.
+users_admin_password_hash: ""
+
+# System accounts without login, e.g. for future host services.
+# - name: jarvis-agent
+#   comment: JARVIS host agent
+users_service_accounts: []

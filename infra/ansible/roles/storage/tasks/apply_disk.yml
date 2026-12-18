@@ -1,0 +1,71 @@
+---
+# Non-destructive changes for one VERIFIED disk. Loop var: storage_disk.
+# No mkfs/parted/wipefs/dd: the filesystem must already exist (ADR-0004).
+- name: Stat mount point of disk {{ storage_disk.name }}
+  ansible.builtin.stat:
+    path: "{{ storage_disk.mount_point }}"
+  register: storage_mp_stat
+
+- name: Create empty mount point for disk {{ storage_disk.name }}
+  ansible.builtin.file:
+    path: "{{ storage_disk.mount_point }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: not storage_mp_stat.stat.exists
+
+- name: Protect unmounted mount point
+  when: not storage_verified[storage_disk.name].mounted
+  block:
+    - name: List content of unmounted mount point ({{ storage_disk.name }})
+      ansible.builtin.find:
+        paths: "{{ storage_disk.mount_point }}"
+        hidden: true
+        file_type: any
+      register: storage_mp_content
+
+    - name: Assert unmounted mount point is empty ({{ storage_disk.name }})
+      ansible.builtin.assert:
+        that:
+          - storage_mp_content.matched == 0
+        fail_msg: >-
+          {{ storage_disk.mount_point }} is not mounted but contains files: something wrote on the
+          system disk. Investigate manually before mounting. Nothing was modified.
+        quiet: true
+
+    - name: Make unmounted mount point immutable ({{ storage_disk.name }})
+      ansible.builtin.file:
+        path: "{{ storage_disk.mount_point }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+        attributes: "+i"
+      when: storage_immutable_mountpoints | bool
+
+- name: Configure fstab by UUID and mount disk {{ storage_disk.name }}
+  ansible.posix.mount:
+    path: "{{ storage_disk.mount_point }}"
+    src: "UUID={{ storage_disk.uuid | lower }}"
+    fstype: "{{ storage_disk.fstype | default('ext4') }}"
+    opts: "{{ storage_mount_options }}"
+    state: mounted
+
+- name: Re-check sentinel after mounting ({{ storage_disk.name }})
+  ansible.builtin.slurp:
+    src: "{{ storage_disk.mount_point }}/{{ storage_sentinel_filename }}"
+  register: storage_sentinel_after
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Assert sentinel after mounting ({{ storage_disk.name }})
+  ansible.builtin.assert:
+    that:
+      - storage_sentinel_after.content is defined
+      - (storage_sentinel_after.content | b64decode | trim) == (storage_disk.label ~ ':' ~ (storage_disk.uuid | lower))
+    fail_msg: >-
+      Mounted {{ storage_disk.mount_point }} but the sentinel is missing or wrong. Do not write to it.
+      Unmount manually (sudo umount {{ storage_disk.mount_point }}) and check docs/recovery.md.
+    quiet: true
+  when: not ansible_check_mode

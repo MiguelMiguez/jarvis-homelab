@@ -1,0 +1,44 @@
+---
+# Loop var: deploy_stack. Runs on the control node data only (lookup); changes nothing.
+- name: Assert stack name is safe ({{ deploy_stack }})
+  ansible.builtin.assert:
+    that:
+      - deploy_stack is match('^[a-z0-9][a-z0-9_-]*$')
+    fail_msg: "Invalid stack name: {{ deploy_stack }}"
+    quiet: true
+
+- name: Load compose file of stack {{ deploy_stack }}
+  ansible.builtin.set_fact:
+    deploy_compose: "{{ lookup('ansible.builtin.file', deploy_compose_src_root ~ '/' ~ deploy_stack ~ '/compose.yaml') | from_yaml }}"
+
+- name: Enforce Compose policies on stack {{ deploy_stack }}
+  ansible.builtin.assert:
+    that:
+      # Pinned image: has a tag or digest, and the tag is not "latest".
+      - item.value.image is defined
+      - item.value.image is search('(@sha256:|:[^/]+$)')
+      - item.value.image is not search(':latest$')
+      # No privileged containers and no raw block devices.
+      - not (item.value.privileged | default(false) | bool)
+      - item.value.devices | default([]) | map('string') | select('search', '/dev/(sd|nvme|hd|vd|disk)') | list | length == 0
+      # Docker socket: never in JARVIS apps; only allowlisted proxies, read-only.
+      - >-
+        (item.value.volumes | default([]) | map('string') | select('search', 'docker\.sock') | list | length == 0)
+        or (item.key in deploy_docker_socket_allowlist
+            and (item.value.volumes | map('string') | select('search', 'docker\.sock')
+                 | reject('search', '(:ro$|.read_only.: True)') | list | length == 0))
+      # Published ports only on loopback (Caddy is the only edge).
+      - >-
+        item.value.ports | default([]) | map('string')
+        | reject('match', '^127\.0\.0\.1:') | reject('search', '.host_ip.: .127\.0\.0\.1.')
+        | list | length == 0
+      # Host network only for allowlisted services.
+      - item.value.network_mode | default('') != 'host' or item.key in deploy_host_network_allowlist
+    fail_msg: >-
+      Service "{{ item.key }}" in stack "{{ deploy_stack }}" violates the Compose policy
+      (pinned image, no privileged, no block devices, no docker.sock outside the read-only proxy,
+      ports only on 127.0.0.1, host network only for {{ deploy_host_network_allowlist }}).
+    quiet: true
+  loop: "{{ deploy_compose.services | default({}) | dict2items }}"
+  loop_control:
+    label: "{{ deploy_stack }}/{{ item.key }}"

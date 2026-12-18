@@ -1,0 +1,7 @@
+---
+# live-restore keeps containers running while dockerd restarts.
+- name: Restart docker
+  ansible.builtin.systemd_service:
+    name: docker
+    state: restarted
+  when: not ansible_check_mode

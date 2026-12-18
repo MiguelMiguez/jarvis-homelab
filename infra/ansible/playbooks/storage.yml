@@ -1,0 +1,13 @@
+---
+# Storage verification (ADR-0004). Read-only unless BOTH are passed:
+#   -e storage_allow_changes=true -e storage_confirm_host=<inventory_hostname>
+# Even then it only writes fstab (UUID, nofail), mounts and protects empty mount points.
+# It never formats, partitions or wipes.
+# Usage: ansible-playbook -i inventories/homelab/hosts.yml playbooks/storage.yml --check --diff
+- name: Data disks verification and mounts
+  hosts: jarvis_servers
+  become: true
+  gather_facts: true
+  roles:
+    - role: storage
+    - role: directories

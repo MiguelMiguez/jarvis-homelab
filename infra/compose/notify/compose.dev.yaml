@@ -1,0 +1,10 @@
+# Development override for notify: named volume, no restart.
+# Usage: docker compose -f compose.yaml -f compose.dev.yaml --profile notify up
+services:
+  ntfy:
+    restart: "no"
+    volumes: !override
+      - ntfy-dev:/var/lib/ntfy
+
+volumes:
+  ntfy-dev: {}

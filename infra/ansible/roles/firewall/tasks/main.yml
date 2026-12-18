@@ -1,0 +1,75 @@
+---
+# This role never disables UFW and never opens ports to "any" over TCP.
+# Allow rules are applied BEFORE enabling UFW so SSH is never cut.
+- name: Assert firewall variables are safe
+  ansible.builtin.assert:
+    that:
+      - firewall_lan_subnet is match('^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)[0-9.]+/(8|9|[12][0-9]|3[0-2])$')
+      - 22 not in firewall_lan_tcp_ports
+    fail_msg: >-
+      firewall_lan_subnet must be a private IPv4 CIDR (got {{ firewall_lan_subnet }}).
+      SSH from LAN is managed by the role; do not list 22 in firewall_lan_tcp_ports.
+    quiet: true
+
+- name: Install UFW
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+
+- name: Allow SSH from the LAN subnet
+  community.general.ufw:
+    rule: allow
+    proto: tcp
+    from_ip: "{{ firewall_lan_subnet }}"
+    to_port: "22"
+    comment: jarvis-ssh-lan
+
+- name: Allow TCP ports on the Tailscale interface
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: "{{ firewall_tailscale_interface }}"
+    proto: tcp
+    to_port: "{{ item | string }}"
+    comment: "jarvis-tailscale-{{ item }}"
+  loop: "{{ firewall_tailscale_tcp_ports | union([22]) }}"
+
+- name: Allow documented LAN exceptions
+  community.general.ufw:
+    rule: allow
+    proto: tcp
+    from_ip: "{{ firewall_lan_subnet }}"
+    to_port: "{{ item | string }}"
+    comment: "jarvis-lan-{{ item }}"
+  loop: "{{ firewall_lan_tcp_ports }}"
+
+- name: Allow direct Tailscale WireGuard UDP
+  community.general.ufw:
+    rule: allow
+    proto: udp
+    to_port: "41641"
+    comment: jarvis-tailscale-wireguard
+  when: firewall_tailscale_direct_udp | bool
+
+- name: Set default incoming policy to deny
+  community.general.ufw:
+    direction: incoming
+    default: deny
+
+- name: Set default outgoing policy to allow
+  community.general.ufw:
+    direction: outgoing
+    default: allow
+
+- name: Set default routed policy to deny
+  community.general.ufw:
+    direction: routed
+    default: deny
+
+- name: Set UFW logging level
+  community.general.ufw:
+    logging: "{{ firewall_logging }}"
+
+- name: Enable UFW
+  community.general.ufw:
+    state: enabled

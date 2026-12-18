@@ -1,0 +1,70 @@
+# Development override for core. Never copied to the server (deploy.yml copies compose.yaml only).
+# Usage (from this directory): docker compose -f compose.yaml -f compose.dev.yaml --profile app up
+# Runs api and web from source (pnpm monorepo at the repo root) with hot reload.
+x-dev-node: &dev-node
+  image: node:24.24.0-trixie-slim
+  user: "${DEV_UID:-1000}:${DEV_GID:-1000}"
+  working_dir: /workspace
+  environment: &dev-node-env
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    CI: "true"
+  volumes:
+    - ../../..:/workspace
+
+services:
+  postgres:
+    restart: "no"
+    volumes: !override
+      - postgres-dev:/var/lib/postgresql/data
+    ports:
+      # Loopback only, so local DB tools and migrations can connect.
+      - "127.0.0.1:${DEV_POSTGRES_PORT:-5432}:5432"
+    # Ports are not published on internal-only networks: dev adds the default bridge.
+    networks: [db, default]
+
+  # One-shot install shared by api and web (avoids two concurrent pnpm installs).
+  deps:
+    <<: *dev-node
+    profiles: [app]
+    restart: "no"
+    command: ["corepack", "pnpm", "install", "--frozen-lockfile"]
+    security_opt: ["no-new-privileges:true"]
+
+  api:
+    <<: *dev-node
+    restart: "no"
+    read_only: false
+    command: ["corepack", "pnpm", "--dir", "apps/api", "start:dev"]
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+    environment:
+      <<: *dev-node-env
+      NODE_ENV: development
+
+  web:
+    <<: *dev-node
+    profiles: [app]
+    restart: "no"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    command: ["corepack", "pnpm", "--dir", "apps/web", "dev", "--host", "0.0.0.0", "--port", "5173"]
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+      api:
+        condition: service_started
+    environment:
+      <<: *dev-node-env
+      # Vite dev server proxies /api to this target (same origin as Caddy in production).
+      VITE_API_PROXY_TARGET: http://api:3000
+    ports:
+      - "127.0.0.1:5173:5173"
+    mem_limit: 768m
+    networks: [default]
+
+  docker-socket-proxy:
+    restart: "no"
+
+volumes:
+  postgres-dev: {}

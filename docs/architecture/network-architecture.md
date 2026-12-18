@@ -44,6 +44,7 @@ escucha en interfaces externas, y UFW decide qué interfaz puede llegar a cada p
 | Home Assistant | `0.0.0.0:8123` (host network) | `:8443` → 8123 | ✔ | ✖ (8123 bloqueado por UFW) |
 | ntfy | `127.0.0.1:8090` | `:8444` | ✔ | ✖ |
 | Jellyfin (futuro) | `127.0.0.1:8096` | `:8920` (TLS) / LAN `:8096` (HTTP) | ✔ | ✔ (excepción documentada) |
+| Frigate (futuro) | `127.0.0.1:8971` (UI autenticada) | a definir en Fase 10 | ✔ | ✖ |
 | Ollama | `127.0.0.1:11434` | — | ✖ | ✖ |
 | Wyoming STT / TTS | `127.0.0.1:10300` / `10200` | — | ✖ | ✖ |
 | PostgreSQL | red Docker interna | — | ✖ | ✖ |
@@ -67,6 +68,7 @@ Política por defecto: `deny incoming`, `allow outgoing`.
 |---|---|---|
 | Permitir | `tailscale0` | 443, 8443, 8444, 22 |
 | Permitir | Subred LAN | 22 |
+| Permitir (Fase 6) | Subred LAN | UDP 5353 (mDNS), UDP 1900 (SSDP) — autodescubrimiento HA (Samsung Tizen, IoT) |
 | Permitir (futuro) | Subred LAN | 8096 (Jellyfin), 445 (Samba) |
 | Permitir | UDP 41641 entrante | Conexión directa WireGuard de Tailscale (opcional; sin él usa DERP) |
 | Denegar | Todo lo demás | — |
@@ -88,6 +90,7 @@ verificación con `ss -tlnp` tras cada despliegue y escaneo desde otro equipo de
 | resto | nada |
 
 - Tailscale SSH: opcional; se mantiene OpenSSH con claves como base.
+- **Antigravity Remote SSH:** OpenSSH mantiene `AllowTcpForwarding local` (con `GatewayPorts no`) para permitir la conexión remota desde Antigravity App en la PC principal sin `FORWARDING_PROHIBITED`.
 - DNS del tailnet: MagicDNS. Un DNS local con bloqueo de publicidad es futuro, y solo para
   el tailnet al principio (si el servidor cae, la LAN de la casa no pierde DNS).
 

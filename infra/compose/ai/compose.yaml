@@ -1,0 +1,112 @@
+# Stack ai: Ollama (GPU) + Wyoming faster-whisper (GPU) + Wyoming Piper (CPU).
+# Profiles: llm (ollama, Phase 3) | voice (whisper + piper, Phase 6).
+# GPU access uses the Compose device reservation for the NVIDIA Container Toolkit
+# (installed by the Ansible "nvidia" role). PENDING verification on the real host:
+# Phase 1 exit criterion "nvidia-smi inside a container". Docs: infra/compose/README.md
+name: jarvis-ai
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-gpu: &gpu
+  resources:
+    reservations:
+      devices:
+        - driver: nvidia
+          count: 1
+          capabilities: [gpu]
+
+services:
+  ollama:
+    image: ollama/ollama:0.40.24
+    profiles: [llm]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    # Runs as root inside the container and writes to a root-owned bind mount: no capability needed.
+    cap_drop: [ALL]
+    environment:
+      TZ: ${TZ:-America/Argentina/Buenos_Aires}
+      # VRAM policy (system-architecture.md section 5, ADR-0007).
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-5m}
+    volumes:
+      - /srv/fast/ollama:/root/.ollama
+    ports:
+      # Home Assistant (host network) and admin CLI tests reach Ollama through loopback.
+      - "127.0.0.1:11434:11434"
+    deploy: *gpu
+    mem_limit: ${OLLAMA_MEM_LIMIT:-4g}
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks: [default, jarvis-ai]
+    logging: *logging
+
+  whisper:
+    # "gpu" tag = Turing and newer (RTX 2060 is Turing); "gpu-legacy" is for pre-Turing cards.
+    image: lscr.io/linuxserver/faster-whisper:3.13.0-gpu
+    profiles: [voice]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    # s6-overlay init chowns /config and drops to PUID/PGID.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-America/Argentina/Buenos_Aires}
+      WHISPER_MODEL: ${WHISPER_MODEL:-small-int8}
+      WHISPER_LANG: ${WHISPER_LANG:-es}
+      WHISPER_BEAM: ${WHISPER_BEAM:-1}
+    volumes:
+      - /srv/fast/whisper:/config
+    ports:
+      - "127.0.0.1:10300:10300"
+    deploy: *gpu
+    mem_limit: ${WHISPER_MEM_LIMIT:-1536m}
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/10300"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    networks: [default, jarvis-ai]
+    logging: *logging
+
+  piper:
+    image: rhasspy/wyoming-piper:2.5.7
+    profiles: [voice]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    command: ["--voice", "${PIPER_VOICE:-es_ES-davefx-medium}"]
+    environment:
+      TZ: ${TZ:-America/Argentina/Buenos_Aires}
+    volumes:
+      - /srv/fast/piper:/data
+    ports:
+      - "127.0.0.1:10200:10200"
+    mem_limit: ${PIPER_MEM_LIMIT:-512m}
+    cpus: ${PIPER_CPUS:-2}
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/10200"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    networks: [default, jarvis-ai]
+    logging: *logging
+
+networks:
+  # Bridge with egress: model downloads (ollama.com, Hugging Face) and loopback publishing.
+  default: {}
+  # Shared with core (jarvis-api). Created once (see README "Redes compartidas").
+  jarvis-ai:
+    external: true

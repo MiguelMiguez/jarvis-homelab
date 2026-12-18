@@ -1,0 +1,13 @@
+---
+tailscale_enabled: true
+
+# From Ansible Vault (vault_tailscale_authkey). Only used when the node is not logged in.
+tailscale_authkey: ""
+tailscale_hostname: "{{ inventory_hostname }}"
+tailscale_tags: ["tag:homelab"]
+tailscale_accept_dns: true
+# OpenSSH with keys stays the access method (network-architecture.md section 5).
+tailscale_ssh: false
+
+tailscale_apt_release: "{{ ansible_facts['distribution_release'] }}"
+tailscale_repo_url: https://pkgs.tailscale.com/stable/ubuntu

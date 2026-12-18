@@ -7,7 +7,9 @@ dentro del repositorio **jarvis-homelab**. Leelo completo antes de modificar alg
 
 - Proyecto personal: servidor doméstico con IA local, domótica, almacenamiento y un asistente "JARVIS".
 - Un solo host físico: Ryzen 5 1500X (4C/8T), 16 GB RAM, RTX 2060 12 GB, Ubuntu Server 26.04 LTS.
-- **Estado actual: solo documentación de diseño.** No hay código, playbooks ni Compose todavía.
+- **Estado actual: documentación de diseño + `infra/ansible` + `infra/compose`** (validados solo
+  de forma estática y, en Compose, con pruebas de arranque en desarrollo; nada aplicado a un host
+  real). No hay código de aplicación todavía.
 - Fuente de verdad de la arquitectura: `docs/`. Las decisiones están en `docs/decisions/` (ADR).
 
 ## Stack aprobado
@@ -96,5 +98,13 @@ adicionales, frameworks CSS pesados.
 
 ## Comandos
 
-Aún no hay comandos de build/test: el código se crea a partir de la Fase 4 del roadmap.
-Cuando existan, se documentarán acá.
+Ansible (desde `infra/ansible`, en WSL2 con el venv activo; ver `infra/ansible/README.md`):
+
+```bash
+make lint                                   # yamllint + ansible-lint (perfil production)
+make syntax ENV=homelab                     # --syntax-check de todos los playbooks
+make check PLAYBOOK=<nombre> ENV=homelab    # --check --diff
+```
+
+El código de aplicación se crea a partir de la Fase 4 del roadmap; sus comandos se
+documentarán acá.

@@ -1,0 +1,4 @@
+# Managed by Ansible (role: monitoring). Manual changes will be overwritten.
+# Monitor all SMART-capable disks: health, attributes, error logs and self-tests.
+# -n standby,q avoids waking sleeping HDDs for polling. Self-tests are read-only.
+DEVICESCAN -a -o on -S on -n standby,q -s {{ monitoring_smartd_schedule }} -W {{ monitoring_smartd_temp_warn }}

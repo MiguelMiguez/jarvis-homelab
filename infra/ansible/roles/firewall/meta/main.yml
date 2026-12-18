@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: jarvis-homelab
+  description: UFW deny-by-default with LAN SSH rescue and Tailscale-only service ports.
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - all
+dependencies: []

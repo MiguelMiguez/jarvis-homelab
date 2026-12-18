@@ -1,0 +1,5 @@
+# Real environment files hold secrets: never commit them.
+.env
+!.env.example
+# Development sample media (media stack).
+.dev-media/

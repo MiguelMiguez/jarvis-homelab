@@ -1,0 +1,22 @@
+---
+# TEMPLATE ONLY. Never put real values in this file.
+# Create the real (encrypted) vault with:
+#   ansible-vault create inventories/development/group_vars/all/vault.yml
+# and copy these keys into it. vault.yml is gitignored.
+
+# sudo password of the admin user (alternative: run playbooks with -K).
+ansible_become_password: ""
+
+# Optional local password hash for the admin user (SSH stays key-only).
+# Generate on the control node: mkpasswd --method=sha-512  (package "whois")
+vault_users_admin_password_hash: ""
+
+# Tailscale auth key (tagged, reusable=false, pre-approved). Only used on first join.
+vault_tailscale_authkey: ""
+
+# Per-stack .env contents rendered by deploy.yml (mode 0600 on the server).
+# Example:
+#   vault_deploy_stack_env:
+#     core:
+#       POSTGRES_PASSWORD: "..."
+vault_deploy_stack_env: {}

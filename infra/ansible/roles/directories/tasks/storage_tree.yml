@@ -1,0 +1,51 @@
+---
+# Loop var: directories_tree. Never writes unless mountpoint + sentinel are verified,
+# so nothing lands on the system disk when a data disk did not mount.
+- name: Find storage declaration for {{ directories_tree.mount_point }}
+  ansible.builtin.set_fact:
+    directories_disk: >-
+      {{ storage_disks | default([])
+         | selectattr('mount_point', 'equalto', directories_tree.mount_point)
+         | first | default({}) }}
+
+- name: Check mount point (read-only) for {{ directories_tree.mount_point }}
+  ansible.builtin.command: mountpoint -q {{ directories_tree.mount_point }}
+  register: directories_tree_mount
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read sentinel for {{ directories_tree.mount_point }}
+  ansible.builtin.slurp:
+    src: "{{ directories_tree.mount_point }}/{{ directories_sentinel_filename }}"
+  register: directories_tree_sentinel
+  failed_when: false
+  when:
+    - directories_disk | length > 0
+    - directories_tree_mount.rc == 0
+
+- name: Decide whether the disk is safe to write for {{ directories_tree.mount_point }}
+  ansible.builtin.set_fact:
+    directories_tree_ok: >-
+      {{ directories_disk | length > 0
+         and directories_tree_mount.rc == 0
+         and directories_tree_sentinel.content is defined
+         and (directories_tree_sentinel.content | b64decode | trim)
+             == (directories_disk.label ~ ':' ~ (directories_disk.uuid | lower)) }}
+
+- name: Skip unverified storage tree {{ directories_tree.mount_point }}
+  ansible.builtin.debug:
+    msg: >-
+      Skipping {{ directories_tree.mount_point }}: not declared in storage_disks, not mounted
+      or sentinel mismatch. Run storage.yml first.
+  when: not directories_tree_ok | bool
+
+- name: Ensure data subdirectories exist on {{ directories_tree.mount_point }}
+  ansible.builtin.file:
+    path: "{{ directories_tree.mount_point }}/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ directories_tree.subdirs }}"
+  when: directories_tree_ok | bool

@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: jarvis-homelab
+  description: Key-only SSH hardening with anti-lockout checks and validated reloads.
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - all
+dependencies: []

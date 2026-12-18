@@ -1,0 +1,117 @@
+---
+# The host is never rebooted by this role. A driver install prints a reboot notice.
+- name: Skip NVIDIA role when disabled
+  ansible.builtin.debug:
+    msg: "nvidia_enabled is false for {{ inventory_hostname }}: nothing to do."
+  when: not nvidia_enabled | bool
+
+- name: Configure NVIDIA driver and container toolkit
+  when: nvidia_enabled | bool
+  block:
+    - name: Assert driver package is pinned explicitly
+      ansible.builtin.assert:
+        that:
+          - nvidia_driver_package | length > 0
+          - nvidia_driver_package != 'CHANGEME'
+          - nvidia_driver_package is match('^nvidia-driver-[0-9]+(-server)?(-open)?$')
+        fail_msg: >-
+          Set nvidia_driver_package (e.g. nvidia-driver-580-server) from
+          `ubuntu-drivers list --gpgpu`. Got: "{{ nvidia_driver_package }}".
+        quiet: true
+
+    - name: Detect NVIDIA GPU (read-only)
+      ansible.builtin.command: lspci -nn
+      register: nvidia_lspci
+      changed_when: false
+      check_mode: false
+
+    - name: Assert an NVIDIA GPU is present
+      ansible.builtin.assert:
+        that:
+          - nvidia_lspci.stdout is search('(?i)nvidia')
+        fail_msg: No NVIDIA device found in lspci output.
+        quiet: true
+
+    - name: Read Secure Boot state (read-only)
+      ansible.builtin.command: mokutil --sb-state
+      register: nvidia_secure_boot
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Warn when Secure Boot is enabled
+      ansible.builtin.debug:
+        msg: >-
+          Secure Boot is enabled: the NVIDIA kernel module must be signed and the MOK
+          enrolled manually at the console after reboot (see docs/procedures/nvidia.md).
+      when: nvidia_secure_boot.stdout is search('SecureBoot enabled')
+
+    - name: Install pinned NVIDIA driver
+      ansible.builtin.apt:
+        name: "{{ nvidia_driver_package }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      register: nvidia_driver_install
+      notify: Notify manual reboot required
+
+    - name: Configure NVIDIA container toolkit repository
+      when: nvidia_install_container_toolkit | bool
+      block:
+        - name: Ensure apt keyrings directory exists
+          ansible.builtin.file:
+            path: /etc/apt/keyrings
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Download NVIDIA container toolkit signing key
+          ansible.builtin.get_url:
+            url: "{{ nvidia_toolkit_gpg_url }}"
+            dest: /etc/apt/keyrings/nvidia-container-toolkit.asc
+            owner: root
+            group: root
+            mode: "0644"
+
+        - name: Add NVIDIA container toolkit repository
+          ansible.builtin.deb822_repository:
+            name: nvidia-container-toolkit
+            types: [deb]
+            uris: ["{{ nvidia_toolkit_repo_url }}"]
+            suites: ["/"]
+            signed_by: /etc/apt/keyrings/nvidia-container-toolkit.asc
+            state: present
+          register: nvidia_toolkit_repo
+
+        - name: Install NVIDIA container toolkit
+          ansible.builtin.apt:
+            name: nvidia-container-toolkit
+            state: present
+            update_cache: "{{ nvidia_toolkit_repo is changed }}"
+
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Enable NVIDIA persistence daemon
+      ansible.builtin.systemd_service:
+        name: nvidia-persistenced
+        enabled: true
+        state: started
+      when:
+        - nvidia_persistence_mode | bool
+        - "'nvidia-persistenced.service' in ansible_facts['services']"
+        - nvidia_driver_install is not changed
+
+    - name: Query GPU with nvidia-smi (read-only)
+      ansible.builtin.command: nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
+      register: nvidia_smi
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Report GPU status
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'nvidia-smi: ' ~ nvidia_smi.stdout if nvidia_smi.rc == 0
+             else 'nvidia-smi not available yet (rc=' ~ nvidia_smi.rc ~ '). A reboot is probably required.' }}

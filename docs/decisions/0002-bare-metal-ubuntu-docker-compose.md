@@ -8,7 +8,7 @@ Un único host con 16 GB de RAM, CPU de 4 núcleos y una GPU que debe compartirs
 Ollama, STT, Frigate y Jellyfin. La CPU no tiene gráficos integrados.
 
 ## Decisión
-Ubuntu Server 26.04 LTS instalado directamente sobre el hardware. Servicios en Docker
+Ubuntu Server 26.04.1 LTS (`ubuntu-26.04.1-live-server-amd64`) instalado directamente sobre el hardware. Servicios en Docker
 Compose, separados en stacks por dominio (`core`, `ai`, `home`, `notify`, `media`).
 Servicios de infraestructura del host (Caddy, tailscaled, restic, agente) como unidades systemd.
 
@@ -30,7 +30,7 @@ Servicios de infraestructura del host (Caddy, tailscaled, restic, agente) como u
 - Sin snapshots de VM; se compensa con LVM snapshots y backups.
 - **Ubuntu 26.04 es reciente**: disponibilidad de drivers NVIDIA, Docker CE y
   `nvidia-container-toolkit` para esta versión debe verificarse antes de instalar.
-  Plan B: usar los paquetes del archivo de Ubuntu (`ubuntu-drivers`, `docker.io`).
+  Plan B: usar los paquetes del archivo de Ubuntu (`ubuntu-drivers`, `docker.io`) o, si hay bloqueos de kernel/CUDA con la RTX 2060, instalar **Ubuntu Server 24.04 LTS** manteniendo el resto de la arquitectura sin cambios.
 - Docker manipula el firewall (ver ADR-0005).
 
 ## Consecuencias

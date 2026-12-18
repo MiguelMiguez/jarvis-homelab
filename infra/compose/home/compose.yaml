@@ -1,0 +1,42 @@
+# Stack home: Home Assistant Container (ADR-0009).
+# Profile: home (Phase 6). Mosquitto is NOT included until ADR-0019 is accepted.
+# Must keep working when core is down: no dependency on other stacks.
+# Docs: infra/compose/README.md
+name: jarvis-home
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.12.2
+    profiles: [home]
+    restart: unless-stopped
+    # Host network is required for mDNS/SSDP discovery (network-architecture.md section 3).
+    # It listens on 0.0.0.0:8123 and is therefore subject to UFW (8123 not allowed from LAN).
+    # Allowed only for this service by the Ansible Compose policy.
+    network_mode: host
+    # No "privileged": USB radios (Zigbee/Z-Wave) will be added as explicit "devices" by
+    # /dev/serial/by-id path when one exists. Default Docker capabilities are kept because
+    # discovery integrations (DHCP, ping) need NET_RAW.
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: ${TZ:-America/Argentina/Buenos_Aires}
+    volumes:
+      - /srv/appdata/homeassistant:/config
+      - /etc/localtime:/etc/localtime:ro
+    mem_limit: ${HA_MEM_LIMIT:-1g}
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8123/manifest.json', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+    logging: *logging

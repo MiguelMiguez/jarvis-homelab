@@ -1,0 +1,19 @@
+---
+# The port is NOT configurable on purpose: changing it with socket activation
+# (ssh.socket on Ubuntu >= 24.04) plus UFW is a common way to get locked out.
+ssh_port: 22
+
+ssh_allow_users:
+  - "{{ jarvis_admin_user | default('jarvis') }}"
+
+ssh_permit_root_login: "no"
+ssh_password_authentication: false
+ssh_kbd_interactive_authentication: false
+ssh_x11_forwarding: false
+ssh_max_auth_tries: 4
+ssh_login_grace_time: 30
+ssh_client_alive_interval: 300
+ssh_client_alive_count_max: 2
+
+# Loaded before Ubuntu's 50-cloud-init.conf: sshd keeps the first value it reads.
+ssh_dropin_path: /etc/ssh/sshd_config.d/10-jarvis-hardening.conf

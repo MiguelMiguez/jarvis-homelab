@@ -1,0 +1,97 @@
+---
+# Phase 1: validate declarations (no host access).
+- name: Assert storage declarations use stable identifiers only
+  ansible.builtin.assert:
+    that:
+      - item.name is defined and item.label is defined and item.mount_point is defined
+      - item.model | default('') | length > 0 and item.model != 'CHANGEME'
+      - item.serial | default('') | length > 0 and item.serial != 'CHANGEME'
+      - item.by_id | default('') | length > 0 and item.by_id != 'CHANGEME'
+      - "'/' not in item.by_id"
+      - item.by_id is not match('^(sd|nvme[0-9]|hd|vd|mmcblk)')
+      - item.by_id is not search('-part[0-9]+$')
+      - item.uuid | default('') is match('^[0-9a-fA-F-]{8,36}$')
+      - item.label is match('^JARVIS_[A-Z0-9_]+$')
+      - item.mount_point is match('^/srv/[a-z0-9_-]+$')
+    fail_msg: >-
+      Invalid declaration for disk "{{ item.name | default('?') }}". Use model, serial,
+      the /dev/disk/by-id NAME of the whole disk (not /dev/sdX) and the filesystem UUID.
+      Fill CHANGEME values from the preflight report.
+    quiet: true
+  loop: "{{ storage_disks }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
+
+- name: Assert storage declarations are unique
+  ansible.builtin.assert:
+    that:
+      - storage_disks | map(attribute='uuid') | unique | length == storage_disks | length
+      - storage_disks | map(attribute='by_id') | unique | length == storage_disks | length
+      - storage_disks | map(attribute='mount_point') | unique | length == storage_disks | length
+    fail_msg: Two storage_disks entries share a UUID, by_id or mount point.
+    quiet: true
+  when: storage_disks | length > 0
+
+- name: Assert explicit confirmation when changes are authorized
+  ansible.builtin.assert:
+    that:
+      - storage_confirm_host == inventory_hostname
+    fail_msg: >-
+      storage_allow_changes=true also requires -e storage_confirm_host={{ inventory_hostname }}.
+      No change was made.
+    quiet: true
+  when: storage_allow_changes | bool
+
+# Phase 2: read-only inspection of the host.
+- name: Read block devices (read-only)
+  ansible.builtin.command: lsblk --json --bytes --output NAME,PATH,TYPE,SIZE,MODEL,SERIAL,WWN,UUID,LABEL,FSTYPE,MOUNTPOINT
+  register: storage_lsblk_raw
+  changed_when: false
+  check_mode: false
+
+- name: Parse block devices
+  ansible.builtin.set_fact:
+    storage_lsblk: "{{ (storage_lsblk_raw.stdout | from_json).blockdevices }}"
+    storage_verified: {}
+
+- name: Verify every declared disk before any change
+  ansible.builtin.include_tasks: verify_disk.yml
+  loop: "{{ storage_disks }}"
+  loop_control:
+    loop_var: storage_disk
+    label: "{{ storage_disk.name }}"
+
+- name: Report storage verification
+  ansible.builtin.debug:
+    var: storage_verified
+
+# Phase 3: non-destructive changes, only after ALL disks passed verification.
+- name: Apply non-destructive mount configuration
+  ansible.builtin.include_tasks: apply_disk.yml
+  loop: "{{ storage_disks }}"
+  loop_control:
+    loop_var: storage_disk
+    label: "{{ storage_disk.name }}"
+  when:
+    - storage_allow_changes | bool
+    - storage_verified[storage_disk.name].present
+
+- name: Summarize pending storage actions
+  ansible.builtin.debug:
+    msg: >-
+      Disks present but not mounted at their mount point:
+      {{ storage_verified | dict2items | selectattr('value.present') | rejectattr('value.mounted')
+         | map(attribute='key') | list }}.
+      Re-run with -e storage_allow_changes=true -e storage_confirm_host={{ inventory_hostname }}
+      to configure fstab (UUID, nofail) and mount them.
+  when:
+    - not storage_allow_changes | bool
+    - storage_verified | dict2items | selectattr('value.present') | rejectattr('value.mounted') | list | length > 0
+
+- name: Fail on pending storage actions when requested
+  ansible.builtin.fail:
+    msg: Some disks are not mounted. See the summary above.
+  when:
+    - storage_fail_on_pending | bool
+    - not storage_allow_changes | bool
+    - storage_verified | dict2items | selectattr('value.present') | rejectattr('value.mounted') | list | length > 0

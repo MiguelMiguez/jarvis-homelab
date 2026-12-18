@@ -1,0 +1,9 @@
+---
+# Docker Engine + Compose plugin. Does not start any stack.
+# Usage: ansible-playbook -i inventories/<env>/hosts.yml playbooks/docker.yml --check --diff
+- name: Docker Engine
+  hosts: jarvis_servers
+  become: true
+  gather_facts: true
+  roles:
+    - role: docker

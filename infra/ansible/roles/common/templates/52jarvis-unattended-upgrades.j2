@@ -1,0 +1,10 @@
+// Managed by Ansible (role: common). Manual changes will be overwritten.
+// Security updates only. Kernel/NVIDIA/Docker upgrades are manual (deployment-plan.md section 7).
+Unattended-Upgrade::Allowed-Origins {
+        "${distro_id}:${distro_codename}-security";
+        "${distro_id}ESMApps:${distro_codename}-apps-security";
+        "${distro_id}ESM:${distro_codename}-infra-security";
+};
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "false";
+Unattended-Upgrade::Automatic-Reboot "{{ 'true' if common_unattended_upgrades_auto_reboot | bool else 'false' }}";

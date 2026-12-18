@@ -1,0 +1,28 @@
+---
+directories_owner: "{{ jarvis_admin_user | default('jarvis') }}"
+
+# /opt/jarvis: compose stacks and their .env files (docs/deployment-plan.md section 0).
+directories_jarvis_root: /opt/jarvis
+
+# /srv/appdata lives on an LVM volume of the M.2 (system disk).
+directories_appdata_root: /srv/appdata
+directories_appdata_require_mount: true
+directories_appdata_services:
+  - postgres
+  - homeassistant
+  - ntfy
+  - jellyfin
+  - frigate
+
+# Subdirectories created ONLY when the data disk is mounted and its sentinel matches.
+# The expected sentinel is taken from storage_disks (same mount_point).
+# Paths used by infra/compose (see infra/compose/README.md section 5).
+directories_storage_trees:
+  - mount_point: /srv/fast
+    subdirs: [ollama, whisper, piper, jellyfin-cache]
+  - mount_point: /srv/data
+    subdirs: [media, photos, documents, frigate]
+  - mount_point: /srv/backup
+    subdirs: [restic]
+
+directories_sentinel_filename: .jarvis-disk-id

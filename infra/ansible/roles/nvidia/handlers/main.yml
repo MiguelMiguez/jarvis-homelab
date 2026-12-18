@@ -1,0 +1,7 @@
+---
+# The role never reboots the host; it only reports that a reboot is pending.
+- name: Notify manual reboot required
+  ansible.builtin.debug:
+    msg: >-
+      The NVIDIA driver was installed or updated. Reboot manually in a maintenance window
+      (sudo systemctl reboot), then run nvidia.yml again to verify.

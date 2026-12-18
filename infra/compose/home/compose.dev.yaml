@@ -1,0 +1,14 @@
+# Development override for home: bridge network + loopback port instead of host network
+# (host networking is not equivalent on Docker Desktop). Discovery (mDNS/SSDP) will not work.
+# Usage: docker compose -f compose.yaml -f compose.dev.yaml --profile home up
+services:
+  homeassistant:
+    restart: "no"
+    network_mode: !reset null
+    volumes: !override
+      - homeassistant-dev:/config
+    ports:
+      - "127.0.0.1:8123:8123"
+
+volumes:
+  homeassistant-dev: {}

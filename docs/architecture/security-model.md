@@ -65,7 +65,7 @@ Reglas:
 ### Red
 - Sin port-forwarding, Funnel bloqueado, ACLs de Tailscale por grupo.
 - UFW deny-by-default; contenedores solo en `127.0.0.1`.
-- SSH: solo claves, sin root, sin password; `AllowUsers` explícito.
+- SSH: solo claves, sin root, sin password; `AllowUsers` explícito; `AllowTcpForwarding local` y `GatewayPorts no` (necesario para Antigravity Connect over SSH).
 
 ### Host
 - Usuario admin con sudo; usuarios de servicio sin login.
@@ -77,7 +77,7 @@ Reglas:
 - `security_opt: no-new-privileges:true`, `cap_drop: [ALL]` + capacidades mínimas.
 - Usuario no-root cuando la imagen lo soporte; `read_only: true` donde sea viable.
 - Montajes mínimos; multimedia montada `:ro` en Jellyfin.
-- Ningún contenedor recibe dispositivos de bloque (`/dev/sd*`) ni `privileged: true`.
+- Ningún contenedor recibe dispositivos de bloque (`/dev/sd*`) ni `privileged: true`. Excepción puntual documentada: passthrough de `/dev/video*` (webcam Logitech 720p USB) solo al contenedor de visión local.
 - `docker.sock` solo a través de `docker-socket-proxy` con `CONTAINERS=1`, `POST=0`.
 
 ### Aplicación (jarvis-api)
@@ -91,8 +91,8 @@ Reglas:
 ### LLM
 - System prompt no es un control de seguridad; los controles están en código.
 - Contenido externo (estados de HA, documentos, respuestas web) se trata como dato no confiable.
-- Política de egreso: contexto marcado como sensible (cámaras, domótica, documentos
-  personales) **nunca** se envía a proveedores cloud. Cloud deshabilitado por defecto.
+- Política de egreso: contexto marcado como sensible (webcam USB, cámaras futuras, domótica, documentos
+  personales) **nunca** se envía a proveedores cloud (**visión 100 % local**). Cloud deshabilitado por defecto.
 - Límite de gasto mensual por proveedor cloud; claves solo en el backend.
 
 ### Secretos

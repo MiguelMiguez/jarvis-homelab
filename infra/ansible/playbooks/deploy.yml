@@ -1,0 +1,57 @@
+---
+# Copies Compose stacks to /opt/jarvis and renders their .env from Ansible Vault.
+# It does NOT run "docker compose up" (ADR-0016: stacks are started manually per phase).
+# Every stack is validated against the repo policies before anything is copied.
+# Usage: ansible-playbook -i inventories/<env>/hosts.yml playbooks/deploy.yml --check --diff
+- name: Deploy JARVIS Compose stacks (files only)
+  hosts: jarvis_servers
+  become: true
+  gather_facts: true
+  vars:
+    deploy_compose_src_root: "{{ playbook_dir }}/../../compose"
+    # Only these services may mount the Docker socket, and only read-only (security-model.md).
+    deploy_docker_socket_allowlist: [docker-socket-proxy]
+    # Only these services may use the host network (Home Assistant discovery).
+    deploy_host_network_allowlist: [homeassistant]
+    # Internal networks shared across stacks; declared "external" in the compose files.
+    deploy_shared_networks: [jarvis-ai, jarvis-notify]
+
+  roles:
+    - role: directories
+
+  tasks:
+    - name: Report when there is nothing to deploy
+      ansible.builtin.debug:
+        msg: "deploy_stacks is empty for {{ inventory_hostname }}: no stack copied."
+      when: deploy_stacks | default([]) | length == 0
+
+    - name: Validate every stack before copying anything
+      ansible.builtin.include_tasks: tasks/validate_stack.yml
+      loop: "{{ deploy_stacks | default([]) }}"
+      loop_control:
+        loop_var: deploy_stack
+
+    - name: Inspect shared Docker networks (read-only)
+      ansible.builtin.command: docker network inspect {{ item }}
+      register: deploy_network_inspect
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      loop: "{{ deploy_shared_networks }}"
+      when: deploy_stacks | default([]) | length > 0
+
+    - name: Create missing shared Docker networks (internal, no egress)
+      ansible.builtin.command: docker network create --internal {{ item.item }}
+      changed_when: true
+      loop: "{{ deploy_network_inspect.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when:
+        - item.rc is defined
+        - item.rc != 0
+
+    - name: Copy and check stacks
+      ansible.builtin.include_tasks: tasks/copy_stack.yml
+      loop: "{{ deploy_stacks | default([]) }}"
+      loop_control:
+        loop_var: deploy_stack

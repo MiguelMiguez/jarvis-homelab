@@ -38,6 +38,12 @@ Un ADR aceptado no se edita en su sustancia: si cambia la decisión se crea uno 
 | [0014](./0014-minimal-observability.md) | Observabilidad mínima sin Prometheus | Propuesta |
 | [0015](./0015-cameras-phased-frigate.md) | Cámaras por fases con Frigate | Propuesta |
 | [0016](./0016-ansible-host-config-secrets.md) | Ansible para el host y Ansible Vault | Propuesta |
+| [0017](./0017-gaming-mode-and-tv-output.md) | Gaming Mode (Steam + PCSX2) y salida HDMI al TV Samsung Tizen | Propuesta |
+| [0018](./0018-media-automation-and-calendar.md) | Automatización multimedia (*arr + Jellyfin + TV) y Google Calendar | Propuesta |
+| [0019](./0019-mqtt-broker-mosquitto.md) | Broker MQTT local con Eclipse Mosquitto | Propuesta |
+| [0020](./0020-workflow-automation-n8n.md) | Orquestador de flujos visuales con n8n | Propuesta |
+| [0021](./0021-dns-adblocker-adguard-home.md) | DNS local con bloqueo de publicidad usando AdGuard Home | Propuesta |
+| [0022](./0022-auxiliary-llm-ui-open-webui.md) | Interfaz auxiliar opcional para Ollama con Open WebUI | Propuesta |
 
 ## Decisiones pendientes
 
