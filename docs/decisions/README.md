@@ -1,0 +1,46 @@
+# Registro de decisiones de arquitectura (ADR)
+
+Cada decisión técnica relevante se documenta acá antes de implementarse.
+
+## Formato
+
+```markdown
+# ADR-NNNN: Título
+- Estado: Propuesta | Aceptada | Reemplazada por ADR-XXXX | Descartada
+- Fecha: AAAA-MM-DD
+## Contexto
+## Decisión
+## Alternativas consideradas
+## Ventajas
+## Desventajas / riesgos
+## Consecuencias
+```
+
+Un ADR aceptado no se edita en su sustancia: si cambia la decisión se crea uno nuevo que lo reemplaza.
+
+## Índice
+
+| ADR | Título | Estado |
+|---|---|---|
+| [0001](./0001-record-architecture-decisions.md) | Registrar decisiones con ADR | Aceptada |
+| [0002](./0002-bare-metal-ubuntu-docker-compose.md) | Ubuntu en bare metal + Docker Compose | Propuesta |
+| [0003](./0003-disk-layout-and-storage-roles.md) | Disposición de discos y roles | Propuesta |
+| [0004](./0004-filesystem-and-storage-safety.md) | ext4 y protección contra formateos | Propuesta |
+| [0005](./0005-network-access-tailscale-caddy.md) | Acceso por Tailscale con Caddy como único borde | Propuesta |
+| [0006](./0006-monorepo-modular-monolith.md) | Monorepo pnpm + monolito modular NestJS | Propuesta |
+| [0007](./0007-llm-provider-adapters-local-first.md) | Adaptadores de LLM, local primero | Propuesta |
+| [0008](./0008-voice-pipeline-wyoming.md) | Voz con Wyoming (faster-whisper + Piper) | Propuesta |
+| [0009](./0009-home-assistant-container.md) | Home Assistant en contenedor | Propuesta |
+| [0010](./0010-controlled-admin-operations.md) | Operaciones administrativas por catálogo | Propuesta |
+| [0011](./0011-backups-restic.md) | Backups con restic + pg_dump | Propuesta |
+| [0012](./0012-notifications-ntfy.md) | Notificaciones con ntfy | Propuesta |
+| [0013](./0013-authentication-authorization.md) | Autenticación local y RBAC | Propuesta |
+| [0014](./0014-minimal-observability.md) | Observabilidad mínima sin Prometheus | Propuesta |
+| [0015](./0015-cameras-phased-frigate.md) | Cámaras por fases con Frigate | Propuesta |
+| [0016](./0016-ansible-host-config-secrets.md) | Ansible para el host y Ansible Vault | Propuesta |
+
+## Decisiones pendientes
+
+- ORM del backend (TypeORM vs Prisma) — Fase 4.
+- Modelos LLM concretos — Fase 3, con benchmark medido.
+- Destino de backup offsite — Fase 11.
