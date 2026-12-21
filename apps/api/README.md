@@ -9,8 +9,8 @@ ORM: [ADR-0023](../../docs/decisions/0023-orm-prisma.md).
 > **Estado:** MVP del backend implementado por incrementos (1–9: health, persistencia, auditoría,
 > auth, proveedores de IA, chat SSE, herramientas, aprobaciones, estado del servidor), verificado
 > con tests y con pruebas manuales contra Ollama, PostgreSQL y docker-socket-proxy reales en
-> desarrollo. Trabajo adelantado de la Fase 4 del [roadmap](../../docs/roadmap.md). **Nada
-> desplegado en el servidor**; falta la imagen Docker (`jarvis/api`).
+> desarrollo. Trabajo adelantado de la Fase 4 del [roadmap](../../docs/roadmap.md). Imagen Docker
+> lista y probada con el `compose.yaml` del stack `core` en desarrollo. **Nada desplegado en el servidor.**
 
 ## Stack
 
@@ -48,6 +48,40 @@ pnpm cli:create-admin --username <nombre>   # primer admin; contraseña por stdi
 
 Base local para `start:dev`: `docker compose -f compose.yaml -f compose.dev.yaml --profile db up -d`
 desde `infra/compose/core`, luego `pnpm migrate:deploy`.
+
+## Imagen Docker
+
+[Dockerfile](./Dockerfile) multi-stage; contexto de build = **raíz del repo** (workspace y lockfile
+de pnpm), filtrado por [.dockerignore](../../.dockerignore) (sin `node_modules`, `.env`, `docs`,
+`infra`, `.git`, tests).
+
+```bash
+# desde la raíz del repo; mismo tag para ambas imágenes (= JARVIS_API_TAG del stack core)
+docker build -f apps/api/Dockerfile --target runtime --build-arg VERSION=0.1.0 -t jarvis/api:0.1.0 .
+docker build -f apps/api/Dockerfile --target migrate -t jarvis/api-migrate:0.1.0 .
+```
+
+| Etapa | Contenido | Tamaño (medido) |
+|---|---|---|
+| `build` | `pnpm install --frozen-lockfile` (solo scripts aprobados: motores de Prisma), `prisma generate`, `nest build`, `pnpm deploy --prod` | — (no se publica) |
+| `runtime` → `jarvis/api` | `dist/`, dependencias de producción y `package.json`. Sin CLI de Prisma ni de Nest, sin código fuente. Se eliminan los query compilers de Prisma para otras bases (solo PostgreSQL) y los source maps de dependencias | ≈ 429 MB (336 MB son la base `node:24.24.0-trixie-slim`) |
+| `migrate` → `jarvis/api-migrate` | CLI de Prisma + schema-engine, `schema.prisma`, migraciones, `prisma.config.ts`. Comando: `prisma migrate deploy` | ≈ 1 GB (dependencias del propio CLI de Prisma); one-shot, nunca corre como servicio |
+
+Propiedades de `jarvis/api`: usuario `node` (uid 1000); archivos de la app propiedad de `root`
+(la app no puede modificar su código); funciona con `read_only: true` + `tmpfs /tmp` y
+`cap_drop: [ALL]`; `HEALTHCHECK` = `GET /api/health`; `NODE_ENV=production`, `HOST=0.0.0.0`.
+
+**Despliegue** (stack `core`): las migraciones son un **paso explícito** previo a levantar o
+actualizar la API ([ADR-0023](../../docs/decisions/0023-orm-prisma.md)):
+
+```bash
+docker compose --profile db up -d --wait
+docker compose --profile migrate run --rm migrate     # idempotente
+docker compose --profile app up -d --wait
+docker compose exec -T api node dist/cli/create-admin.js --username miguel   # primera vez; contraseña por stdin
+```
+
+Verificado en Docker Desktop (2026-12-21): ver [infra/compose/README.md › core](../../infra/compose/README.md#core).
 
 ## Convenciones HTTP
 

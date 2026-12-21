@@ -113,5 +113,12 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e && pnpm build
 pnpm test:int   # integración con PostgreSQL efímero en Docker (requiere Docker)
 ```
 
+Imagen (desde la raíz del repo; ver `apps/api/README.md` › Imagen Docker):
+
+```bash
+docker build -f apps/api/Dockerfile --target runtime -t jarvis/api:<tag> .
+docker build -f apps/api/Dockerfile --target migrate -t jarvis/api-migrate:<tag> .
+```
+
 NestJS 12 es ESM: imports relativos con extensión `.js`. Propiedades decoradas con
 anotación de tipo explícita (Vitest no infiere metadata). Detalle en `apps/api/README.md`.

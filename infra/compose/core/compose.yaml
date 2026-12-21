@@ -1,7 +1,9 @@
 # Stack core: JARVIS API + PostgreSQL + docker-socket-proxy (read-only).
 # The React frontend is NOT a container in production: Caddy (host) serves apps/web/dist.
-# Profiles: db (postgres) | app (postgres + api) | panel (docker-socket-proxy, Phase 7).
+# Profiles: db (postgres) | migrate (one-shot DB migrations) | app (postgres + api)
+#           | panel (docker-socket-proxy, Phase 7).
 # Nothing starts without a profile. Docs: infra/compose/README.md
+# Images jarvis/api and jarvis/api-migrate are built locally from apps/api/Dockerfile.
 name: jarvis-core
 
 x-logging: &logging
@@ -13,7 +15,7 @@ x-logging: &logging
 services:
   postgres:
     image: postgres:17.12-trixie
-    profiles: [db, app]
+    profiles: [db, migrate, app]
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     # The entrypoint chowns PGDATA and drops to the postgres user (gosu).
@@ -36,6 +38,33 @@ services:
       retries: 5
       start_period: 30s
     # No published ports: only reachable through the internal "db" network.
+    networks: [db]
+    logging: *logging
+
+  # One-shot "prisma migrate deploy" (ADR-0023). Explicit step before starting/updating the api:
+  #   docker compose --profile migrate run --rm migrate
+  migrate:
+    image: jarvis/api-migrate:${JARVIS_API_TAG:?JARVIS_API_TAG is required}
+    profiles: [migrate]
+    restart: "no"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB:-jarvis}
+      DB_USER: ${POSTGRES_USER:-jarvis}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      # Prisma CLI: no update checks or telemetry from the server.
+      CHECKPOINT_DISABLE: "1"
+    mem_limit: 512m
+    # Internal network only: no egress needed to apply local migrations.
     networks: [db]
     logging: *logging
 

@@ -25,6 +25,24 @@ describe('validateEnv', () => {
     expect(validateEnv({ ...REQUIRED, SESSION_COOKIE_SECURE: 'false' }).SESSION_COOKIE_SECURE).toBe(false);
   });
 
+  it('treats empty variables as not set (compose "${VAR:-}"), so optional ones use their default', () => {
+    const env = validateEnv({
+      ...REQUIRED,
+      CLOUD_BASE_URL: '',
+      CLOUD_API_KEY: '',
+      DOCKER_PROXY_URL: '',
+      SWAGGER_ENABLED: '',
+      SESSION_COOKIE_SECURE: '',
+      PORT: '',
+    });
+
+    expect(env.CLOUD_BASE_URL).toBeUndefined();
+    expect(env.DOCKER_PROXY_URL).toBeUndefined();
+    expect(env.SESSION_COOKIE_SECURE).toBe(true);
+    expect(env.PORT).toBe(3000);
+    expect(() => validateEnv({ ...REQUIRED, SESSION_SECRET: '' })).toThrow('SESSION_SECRET');
+  });
+
   it('converts numeric strings from the environment', () => {
     const env = validateEnv({ ...REQUIRED, PORT: '8080', DB_PORT: '55432' });
 

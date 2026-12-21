@@ -51,7 +51,7 @@ infra/compose/
 | Requisito | Implementación |
 |---|---|
 | Nada se despliega por defecto | **Todos** los servicios tienen `profiles`. `docker compose up -d` sin profile no levanta nada. Para fijar qué arranca en cada servidor se usa `COMPOSE_PROFILES` en el `.env`. |
-| Imágenes fijadas | Tag de versión exacto verificado en el registry (nunca `latest`). `jarvis/api` usa `JARVIS_API_TAG` obligatorio. |
+| Imágenes fijadas | Tag de versión exacto verificado en el registry (nunca `latest`). `jarvis/api` y `jarvis/api-migrate` se construyen localmente y usan `JARVIS_API_TAG` obligatorio. |
 | Puertos | Solo `127.0.0.1:<puerto>`. Caddy (host) es el único borde. Postgres y socket-proxy **no** publican puertos. |
 | Redes privadas | Red `internal` por stack para bases de datos y el proxy. Redes compartidas `internal` entre stacks (§4). |
 | Privilegios | Sin `privileged`. `no-new-privileges` en todos. `cap_drop: [ALL]` donde la imagen lo permite y caps mínimas explícitas donde el init las necesita (§6). |
@@ -266,19 +266,27 @@ Diferencias de `compose.dev.yaml` con producción:
 
 ### core
 
-- **Qué hace:** API NestJS de JARVIS (`api`), su base de datos (`postgres`) y el acceso de solo
-  lectura a la API Docker para el panel del homelab (`docker-socket-proxy`, `CONTAINERS=1`,
-  `INFO=1`, `POST=0`).
-- **Dependencias:** redes externas `jarvis-ai` y `jarvis-notify` creadas. La imagen
-  `jarvis/api:<JARVIS_API_TAG>` se construye desde `apps/api` (en desarrollo; el Dockerfile
-  se agrega en un incremento posterior, ver [apps/api/README.md](../../apps/api/README.md)).
+- **Qué hace:** API NestJS de JARVIS (`api`), sus migraciones (`migrate`, one-shot), su base de
+  datos (`postgres`) y el acceso de solo lectura a la API Docker para el panel del homelab
+  (`docker-socket-proxy`, `CONTAINERS=1`, `INFO=1`, `POST=0`).
+- **Dependencias:** redes externas `jarvis-ai` y `jarvis-notify` creadas. Imágenes
+  `jarvis/api:<JARVIS_API_TAG>` y `jarvis/api-migrate:<JARVIS_API_TAG>` construidas **en el
+  servidor** desde `apps/api/Dockerfile` (no se publican en ningún registry; ver
+  [apps/api/README.md › Imagen Docker](../../apps/api/README.md#imagen-docker)).
   Contrato de la imagen: escucha en `${HOST}:3000` (`HOST=0.0.0.0` en el contenedor; la app usa
   `127.0.0.1` por defecto fuera de él) y responde `GET /api/health` con 2xx sin autenticación.
-  Ollama, ntfy y HA son **opcionales** en tiempo de ejecución: la API debe degradar si no están.
-- **Iniciar:** `--profile db` (solo Postgres, paso 1 del plan) → `--profile app` (Postgres + API)
-  → `--profile panel` (Fase 7).
+  Ollama, ntfy y HA son **opcionales** en tiempo de ejecución: la API degrada si no están.
+- **Iniciar:** `--profile db` (solo Postgres, paso 1 del plan) → `--profile migrate run --rm migrate`
+  → `--profile app` (Postgres + API) → `--profile panel` (Fase 7).
 - **Detener:** `--profile app --profile panel stop`.
-- **Actualizar:** §9.2. Siempre `pg_dump` antes.
+- **Actualizar:** §9.2. Siempre `pg_dump` antes. Orden: construir las dos imágenes con el tag nuevo
+  → cambiar `JARVIS_API_TAG` → `--profile migrate run --rm migrate` → `--profile app up -d`.
+  Si la migración falla, la API anterior sigue corriendo (las migraciones son aditivas hasta ahora).
+- **Verificado en desarrollo (2026-12-21, Docker Desktop):** `migrate` aplica las 5 migraciones y
+  es idempotente; `api` queda `healthy` con `read_only`, `cap_drop: ALL`, usuario `node`, 512 MB y
+  puerto solo en `127.0.0.1`; login, chat SSE con Ollama por la red `jarvis-ai` y estado del
+  servidor funcionan; con `panel`, el proxy lista contenedores y un `POST .../restart` desde el
+  contenedor de la API recibe `403`. Pendiente en el servidor real: Caddy delante y `/srv/appdata`.
 - **Recuperar datos:**
   ```bash
   # 1) Restaurar el dump desde restic a un directorio temporal

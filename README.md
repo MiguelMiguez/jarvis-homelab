@@ -43,6 +43,7 @@ Acceso **solo por LAN y Tailscale**. Ningún puerto se abre en el router del ISP
 | [docs/architecture/security-model.md](./docs/architecture/security-model.md) | Modelo de amenazas, niveles de privilegio, controles |
 | [docs/hardware/hardware-inventory.md](./docs/hardware/hardware-inventory.md) | Inventario, roles de discos, pendientes de verificación |
 | [docs/deployment-plan.md](./docs/deployment-plan.md) | Procedimiento de despliegue por etapas |
+| [docs/guides/vm-virtualbox.md](./docs/guides/vm-virtualbox.md) | VM de desarrollo en VirtualBox: Ansible + stack `core` antes del servidor real |
 | [docs/roadmap.md](./docs/roadmap.md) | Fases, entregables y criterios de salida |
 | [docs/decisions/](./docs/decisions/README.md) | Registros de decisiones de arquitectura (ADR) |
 

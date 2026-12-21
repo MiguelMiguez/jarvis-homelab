@@ -15,7 +15,7 @@
 > | Stack `ai` (Ollama, Wyoming whisper/piper) | 3, 6 | Acceso a GPU, benchmark real |
 > | Stack `core` (PostgreSQL, `api`, docker-socket-proxy) | 4, 7 | Imagen `jarvis/api` (Fase 4) |
 > | Stacks `home`, `notify`, `media`, `cameras` | 6, 7, 9, 10 | Arranque en el host real con `/srv/*` |
-> | `apps/api` (NestJS + Prisma, [ADR-0023](./decisions/0023-orm-prisma.md)): MVP backend (incrementos 1–9) | 4–8 | Imagen Docker, despliegue, frontend, TOTP, ntfy, agente de host; ver [apps/api/README.md](../apps/api/README.md) |
+> | `apps/api` (NestJS + Prisma, [ADR-0023](./decisions/0023-orm-prisma.md)): MVP backend (incrementos 1–9) e imagen Docker (`jarvis/api` + `jarvis/api-migrate`) | 4–8 | Despliegue en el servidor, frontend, TOTP, ntfy, agente de host; ver [apps/api/README.md](../apps/api/README.md) |
 
 ## Resumen
 

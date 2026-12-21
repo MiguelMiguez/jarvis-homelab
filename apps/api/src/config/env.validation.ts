@@ -227,7 +227,10 @@ function crossFieldErrors(env: EnvironmentVariables): string[] {
 }
 
 export function validateEnv(raw: Record<string, unknown>): EnvironmentVariables {
-  const env = plainToInstance(EnvironmentVariables, raw, {
+  // An empty variable (e.g. "CLOUD_BASE_URL=" or compose "${VAR:-}") means "not set":
+  // optional ones fall back to their default, required ones still fail.
+  const present = Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== ''));
+  const env = plainToInstance(EnvironmentVariables, present, {
     enableImplicitConversion: true,
     exposeDefaultValues: true,
   });
