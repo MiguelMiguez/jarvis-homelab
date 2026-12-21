@@ -70,4 +70,7 @@ Entorno: Ubuntu Server 26.04.1 LTS (`7.0.0-48-generic`), RTX 2060 12 GB (`580.19
 | `ai` / `ollama` (`ollama/ollama:0.40.24`, profile `llm`) | ✅ healthy | Montado en `/srv/fast/ollama`; puerto solo en `127.0.0.1:11434`; `qwen2.5:7b` cargado 100 % GPU (`4 643 MiB` VRAM, **60,45 tok/s** en caliente; detalle en [llm-phase3.md](../../docs/benchmarks/llm-phase3.md)) |
 | `core` / `postgres` (`postgres:17.12-trixie`, profile `db`) | ✅ healthy | Montado en `/srv/appdata/postgres`; sin puertos publicados en el host |
 | Imágenes `jarvis/api:0.1.0` y `jarvis/api-migrate:0.1.0` | ✅ construidas | Build local desde `/opt/jarvis/repo` con `apps/api/Dockerfile` (`62,5 s` + `51,8 s`) |
-| `core` / `migrate`, `api`, `panel` (`docker-socket-proxy`) | ⏳ Pendiente | Siguiente paso de validación en `jarvis` |
+| `core` / `migrate` (`jarvis/api-migrate:0.1.0`, profile `migrate`) | ✅ OK | Aplicó las 5 migraciones Prisma contra PostgreSQL real |
+| `core` / `api` (`jarvis/api:0.1.0`, profile `app`) | ✅ healthy | `GET http://127.0.0.1:3000/api/health` → `200 {"status":"ok",...}`; puerto solo en `127.0.0.1:3000` (`ss -tlnH`); primer admin `miguel` creado vía `create-admin.js` |
+| `core` / `docker-socket-proxy` (`v0.5.0`, profile `panel`) | ✅ healthy | Sin puertos publicados en el host (`2375/tcp` solo en red interna `jarvis-core_docker-api`) |
+| Exposición de puertos (`ss -tlnH`) | ✅ OK | Único servicio TCP en `0.0.0.0` es `sshd` (`:22`); Ollama (`11434`) y API (`3000`) solo en `127.0.0.1` |
