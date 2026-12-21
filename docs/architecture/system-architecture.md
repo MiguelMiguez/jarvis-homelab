@@ -104,19 +104,27 @@ sensibles en contenedores.
 ## 3. Backend: `jarvis-api` (NestJS, monolito modular)
 
 Un único proceso, módulos por dominio, integraciones detrás de interfaces.
+Implementación y documentación por módulo: [`apps/api/README.md`](../../apps/api/README.md).
 
 | Módulo | Responsabilidad | Fase |
 |---|---|---|
-| `auth` | Usuarios, sesiones (cookie httpOnly), roles, re-autenticación (step-up) | MVP |
-| `assistant` | Conversaciones, orquestación de prompts, streaming SSE, ejecución de tools | MVP |
-| `llm` | Puerto `LlmProvider`; adaptadores `ollama`, `openai-compatible`, `anthropic`; router por política | MVP |
-| `audit` | Registro inmutable (append-only) de acciones y tool calls | MVP |
-| `voice` | Proxy a Wyoming STT/TTS para el navegador | Siguiente |
-| `home` | Cliente REST/WebSocket de Home Assistant; tools de domótica | Siguiente |
-| `homelab` | Estado de contenedores (vía proxy RO), GPU, sistema; solicitudes al agente | Siguiente |
-| `storage` | Uso de discos, SMART, estado de backups — **solo lectura** | Siguiente |
-| `automation` | Jobs programados del homelab (`@nestjs/schedule`) con estado en PostgreSQL | Siguiente |
-| `notification` | Puerto `Notifier`; adaptador `ntfy` | Siguiente |
+| `AuthModule` | Usuarios, sesiones (cookie httpOnly), roles, re-autenticación (step-up) | MVP |
+| `ChatModule` | Conversaciones, mensajes, streaming SSE | MVP |
+| `AIProviderModule` | Puerto `LlmProvider`; adaptadores `ollama` y cloud (abstracto/extensible); router por política; límites de consumo y métricas | MVP |
+| `AgentModule` | Bucle acotado de tool calling (máximo de pasos, sin autonomía): el LLM propone, el servidor decide | MVP (básico) |
+| `ToolsModule` | Registro tipado de tools (allowlist), validación de argumentos, nivel de riesgo, permisos, ejecución y registro de resultados | MVP |
+| `ApprovalModule` | Solicitudes de aprobación para tools L2: objeto con expiración, aprobado fuera del chat y validado por el servidor | MVP (básico) |
+| `AuditModule` | Registro inmutable (append-only) de acciones y tool calls | MVP |
+| `SystemModule` | Healthcheck y estado del servidor (contenedores vía proxy RO, CPU/RAM/disco/GPU) — **solo lectura** | MVP |
+| `SettingsModule` | Configuración persistida (proveedores habilitados, modelos por defecto, presupuestos) | MVP |
+| `IntegrationModule` | Clientes de servicios del homelab: Home Assistant, docker-socket-proxy, agente de host (Fase 8) | Siguiente |
+| `NotificationModule` | Puerto `Notifier`; adaptador `ntfy` | Siguiente |
+| `voice` | Proxy a Wyoming STT/TTS para el navegador | Siguiente (no se implementa aún) |
+| `automation` | Jobs programados (`@nestjs/schedule`) con estado en PostgreSQL | Siguiente (no se implementa aún) |
+
+Equivalencia con nombres usados antes en esta documentación: `assistant` → `ChatModule` +
+`AgentModule`; `llm` → `AIProviderModule`; `homelab` y `storage` → `SystemModule` (lectura)
++ `IntegrationModule` (clientes); `home` → `IntegrationModule` + tools de `ToolsModule`.
 
 ### Puerto de LLM (contrato conceptual)
 
@@ -137,40 +145,50 @@ sensibles a otro proveedor cloud.
 
 ### Tools del asistente
 
-Cada tool declara su nivel de privilegio (ver [security-model](./security-model.md)):
+Cada tool declara su nivel de privilegio (ver [security-model](./security-model.md)). Contrato,
+invariantes y flujo de invocación: [apps/api/README.md › ToolsModule](../../apps/api/README.md).
 
-| Tool | Nivel | Ejemplo |
-|---|---|---|
-| `homelab.status` | L0 | "¿Cómo está el servidor?" |
-| `storage.usage` | L0 | "¿Cuánto espacio queda?" |
-| `home.get_state` | L0 | "¿Está prendida la luz del living?" |
-| `home.call_service` (dominios permitidos) | L1 | "Apagá la luz del living" |
-| `homelab.request_action` (catálogo) | L2 | "Reiniciá Home Assistant" → confirmación |
-| formatear, borrar, shell, cambiar firewall | L3 | **No existe** |
+| Tool | Nivel | Estado | Ejemplo |
+|---|---|---|---|
+| `system.api_health` | L0 | Implementada | "¿Está bien la API?" |
+| `ai.list_providers`, `ai.my_usage` | L0 | Implementadas | "¿Qué modelos hay?" / "¿Cuánto usé este mes?" |
+| `homelab.status` | L0 | Implementada (host, disco de Docker, base, contenedores, Ollama; GPU y `/srv/*` pendientes del agente) | "¿Cómo está el servidor?" |
+| `storage.usage` | L0 | Planeada | "¿Cuánto espacio queda?" |
+| `home.get_state` | L0 | Planeada (Fase 6) | "¿Está prendida la luz del living?" |
+| `home.call_service` (dominios permitidos) | L1 | Planeada (Fase 6) | "Apagá la luz del living" |
+| `homelab.request_action` (catálogo) | L2 | Planeada (Fase 8) | "Reiniciá Home Assistant" → confirmación |
+| formatear, borrar, shell, cambiar firewall | L3 | **No existe** (ni representable) | — |
 
 ### Modelo de datos inicial (PostgreSQL)
 
-| Entidad | Notas |
-|---|---|
-| `user`, `session` | Hash argon2id; sesiones revocables |
-| `conversation`, `message` | Mensajes con proveedor/modelo usado y tokens |
-| `provider_config` | Proveedores habilitados, modelos por defecto; claves en `.env`, no en DB |
-| `tool_invocation` | Tool, argumentos, nivel, resultado, confirmación |
-| `audit_event` | Append-only (sin UPDATE/DELETE para el rol de la app) |
-| `job_run` | Ejecuciones de jobs programados |
-| `notification` | Historial de avisos enviados |
+Esquema: [`apps/api/prisma/schema.prisma`](../../apps/api/prisma/schema.prisma). Tablas en
+`snake_case` plural; ids UUIDv7.
 
-Migraciones versionadas desde el inicio. ORM a definir en Fase 4 (ADR pendiente):
-TypeORM o Prisma, uno solo.
+| Tabla | Estado | Notas |
+|---|---|---|
+| `users`, `sessions` | Creada | Hash argon2id; sesiones revocables; se guarda el SHA-256 del token, nunca el token; `reauthenticated_at` para step-up |
+| `conversations`, `messages` | Creada | Mensajes con proveedor/modelo usado y tokens. Conversación con `sensitivity` (`standard`/`sensitive`, un solo sentido, impuesto por trigger). Borrar un usuario con conversaciones está restringido (FK `RESTRICT`) |
+| `settings` | Creada | Clave/valor JSON no secreto (proveedores habilitados, modelos por defecto, presupuestos); claves API en `.env`, no en DB |
+| `tool_invocations` | Creada | Tool, argumentos validados, nivel (`L0`–`L2`; **`L3` no existe en el enum**), estado, resultado |
+| `approvals` | Creada | Una por invocación; estado, expiración, quién decidió |
+| `audit_events` | Creada | Sin FK a usuarios. Append-only impuesto por triggers (rechazan `UPDATE`/`DELETE`/`TRUNCATE`) |
+| `llm_usage` | Creada | Un registro por pedido a un LLM: proveedor, modelo, tokens, costo USD, latencias, resultado. Base del presupuesto cloud mensual y de las métricas |
+| `job_run` | Futuro | Ejecuciones de jobs programados |
+| `notification` | Futuro | Historial de avisos enviados |
+
+Migraciones versionadas desde el inicio con Prisma ORM 7
+([ADR-0023](../decisions/0023-orm-prisma.md)).
 
 ## 4. Flujos principales
 
 ### 4.1 Chat
-1. Web → `POST /api/conversations/:id/messages` (cookie de sesión).
-2. `assistant` arma contexto, `LlmRouter` elige proveedor.
-3. Respuesta en streaming por **SSE** al navegador.
-4. Si el modelo pide una tool: se valida nivel y rol; L0/L1 se ejecutan, L2 genera una
-   solicitud de confirmación que el usuario aprueba en la UI (no en el chat de texto).
+1. Web → `POST /api/v1/conversations/:id/messages` (cookie de sesión + header CSRF).
+2. `ChatModule` arma el contexto; `AiService` aplica límites y `LlmRouter` elige proveedor según
+   la sensibilidad de la conversación. Los rechazos responden JSON antes de guardar nada.
+3. Respuesta en streaming por **SSE** al navegador; se guarda solo la respuesta completa.
+   Si el navegador se desconecta, se aborta la generación.
+4. Si el modelo pide una tool (incrementos siguientes): se valida nivel y rol; L0/L1 se ejecutan,
+   L2 genera una solicitud de confirmación que el usuario aprueba en la UI (no en el chat de texto).
 
 ### 4.2 Voz (push-to-talk)
 1. Navegador graba con `MediaRecorder` (requiere HTTPS → certificado ts.net).
@@ -179,11 +197,14 @@ TypeORM o Prisma, uno solo.
 4. Wake word y satélites: futuro, vía Home Assistant Assist.
 
 ### 4.3 Acción administrativa (Fase 8)
-1. Usuario/LLM solicita `restart:homeassistant`.
-2. API valida rol `admin`, nivel L2, pide confirmación + re-autenticación reciente.
-3. API envía `{actionId}` al agente por socket Unix.
-4. Agente busca el ID en su catálogo estático, ejecuta el comando fijo, devuelve resultado.
-5. Se registra en `audit_event` y se notifica por ntfy.
+1. Usuario/LLM solicita la herramienta L2 (p. ej. `homelab.request_action` con `restart:homeassistant`).
+2. `ToolsModule` valida rol `admin` y argumentos, y **no ejecuta**: crea la invocación
+   `pending_approval` y su aprobación (vence en 10 min). *(Implementado.)*
+3. El admin abre la aprobación en la UI, se re-autentica (≤ 5 min) y aprueba con la confirmación
+   firmada que ata herramienta + argumentos + vencimiento. Un solo uso; auditado antes de ejecutar. *(Implementado.)*
+4. API envía `{actionId}` al agente por socket Unix. *(Fase 8.)*
+5. Agente busca el ID en su catálogo estático, ejecuta el comando fijo, devuelve resultado. *(Fase 8.)*
+6. Se registra en `audit_events` *(implementado)* y se notifica por ntfy *(pendiente, `NotificationModule`)*.
 
 ## 5. Presupuestos de recursos (estimados, a medir)
 

@@ -1,6 +1,15 @@
 # Modelo de seguridad
 
-> Estado: **propuesta**. Ningún control fue implementado ni verificado todavía.
+> Estado: **propuesta, implementación parcial**. Implementados y verificados con tests en
+> `apps/api` (no desplegados): validación de configuración y entradas, auditoría append-only,
+> `L3` no representable en la base, sesiones argon2id + cookie `httpOnly`/`Secure`/`SameSite=Strict`
+> revocables, RBAC, CSRF por header propio, límites de login y step-up; política de egreso a cloud
+> (contexto sensible solo local, conversación sensible de un solo sentido), cloud apagado por defecto
+> y presupuesto mensual; herramientas por lista permitida estática con validación estricta,
+> lectura/escritura separadas y L2 nunca ejecutado sin aprobación humana (confirmación firmada que
+> ata herramienta + argumentos + vencimiento, step-up ≤ 5 min, un solo uso, vencimiento a 10 min).
+> Pendientes: TOTP (Fase 8) y aviso ntfy de acciones L2.
+> El resto no fue implementado ni verificado todavía.
 
 ## 1. Activos
 
@@ -85,7 +94,13 @@ Reglas:
 - Protección CSRF para métodos mutantes; rate limiting en login.
 - RBAC: `admin`, `member` (y `guest` futuro).
 - Validación de toda entrada (DTOs). Respuestas de error sin detalles internos.
-- `audit_event` append-only: el rol de base de datos de la app no tiene UPDATE/DELETE sobre esa tabla.
+- `audit_events` append-only: triggers de PostgreSQL rechazan `UPDATE`, `DELETE` y `TRUNCATE`
+  para cualquier rol, incluido el dueño de la tabla (migración `audit_append_only`, verificado con
+  tests de integración). **Limitación:** la app se conecta hoy como `POSTGRES_USER`, que es
+  superusuario y podría deshabilitar triggers a propósito. Endurecimiento pendiente: rol de
+  aplicación sin superusuario ni ownership de las tablas.
+- Metadata de auditoría saneada antes de guardar (claves secretas redactadas, tamaño acotado) y
+  `X-Request-Id` generado por el servidor para correlacionar logs y eventos.
 - TOTP para `admin`: Fase 8 (requisito para habilitar L2).
 
 ### LLM

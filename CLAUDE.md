@@ -9,7 +9,7 @@ dentro del repositorio **jarvis-homelab**. Leelo completo antes de modificar alg
 - Un solo host físico: Ryzen 5 1500X (4C/8T), 16 GB RAM, RTX 2060 12 GB, Ubuntu Server 26.04 LTS.
 - **Estado actual: documentación de diseño + `infra/ansible` + `infra/compose`** (validados solo
   de forma estática y, en Compose, con pruebas de arranque en desarrollo; nada aplicado a un host
-  real). No hay código de aplicación todavía.
+  real) **+ `apps/api` en desarrollo por incrementos** (ver `apps/api/README.md`).
 - Fuente de verdad de la arquitectura: `docs/`. Las decisiones están en `docs/decisions/` (ADR).
 
 ## Stack aprobado
@@ -106,5 +106,12 @@ make syntax ENV=homelab                     # --syntax-check de todos los playbo
 make check PLAYBOOK=<nombre> ENV=homelab    # --check --diff
 ```
 
-El código de aplicación se crea a partir de la Fase 4 del roadmap; sus comandos se
-documentarán acá.
+Backend (desde `apps/api`; pnpm 12 vía `npx pnpm@12.30.1` si no está instalado):
+
+```bash
+pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e && pnpm build
+pnpm test:int   # integración con PostgreSQL efímero en Docker (requiere Docker)
+```
+
+NestJS 12 es ESM: imports relativos con extensión `.js`. Propiedades decoradas con
+anotación de tipo explícita (Vitest no infiere metadata). Detalle en `apps/api/README.md`.

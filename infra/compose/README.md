@@ -270,8 +270,10 @@ Diferencias de `compose.dev.yaml` con producción:
   lectura a la API Docker para el panel del homelab (`docker-socket-proxy`, `CONTAINERS=1`,
   `INFO=1`, `POST=0`).
 - **Dependencias:** redes externas `jarvis-ai` y `jarvis-notify` creadas. La imagen
-  `jarvis/api:<JARVIS_API_TAG>` se construye en la Fase 4 (todavía no existe `apps/api`).
-  Contrato de la imagen: escucha en `:3000` y responde `GET /api/health` con 2xx sin autenticación.
+  `jarvis/api:<JARVIS_API_TAG>` se construye desde `apps/api` (en desarrollo; el Dockerfile
+  se agrega en un incremento posterior, ver [apps/api/README.md](../../apps/api/README.md)).
+  Contrato de la imagen: escucha en `${HOST}:3000` (`HOST=0.0.0.0` en el contenedor; la app usa
+  `127.0.0.1` por defecto fuera de él) y responde `GET /api/health` con 2xx sin autenticación.
   Ollama, ntfy y HA son **opcionales** en tiempo de ejecución: la API debe degradar si no están.
 - **Iniciar:** `--profile db` (solo Postgres, paso 1 del plan) → `--profile app` (Postgres + API)
   → `--profile panel` (Fase 7).

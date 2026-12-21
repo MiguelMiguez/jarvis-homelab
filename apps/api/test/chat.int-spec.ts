@@ -1,0 +1,315 @@
+import { randomUUID } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { LLM_PROVIDERS } from '../src/ai/llm.types.js';
+import { OllamaProvider } from '../src/ai/providers/ollama.provider.js';
+import { OpenAiCompatibleProvider } from '../src/ai/providers/openai-compatible.provider.js';
+import { sleep, startFakeServer, type FakeServer } from '../src/ai/testing/fake-http.test-helper.js';
+import { AppModule } from '../src/app.module.js';
+import { UsersService } from '../src/auth/users.service.js';
+import { configureApp } from '../src/bootstrap/configure-app.js';
+import { SYSTEM_PROMPT } from '../src/chat/chat-context.js';
+import { PrismaService } from '../src/database/prisma.service.js';
+
+const PASSWORD = 'correct horse battery staple';
+const CSRF = { 'X-Jarvis-CSRF': '1' };
+const TIMEOUTS = { firstTokenMs: 5_000, idleMs: 5_000, totalMs: 20_000 };
+
+type Scenario = 'ok' | 'not_found' | 'slow';
+
+interface SseEvent {
+  event: string;
+  data: Record<string, unknown>;
+}
+
+function parseSse(text: string): SseEvent[] {
+  return text
+    .split('\n\n')
+    .filter((block) => block.startsWith('event:'))
+    .map((block) => {
+      const [eventLine, dataLine] = block.split('\n');
+      return { event: eventLine!.slice(7), data: JSON.parse(dataLine!.slice(6)) as Record<string, unknown> };
+    });
+}
+
+describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let ollama: FakeServer;
+  let cloud: FakeServer;
+  let baseUrl: string;
+  let scenario: Scenario = 'ok';
+  let ollamaAborts = 0;
+
+  beforeAll(async () => {
+    ollama = await startFakeServer(async (_req, res) => {
+      if (scenario === 'not_found') {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        res.end('{"error":"model \'fake-model\' not found"}');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      res.write('{"message":{"content":"Hola"},"done":false}\n');
+      if (scenario === 'slow') {
+        res.on('close', () => (ollamaAborts += 1));
+        return; // keep the stream open until the client aborts
+      }
+      await sleep(5);
+      res.write('{"message":{"content":" mundo"},"done":false}\n');
+      res.end('{"done":true,"done_reason":"stop","prompt_eval_count":21,"eval_count":2}\n');
+    });
+    cloud = await startFakeServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"choices":[{"delta":{"content":"cloud"},"finish_reason":"stop"}]}\n\n');
+      res.write('data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\n');
+      res.end('data: [DONE]\n\n');
+    });
+
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(LLM_PROVIDERS)
+      .useValue([
+        new OllamaProvider({ baseUrl: ollama.url, defaultModel: 'fake-model', maxConcurrency: 4 }, TIMEOUTS),
+        new OpenAiCompatibleProvider(
+          {
+            id: 'openai',
+            baseUrl: `${cloud.url}/v1`,
+            apiKey: 'sk-fake-key-0123456789',
+            defaultModel: 'cloud-model',
+            inputUsdPerMTok: 1,
+            outputUsdPerMTok: 1,
+            monthlyBudgetUsd: 5,
+            maxConcurrency: 2,
+          },
+          TIMEOUTS,
+        ),
+      ])
+      .compile();
+    app = moduleRef.createNestApplication<NestExpressApplication>();
+    configureApp(app as NestExpressApplication);
+    await app.init();
+    const server = app.getHttpServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    prisma = app.get(PrismaService);
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await ollama.close();
+    await cloud.close();
+  });
+
+  beforeEach(() => {
+    scenario = 'ok';
+  });
+
+  const http = () => request(app.getHttpServer());
+
+  async function newUser(): Promise<string> {
+    const username = `u${randomUUID().slice(0, 8)}`;
+    await app.get(UsersService).create({ username, displayName: username, password: PASSWORD, role: 'member' });
+    const res = await http().post('/api/v1/auth/login').set(CSRF).send({ username, password: PASSWORD }).expect(200);
+    return (res.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!;
+  }
+
+  async function newConversation(cookie: string, body: Record<string, unknown> = {}): Promise<string> {
+    const res = await http().post('/api/v1/conversations').set(CSRF).set('Cookie', cookie).send(body).expect(201);
+    return res.body.id as string;
+  }
+
+  function send(cookie: string, conversationId: string, body: Record<string, unknown>) {
+    return http()
+      .post(`/api/v1/conversations/${conversationId}/messages`)
+      .set(CSRF)
+      .set('Cookie', cookie)
+      .send(body)
+      .buffer(true)
+      .parse((res, done) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (text += chunk));
+        res.on('end', () => done(null, text));
+      });
+  }
+
+  /** Raw request that resolves on the first delta and returns a function to disconnect. */
+  function openStream(cookie: string, conversationId: string): Promise<{ disconnect: () => void }> {
+    return new Promise((resolve, reject) => {
+      const req = httpRequest(`${baseUrl}/api/v1/conversations/${conversationId}/messages`, {
+        method: 'POST',
+        headers: { ...CSRF, Cookie: cookie, 'content-type': 'application/json' },
+      });
+      req.on('response', (res) => {
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          if (chunk.includes('event: delta')) resolve({ disconnect: () => req.destroy() });
+        });
+      });
+      req.on('error', (error) => {
+        if ((error as NodeJS.ErrnoException).code !== 'ECONNRESET') reject(error);
+      });
+      req.end(JSON.stringify({ content: 'contá hasta mil' }));
+    });
+  }
+
+  async function waitFor(check: () => Promise<boolean>, timeoutMs = 5_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await check()) return;
+      await sleep(25);
+    }
+    throw new Error('condition not met in time');
+  }
+
+  it('streams a reply over SSE and stores both messages, title and usage', async () => {
+    const cookie = await newUser();
+    const id = await newConversation(cookie);
+    const before = ollama.requests.length;
+
+    const res = await send(cookie, id, { content: '  ¿Hola JARVIS?  ' }).expect(200);
+
+    expect(res.headers['content-type']).toMatch(/^text\/event-stream/);
+    const events = parseSse(res.body as string);
+    expect(events.map((e) => e.event)).toEqual(['user_message', 'start', 'delta', 'delta', 'done']);
+    expect(events[0]!.data).toMatchObject({ role: 'user', content: '¿Hola JARVIS?' });
+    expect(events[1]!.data).toEqual({ provider: 'ollama', model: 'fake-model', locality: 'local' });
+    expect(events[2]!.data).toEqual({ text: 'Hola' });
+    expect(events[4]!.data).toEqual({
+      messageId: expect.any(String),
+      usage: { promptTokens: 21, completionTokens: 2 },
+      finishReason: 'stop',
+    });
+
+    const sent = JSON.parse(ollama.requests[before]!.body) as { model: string; messages: { role: string; content: string }[] };
+    expect(sent.model).toBe('fake-model');
+    expect(sent.messages).toEqual([
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: '¿Hola JARVIS?' },
+    ]);
+
+    const detail = await http().get(`/api/v1/conversations/${id}`).set('Cookie', cookie).expect(200);
+    expect(detail.body.title).toBe('¿Hola JARVIS?');
+    expect(detail.body.messages).toMatchObject([
+      { role: 'user', content: '¿Hola JARVIS?' },
+      { id: events[4]!.data.messageId, role: 'assistant', content: 'Hola mundo', provider: 'ollama', model: 'fake-model', completionTokens: 2 },
+    ]);
+    await expect(prisma.llmUsage.findFirst({ where: { conversationId: id } })).resolves.toMatchObject({
+      provider: 'ollama',
+      outcome: 'success',
+      promptTokens: 21,
+    });
+  });
+
+  it('sends the previous turns as context on the next message', async () => {
+    const cookie = await newUser();
+    const id = await newConversation(cookie);
+    await send(cookie, id, { content: 'primero' }).expect(200);
+    const before = ollama.requests.length;
+
+    await send(cookie, id, { content: 'segundo' }).expect(200);
+
+    const sent = JSON.parse(ollama.requests[before]!.body) as { messages: { role: string; content: string }[] };
+    expect(sent.messages.map((m) => `${m.role}:${m.content}`)).toEqual([
+      `system:${SYSTEM_PROMPT}`,
+      'user:primero',
+      'assistant:Hola mundo',
+      'user:segundo',
+    ]);
+  });
+
+  it("hides other users' conversations (404) and validates ids and bodies", async () => {
+    const owner = await newUser();
+    const intruder = await newUser();
+    const id = await newConversation(owner);
+
+    await http().get(`/api/v1/conversations/${id}`).set('Cookie', intruder).expect(404);
+    await send(intruder, id, { content: 'hola' }).expect(404);
+    await http().patch(`/api/v1/conversations/${id}`).set(CSRF).set('Cookie', intruder).send({ title: 'x' }).expect(404);
+    await http().get('/api/v1/conversations/not-a-uuid').set('Cookie', owner).expect(400);
+
+    await send(owner, id, { content: '   ' }).expect(400);
+    await send(owner, id, { content: 'x'.repeat(8_001) }).expect(400);
+    await send(owner, id, { content: 'hola', role: 'system' }).expect(400);
+    await expect(prisma.message.count({ where: { conversationId: id } })).resolves.toBe(0);
+  });
+
+  it('never sends a sensitive conversation to the cloud provider, and allows it for standard ones', async () => {
+    const cookie = await newUser();
+    const sensitive = await newConversation(cookie, { sensitivity: 'sensitive' });
+    const standard = await newConversation(cookie);
+    const cloudBefore = cloud.requests.length;
+
+    const refused = await send(cookie, sensitive, { content: 'estado de la alarma', provider: 'openai' }).expect(403);
+    expect(JSON.parse(refused.body as string)).toMatchObject({ code: 'sensitive_data_blocked' });
+    expect(cloud.requests.length).toBe(cloudBefore);
+    await expect(prisma.message.count({ where: { conversationId: sensitive } })).resolves.toBe(0);
+
+    const ok = await send(cookie, standard, { content: 'contame un chiste', provider: 'openai' }).expect(200);
+    expect(parseSse(ok.body as string).at(-1)).toMatchObject({ event: 'done' });
+    expect(cloud.requests.length).toBe(cloudBefore + 1);
+  });
+
+  it('makes sensitivity one-way, in the API and in the database', async () => {
+    const cookie = await newUser();
+    const id = await newConversation(cookie);
+
+    await http().patch(`/api/v1/conversations/${id}`).set(CSRF).set('Cookie', cookie).send({ sensitivity: 'sensitive' }).expect(200);
+    await http().patch(`/api/v1/conversations/${id}`).set(CSRF).set('Cookie', cookie).send({ sensitivity: 'standard' }).expect(400);
+    await expect(
+      prisma.conversation.update({ where: { id }, data: { sensitivity: 'standard' } }),
+    ).rejects.toThrow(/cannot be downgraded/);
+  });
+
+  it('reports provider failures after the stream started as an SSE error, keeping only the user message', async () => {
+    const cookie = await newUser();
+    const id = await newConversation(cookie);
+    scenario = 'not_found';
+
+    const res = await send(cookie, id, { content: 'hola' }).expect(200);
+
+    const events = parseSse(res.body as string);
+    expect(events.map((e) => e.event)).toEqual(['user_message', 'start', 'error']);
+    expect(events[2]!.data).toMatchObject({ code: 'model_not_found', retryable: false });
+    await expect(prisma.message.findMany({ where: { conversationId: id } })).resolves.toMatchObject([{ role: 'user' }]);
+  });
+
+  it('stops the generation when the client disconnects, and frees the conversation', async () => {
+    const cookie = await newUser();
+    const id = await newConversation(cookie);
+    scenario = 'slow';
+    const abortsBefore = ollamaAborts;
+
+    const stream = await openStream(cookie, id);
+    // A second message while the first is still generating is refused.
+    await send(cookie, id, { content: 'otro' }).expect(409);
+    stream.disconnect();
+
+    await waitFor(async () => ollamaAborts > abortsBefore);
+    await waitFor(async () => (await prisma.llmUsage.count({ where: { conversationId: id, outcome: 'cancelled' } })) === 1);
+    await expect(prisma.message.count({ where: { conversationId: id, role: 'assistant' } })).resolves.toBe(0);
+
+    scenario = 'ok';
+    await send(cookie, id, { content: 'de nuevo' }).expect(200);
+  });
+
+  it('lists, paginates and archives conversations; archived ones refuse new messages', async () => {
+    const cookie = await newUser();
+    const ids = [await newConversation(cookie, { title: 'a' }), await newConversation(cookie, { title: 'b' }), await newConversation(cookie, { title: 'c' })];
+
+    const first = await http().get('/api/v1/conversations?limit=2').set('Cookie', cookie).expect(200);
+    const second = await http().get(`/api/v1/conversations?limit=2&cursor=${first.body.nextCursor}`).set('Cookie', cookie).expect(200);
+    expect([...first.body.items, ...second.body.items].map((c: { id: string }) => c.id).sort()).toEqual([...ids].sort());
+    expect(second.body.nextCursor).toBeNull();
+
+    await http().patch(`/api/v1/conversations/${ids[0]}`).set(CSRF).set('Cookie', cookie).send({ archived: true }).expect(200);
+    const active = await http().get('/api/v1/conversations').set('Cookie', cookie).expect(200);
+    const archived = await http().get('/api/v1/conversations?archived=true').set('Cookie', cookie).expect(200);
+    expect(active.body.items.map((c: { id: string }) => c.id)).not.toContain(ids[0]);
+    expect(archived.body.items.map((c: { id: string }) => c.id)).toEqual([ids[0]]);
+    await send(cookie, ids[0]!, { content: 'hola' }).expect(409);
+  });
+});

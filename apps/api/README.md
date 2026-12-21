@@ -1,0 +1,469 @@
+# apps/api — JARVIS API (NestJS)
+
+API central de JARVIS: chat con modelos de IA, herramientas tipadas con niveles de riesgo,
+aprobaciones, auditoría e integración con los servicios del homelab.
+Arquitectura: [system-architecture.md](../../docs/architecture/system-architecture.md) ·
+Seguridad: [security-model.md](../../docs/architecture/security-model.md) ·
+ORM: [ADR-0023](../../docs/decisions/0023-orm-prisma.md).
+
+> **Estado:** MVP del backend implementado por incrementos (1–9: health, persistencia, auditoría,
+> auth, proveedores de IA, chat SSE, herramientas, aprobaciones, estado del servidor), verificado
+> con tests y con pruebas manuales contra Ollama, PostgreSQL y docker-socket-proxy reales en
+> desarrollo. Trabajo adelantado de la Fase 4 del [roadmap](../../docs/roadmap.md). **Nada
+> desplegado en el servidor**; falta la imagen Docker (`jarvis/api`).
+
+## Stack
+
+| Pieza | Versión | Nota |
+|---|---|---|
+| Node.js | 24 (≥ 24) | La imagen de desarrollo usa `node:24`. Prisma 7 soporta 20.19+/22.12+/24; con Node 26 muestra un aviso en la instalación (funciona, no soportado oficialmente) |
+| NestJS | 12 | Paquete ESM (`"type": "module"`): imports relativos con extensión `.js` |
+| TypeScript | 6.0 | TS 7 todavía no es compatible con el CLI de Nest |
+| Prisma ORM | 7.10 | Generador `prisma-client` (ESM) en `src/generated/prisma` (no versionado) + `@prisma/adapter-pg` |
+| Vitest | 4 | Unit (`src/**/*.spec.ts`), e2e (`test/**/*.e2e-spec.ts`) e integración (`test/**/*.int-spec.ts`) |
+| oxlint / Prettier | — | Lint y formato |
+| pnpm | 12 (workspace en la raíz) | Fijado en `packageManager` del `package.json` raíz. Builds permitidas: solo `prisma` y `@prisma/engines` (`allowBuilds` en `pnpm-workspace.yaml`) |
+
+## Comandos
+
+Desde `apps/api` (si pnpm no está instalado: `npx pnpm@12.30.1 <comando>`;
+en PowerShell con la política de scripts restringida usar `npx.cmd`):
+
+```bash
+pnpm install          # desde la raíz del repo (postinstall: prisma generate)
+pnpm start:dev        # API en http://127.0.0.1:3000 con recarga (requiere .env con DB_PASSWORD)
+pnpm typecheck        # tsc --noEmit
+pnpm lint             # oxlint
+pnpm test             # tests unitarios
+pnpm test:e2e         # tests e2e (HTTP en proceso con supertest, sin base de datos)
+pnpm test:int         # tests de integración: PostgreSQL efímero en Docker (requiere Docker)
+pnpm test:live        # contra Ollama real; requiere OLLAMA_LIVE_URL (y opcional OLLAMA_LIVE_MODEL)
+pnpm build            # prisma generate + nest build → dist/
+pnpm start:prod       # node dist/main.js
+pnpm prisma:validate  # valida schema.prisma
+pnpm migrate:status   # estado de migraciones contra DB_*
+pnpm migrate:deploy   # aplica migraciones pendientes (paso explícito antes de levantar la API)
+pnpm cli:create-admin --username <nombre>   # primer admin; contraseña por stdin (ver AuthModule)
+```
+
+Base local para `start:dev`: `docker compose -f compose.yaml -f compose.dev.yaml --profile db up -d`
+desde `infra/compose/core`, luego `pnpm migrate:deploy`.
+
+## Convenciones HTTP
+
+| Aspecto | Regla |
+|---|---|
+| Prefijo | `/api` |
+| Versionado | Por URI, versión por defecto `1` → `/api/v1/...`. Excepción: `GET /api/health` (sin versión, contrato del healthcheck del contenedor) |
+| Validación | `ValidationPipe` global: `whitelist`, `forbidNonWhitelisted`, `transform`. Toda entrada se describe con DTOs de `class-validator` |
+| Errores | Respuestas de Nest sin detalles internos (los 5xx no exponen mensajes) |
+| OpenAPI | UI en `/api/docs`, JSON en `/api/docs/openapi.json`. Activo fuera de producción; en producción solo con `SWAGGER_ENABLED=true` |
+| Cabeceras | `X-Powered-By` deshabilitado |
+| Streaming | SSE (incremento de Chat) |
+
+## Configuración
+
+Variables validadas al arrancar ([env.validation.ts](./src/config/env.validation.ts)); si
+alguna es inválida el proceso no arranca y el error nombra la variable **sin mostrar su valor**.
+Plantilla local: [.env.example](./.env.example). En contenedores las define
+[infra/compose/core](../../infra/compose/core/compose.yaml).
+
+| Variable | Defecto | Descripción |
+|---|---|---|
+| `NODE_ENV` | `development` | `development` \| `production` \| `test` |
+| `PORT` | `3000` | Puerto HTTP |
+| `HOST` | `127.0.0.1` | Interfaz de escucha. `0.0.0.0` solo dentro del contenedor |
+| `SWAGGER_ENABLED` | (según `NODE_ENV`) | Fuerza OpenAPI encendido/apagado |
+| `DB_HOST` | `127.0.0.1` | Host de PostgreSQL (`postgres` en Compose) |
+| `DB_PORT` | `5432` | Puerto de PostgreSQL |
+| `DB_NAME` | `jarvis` | Base de datos |
+| `DB_USER` | `jarvis` | Usuario |
+| `DB_PASSWORD` | — (**obligatoria**) | Contraseña |
+| `DB_POOL_MAX` | `10` | Conexiones máximas del pool (1–50) |
+| `SESSION_SECRET` | — (**obligatoria**, ≥ 32) | Clave HMAC de los tokens de sesión (y, más adelante, de objetos firmados) |
+| `SESSION_TTL_HOURS` | `168` | Vida absoluta de la sesión |
+| `SESSION_IDLE_TIMEOUT_MINUTES` | `720` | Expiración por inactividad |
+| `SESSION_COOKIE_SECURE` | `true` | Flag `Secure` de la cookie. Los navegadores lo aceptan en `http://localhost` |
+| `TRUST_PROXY` | `loopback` | `trust proxy` de Express. En Compose: `loopback, uniquelocal` (Caddy entra por el gateway del bridge) |
+| `AI_DEFAULT_PROVIDER` | `ollama` | Proveedor si el pedido no elige uno. **Debe ser local** (falla al arrancar si no) |
+| `AI_USER_REQUESTS_PER_MINUTE` | `20` | Pedidos de IA por usuario y minuto |
+| `AI_FIRST_TOKEN_TIMEOUT_MS` | `120000` | Hasta el primer fragmento (incluye cargar el modelo) |
+| `AI_IDLE_TIMEOUT_MS` | `30000` | Máximo sin recibir fragmentos |
+| `AI_TOTAL_TIMEOUT_MS` | `300000` | Duración máxima de una respuesta |
+| `AI_QUEUE_TIMEOUT_MS` | `60000` | Espera máxima por un lugar libre en el proveedor (luego `busy`) |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | En Compose: `http://ollama:11434` |
+| `OLLAMA_DEFAULT_MODEL` | `qwen2.5:7b` | **Supuesto** hasta el benchmark de la Fase 3 |
+| `OLLAMA_MAX_CONCURRENCY` | `1` | Generaciones simultáneas (una GPU) |
+| `CLOUD_ENABLED` | `false` | Habilita el proveedor cloud compatible con OpenAI |
+| `CLOUD_PROVIDER_ID` | `openai` | Id visible (`openai`, `gemini`, …). `ollama` está reservado |
+| `CLOUD_BASE_URL` | — | Obligatoria si está habilitado. `https` salvo loopback. Ej.: `https://api.openai.com/v1` |
+| `CLOUD_API_KEY` | — | Obligatoria si está habilitado. Solo en el entorno |
+| `CLOUD_DEFAULT_MODEL` | — | Obligatoria si está habilitado |
+| `CLOUD_INPUT_USD_PER_MTOK` / `CLOUD_OUTPUT_USD_PER_MTOK` | `0` | Precio por millón de tokens, para calcular el costo |
+| `CLOUD_MONTHLY_BUDGET_USD` | `5` | Tope mensual (mes calendario UTC) |
+| `CLOUD_MAX_CONCURRENCY` | `2` | Pedidos cloud simultáneos |
+| `DOCKER_PROXY_URL` | — | `docker-socket-proxy` (solo lectura). En Compose: `http://docker-socket-proxy:2375` (perfil `panel`). Sin valor: contenedores "no configurado" |
+| `SYSTEM_DISK_PATHS` | `/` | Rutas absolutas separadas por coma, medidas con `statfs`. `/` = el disco de `/var/lib/docker` |
+
+Los módulos leen la configuración solo a través de `AppConfigService` (tipado), nunca de
+`process.env`. Excepción: `prisma.config.ts` (CLI de Prisma) arma la URL con las mismas variables.
+
+## Módulos
+
+| Módulo | Estado | Responsabilidad |
+|---|---|---|
+| `AppConfigModule` | ✅ Incremento 1 | Carga y validación de variables de entorno; `AppConfigService` tipado (global) |
+| `SystemModule` | ✅ Incremento 9 | Liveness, readiness y estado del servidor de solo lectura |
+| `IntegrationModule` | 🟡 Parcial | Cliente Docker de solo lectura vía `docker-socket-proxy`. Home Assistant y agente de host: fases 6 y 8 |
+| `DatabaseModule` | ✅ Incremento 2 | `PrismaService`, esquema y migraciones |
+| `AuditModule` | ✅ Incremento 3 | Auditoría append-only: escritura, consulta y `GET /api/v1/audit` (admin) |
+| `AuthModule` | ✅ Incremento 4 | Sesiones, roles, CSRF, límites de login, step-up, alta del primer admin |
+| `AIProviderModule` | ✅ Incremento 5 | `LlmProvider`, Ollama, cloud abstracto + OpenAI-compatible, router, límites, métricas |
+| `ChatModule` | ✅ Incremento 6 | Conversaciones propias, sensibilidad de un solo sentido, mensajes con respuesta SSE |
+| `ToolsModule` | ✅ Incremento 7 | Lista permitida estática de herramientas tipadas, validación, niveles de riesgo, registro de resultados |
+| `ApprovalModule` | ✅ Incremento 8 | Aprobación humana de acciones L2: confirmación firmada, step-up, un solo uso, vencimiento |
+| `AgentModule`, `SettingsModule`, `NotificationModule` | ⏳ Posteriores | Ver arquitectura |
+
+### AppConfigModule (`src/config`)
+
+- `validateEnv` convierte y valida `process.env` con `class-transformer` + `class-validator`.
+  Los booleanos se parsean de forma explícita (`true/false/1/0`): la conversión implícita
+  convertiría `"false"` en `true`.
+- Las propiedades llevan **anotación de tipo explícita**: los transformadores por archivo
+  (Vitest/oxc) no infieren tipos para la metadata de decoradores.
+- `.env` local se lee solo fuera de `NODE_ENV=test`.
+
+### DatabaseModule (`src/database`)
+
+- `PrismaService` (global) extiende el cliente generado y usa `@prisma/adapter-pg` con un pool
+  `pg` (`DB_POOL_MAX`, timeout de conexión 5 s). Es el **único** acceso a PostgreSQL.
+- Conexión **perezosa**: el proceso arranca aunque la base no esté disponible; readiness lo informa.
+- Esquema: [prisma/schema.prisma](./prisma/schema.prisma) (tablas descritas en
+  [system-architecture.md §3](../../docs/architecture/system-architecture.md)).
+- Migraciones: [prisma/migrations](./prisma/migrations). Flujo para cambiar el esquema:
+  1. Editar `schema.prisma`.
+  2. Generar el SQL: `pnpm exec prisma migrate dev --create-only --name <cambio>` contra la base
+     de desarrollo (o `prisma migrate diff` para revisar).
+  3. Revisar el SQL; agregar a mano lo que Prisma no expresa (permisos, triggers).
+  4. `pnpm test:int`: el test de drift falla si el esquema y las migraciones no coinciden.
+- Nunca editar una migración ya aplicada. Producción: `prisma migrate deploy` como paso
+  explícito antes de levantar la API (no al arrancar el proceso).
+
+### AuditModule (`src/audit`)
+
+Global: cualquier módulo inyecta `AuditService`.
+
+```ts
+await audit.record({
+  actor: { type: 'user', userId },          // o { type: 'system' }
+  action: 'tool.invoke',                    // <dominio>.<acción>, minúsculas
+  outcome: 'success',                       // success | failure | denied
+  target: { type: 'tool', id: 'system.status' },
+  metadata: { durationMs: 12 },             // se sanea antes de guardar
+  ipAddress,                                // se descarta si no es una IP válida
+});
+```
+
+| Pieza | Comportamiento |
+|---|---|
+| Append-only | Sin métodos de update/delete. En la base, triggers rechazan `UPDATE`, `DELETE` y `TRUNCATE` ([migración](./prisma/migrations/20261221010000_audit_append_only/migration.sql)) |
+| `record()` | Valida el nombre de la acción; **lanza** si no puede guardar. Acciones privilegiadas deben auditar **antes** de actuar y abortar si falla (fail closed) |
+| Metadata | [sanitize-metadata.ts](./src/audit/sanitize-metadata.ts): redacta claves que terminan en `password`, `secret`, `token`, `apikey`, `authorization`, `cookie`, `credential(s)`, `privatekey`, `hash`, `totp`, `otp` (sin distinguir mayúsculas, `_` ni `-`; `promptTokens` no se redacta); profundidad ≤ 5, strings ≤ 1000, ≤ 50 entradas, total ≤ 8 KB (si no, se reemplaza por `{ truncated, originalBytes }`); `Error` → solo `name` |
+| `requestId` | Se completa solo desde el contexto de la petición HTTP ([request-context.ts](./src/common/request-context.ts)) |
+| Consulta | `AuditQueryService.list()`: filtros `from`/`to`/`action`/`actorUserId`/`outcome`, más nuevos primero, paginación por cursor sobre el id UUIDv7 (precisión de milisegundo), `limit` 1–200 (defecto 50). DTO validado: [list-audit-events.query.dto.ts](./src/audit/dto/list-audit-events.query.dto.ts) |
+
+**Request id:** cada respuesta HTTP lleva `X-Request-Id` (UUID generado por el servidor; el valor
+enviado por el cliente se ignora para que no pueda falsificar la correlación).
+
+| Método | Ruta | Acceso | Descripción |
+|---|---|---|---|
+| `GET` | `/api/v1/audit` | `admin` | Query: `from`, `to`, `action`, `actorUserId`, `outcome`, `limit`, `cursor` → `{ items, nextCursor }` |
+
+### AuthModule (`src/auth`)
+
+Implementa [ADR-0013](../../docs/decisions/0013-authentication-authorization.md).
+
+**Modelo: denegar por defecto.** Tres guards globales, en este orden:
+
+| Guard | Regla |
+|---|---|
+| `CsrfGuard` | `POST`/`PUT`/`PATCH`/`DELETE` exigen el header `X-Jarvis-CSRF: 1` (403 si falta), incluso en rutas públicas. Un sitio ajeno no puede enviarlo sin preflight CORS, que la API nunca concede; se suma a `SameSite=Strict` |
+| `SessionAuthGuard` | Toda ruta exige sesión válida salvo `@Public()` (solo health y login). 401 si falta, es inválida, expiró, está revocada, inactiva o el usuario está deshabilitado |
+| `RolesGuard` | `@Roles('admin')` restringe por rol (403) |
+
+Además, `@RequireRecentAuth()` (guard por ruta) exige re-autenticación en los últimos 5 min
+(403 `code: "reauthentication_required"`); lo usarán las acciones L2.
+
+| Método | Ruta | Acceso | Descripción |
+|---|---|---|---|
+| `POST` | `/api/v1/auth/login` | Público | `{ username, password }` → `200` usuario + cookie de sesión |
+| `POST` | `/api/v1/auth/logout` | Sesión | Revoca la sesión en la base y borra la cookie → `204` |
+| `GET` | `/api/v1/auth/me` | Sesión | Usuario actual |
+| `POST` | `/api/v1/auth/reauthenticate` | Sesión | `{ password }` → `204`; habilita L2 por 5 min |
+
+| Aspecto | Implementación |
+|---|---|
+| Contraseñas | argon2id (`@node-rs/argon2`, binario precompilado, sin scripts de instalación), m=19 MiB, t=2, p=1 (mínimo OWASP). Política: 12–256 caracteres, sin reglas de composición (NIST 800-63B) |
+| Sesión | Token aleatorio de 256 bits solo en la cookie `jarvis_session` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api`). En la base: `HMAC-SHA256(SESSION_SECRET, token)`. Vida 7 días, inactividad 12 h; `last_seen_at` se escribe como máximo una vez por minuto |
+| Enumeración | Usuario inexistente, contraseña incorrecta y usuario deshabilitado → mismo `401`. Usuario inexistente igual corre una verificación argon2 (mismo tiempo) |
+| Fuerza bruta | Bloqueo persistente: 5 fallos seguidos → cuenta bloqueada 15 min (`429`, incluso con la contraseña correcta). En memoria: 10 fallos por usuario (exista o no) y 20 por IP cada 15 min → `429`. Mismo `429` para ambos casos. La re-autenticación comparte el límite |
+| IP del cliente | `req.ip` con `TRUST_PROXY` (Caddy delante) |
+| Auditoría | `auth.login` (éxito/fallo/denegado con motivo), `auth.logout`, `auth.reauthenticate`, `user.create`. Nunca se guarda la contraseña |
+
+**Primer admin** (no hay registro público ni endpoint de alta todavía). La contraseña se lee por
+stdin, nunca por argumentos, para que no quede en el historial:
+
+```bash
+pnpm build
+# PowerShell 7
+Read-Host -MaskInput | pnpm cli:create-admin --username miguel --display-name "Miguel"
+# bash
+read -rs P && printf '%s' "$P" | pnpm cli:create-admin --username miguel
+# en el contenedor
+docker compose exec -T api node dist/cli/create-admin.js --username miguel
+```
+
+### AIProviderModule (`src/ai`)
+
+Implementa [ADR-0007](../../docs/decisions/0007-llm-provider-adapters-local-first.md).
+`AiService.streamChat()` es la **única** forma de llamar a un modelo (la usará `ChatModule`).
+
+```text
+streamChat ─► límite por usuario ─► LlmRouter (proveedor + sensibilidad) ─► presupuesto cloud
+           ─► lugar libre (semáforo por proveedor) ─► provider.chat() con timeouts ─► llm_usage
+```
+
+| Pieza | Comportamiento |
+|---|---|
+| Contrato | [llm.types.ts](./src/ai/llm.types.ts): `LlmProvider` (`id`, `locality`, `capabilities`, `defaultModel`, `maxConcurrency`, `chat()` → `AsyncIterable<ChatChunk>`, `listModels()`, `cost()`). Fragmentos: `delta` (texto) y `done` (tokens + motivo de fin) |
+| Ollama | [ollama.provider.ts](./src/ai/providers/ollama.provider.ts): `POST /api/chat` con streaming NDJSON; `GET /api/tags` para modelos |
+| Cloud | [cloud-llm.provider.ts](./src/ai/providers/cloud-llm.provider.ts): base abstracta (precio, presupuesto, limpieza de secretos). [openai-compatible.provider.ts](./src/ai/providers/openai-compatible.provider.ts): Chat Completions con SSE (OpenAI, Gemini vía su endpoint compatible, OpenRouter…). **Apagado por defecto**: si `CLOUD_ENABLED=false` ni se instancia. Otro protocolo (p. ej. Anthropic nativo) = otra subclase de `CloudLlmProvider` |
+| Router | [llm-router.ts](./src/ai/llm-router.ts): proveedor pedido o `AI_DEFAULT_PROVIDER` (local). Contexto `sensitive` + proveedor cloud → **rechazo** `sensitive_data_blocked` (no se redirige en silencio). **Sin fallback automático** entre proveedores |
+| Timeouts | [stream-utils.ts](./src/ai/stream-utils.ts) `guardedStream`: primer fragmento, inactividad y total; cancela la petición HTTP al proveedor si vence un plazo, si el cliente cancela o si el consumidor deja de leer |
+| Límites | Por usuario: `AI_USER_REQUESTS_PER_MINUTE`. Por proveedor: semáforo (`OLLAMA_MAX_CONCURRENCY=1`) con espera máxima `AI_QUEUE_TIMEOUT_MS` → `busy`. Cloud: si lo gastado en el mes (UTC) ≥ `CLOUD_MONTHLY_BUDGET_USD` → `budget_exceeded` **antes** de llamar (un pedido en curso puede pasarse por su propio costo; acotarlo con `maxOutputTokens`) |
+| Métricas | Tabla `llm_usage`: un registro por pedido que llegó al proveedor (usuario, conversación, proveedor, modelo, tokens, costo, latencia total y al primer token, resultado, código de error). Si guardar la métrica falla, la respuesta sigue |
+| Errores | `LlmError` con `code` estable → HTTP vía [llm-exception.filter.ts](./src/ai/llm-exception.filter.ts): `provider_not_available`/`bad_request` 400, `sensitive_data_blocked` 403, `model_not_found` 404, `rate_limited`/`budget_exceeded` 429, `busy`/`unavailable` 503, `timeout` 504, `auth`/`provider_error` 502. Los mensajes nunca incluyen la API key: los errores 401/403 del proveedor no devuelven el cuerpo (puede repetir la clave) y el resto se limpia de tokens tipo clave |
+
+| Método | Ruta | Acceso | Descripción |
+|---|---|---|---|
+| `GET` | `/api/v1/ai/providers` | Sesión | Proveedores habilitados (sin secretos) |
+| `GET` | `/api/v1/ai/providers/:id/models` | Sesión | Modelos del proveedor |
+| `GET` | `/api/v1/ai/usage?month=YYYY-MM` | `admin` | Uso por proveedor/modelo y estado del presupuesto cloud |
+
+### ChatModule (`src/chat`)
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `POST` | `/api/v1/conversations` | `{ title?, sensitivity? }` → `201`. Sin título: se toma del primer mensaje |
+| `GET` | `/api/v1/conversations` | Propias, más recientes primero. `archived`, `limit` (1–100), `cursor` |
+| `GET` | `/api/v1/conversations/:id` | Conversación con sus últimos 200 mensajes |
+| `PATCH` | `/api/v1/conversations/:id` | `{ title?, archived?, sensitivity? }`. No hay borrado: se archiva |
+| `POST` | `/api/v1/conversations/:id/messages` | `{ content (1–8000), provider?, model?, temperature? }` → **SSE** |
+
+**Eventos SSE** (`text/event-stream`, `data` en JSON):
+
+| Evento | `data` |
+|---|---|
+| `user_message` | Mensaje del usuario ya guardado |
+| `start` | `{ provider, model, locality }` |
+| `delta` (0..n) | `{ text }` |
+| `done` | `{ messageId, usage: { promptTokens, completionTokens }, finishReason }` |
+| `error` | `{ code, message, retryable }` (mismos códigos que `LlmError`) |
+
+Además, cada 15 s se envía un comentario `: ping` para que proxies no corten la conexión mientras
+el modelo carga.
+
+| Regla | Detalle |
+|---|---|
+| Dueño | Toda consulta filtra por usuario. Conversación ajena o inexistente → `404` (no revela existencia). También para admin |
+| Rechazos antes del stream | Validación (`400`), `404`, archivada o con otra respuesta en curso (`409`), límites, sensibilidad (`403`), presupuesto (`429`), `busy` (`503`) → JSON normal. **Nada se guarda** |
+| Mensaje del usuario | Se guarda recién cuando el proveedor aceptó el pedido (evento `start`) |
+| Respuesta | Se guarda solo **completa** (con proveedor, modelo y tokens). Error o cancelación → evento `error` (o nada si el cliente se fue) y no se guarda una respuesta parcial; el mensaje del usuario queda para reintentar |
+| Desconexión | Si el cliente cierra la conexión se aborta la generación en el proveedor (libera la GPU) y el uso queda como `cancelled` |
+| Concurrencia | Una generación a la vez por conversación (`409`). En memoria: una sola instancia de API |
+| Sensibilidad | `sensitive` ⇒ solo proveedores locales. **Un solo sentido**: no se puede volver a `standard` (la API responde `400` y un trigger de PostgreSQL lo impide igual) |
+| Contexto | [chat-context.ts](./src/chat/chat-context.ts): system prompt + últimos 40 mensajes `user`/`assistant` que entren en 24 000 caracteres (se descartan los más viejos) + el mensaje nuevo. El system prompt es solo la persona: **no es un control de seguridad** |
+| Modelos | `model` es libre dentro de un formato seguro; el proveedor responde `model_not_found` si no existe. Una lista de modelos permitidos llega con `SettingsModule` |
+
+Pendiente de verificar: el streaming a través de Caddy (debería enviar cada evento sin buffer
+para `text/event-stream`; se prueba al desplegar).
+
+### ToolsModule (`src/tools`)
+
+Herramientas que la UI (y más adelante el modelo, vía `AgentModule`) puede invocar. **Lista
+permitida estática**: solo existe lo que está registrado en código; no hay registro en tiempo de
+ejecución, shell, `eval`, rutas ni comandos libres, ni acceso al socket de Docker.
+
+Cada herramienta es una clase que implementa `ToolDefinition` ([tool.types.ts](./src/tools/tool.types.ts)):
+
+| Campo | Uso |
+|---|---|
+| `id` | Fijo, `<dominio>.<acción>` en minúsculas |
+| `description` | Para la UI y el modelo |
+| `parameters` | JSON Schema (objeto, `additionalProperties: false`) que se muestra al modelo |
+| `argsType` | DTO de class-validator: **el validador real** |
+| `category` | `read` u `write` (separación lectura/escritura) |
+| `riskLevel` | `L0` lectura, `L1` acción benigna, `L2` operativa. `L3` no existe (ni en el tipo ni en la base) |
+| `requiredRoles` | Roles que pueden invocarla |
+| `timeoutMs` | Por defecto 10 s; `execute` recibe un `AbortSignal` |
+| `execute(args, ctx)` | Ejecutor. `ctx` = usuario, id de invocación, señal |
+
+**Invariantes verificados al arrancar** ([tool-registry.ts](./src/tools/tool-registry.ts)); si alguno
+falla, la API no arranca: id válido y único; `read` ⇒ `L0`; `write` ⇒ `L1`/`L2`; `L2` ⇒ solo `admin`;
+schema cerrado; **las propiedades del schema coinciden exactamente con las que valida el DTO** (lo
+que ve el modelo y lo que acepta el validador no pueden divergir).
+
+**Invocación** ([tools.service.ts](./src/tools/tools.service.ts)):
+
+1. Límite: 30 invocaciones por usuario y minuto → `rate_limited`.
+2. Herramienta fuera de la lista → `tool_not_found` (404) · rol insuficiente → `forbidden` (403). Ambos auditados como `denied`.
+3. Argumentos: objeto JSON, sin conversión implícita de tipos, sin propiedades extra, sin claves
+   `__proto__`/`constructor`/`prototype` → si no, `invalid_arguments` (400) con detalle por campo. Nada se ejecuta ni se guarda.
+4. Según el riesgo:
+   - **`L2`: nunca se ejecuta acá.** Se guarda como `pending_approval` junto con su aprobación
+     (misma transacción, vence en 10 min) y responde `202` con `approvalId`. Ver `ApprovalModule`.
+   - `L0`/`L1`: se ejecuta con timeout. Las de escritura se auditan **antes** de actuar
+     (`tool.invoke_started`; si no se puede auditar, no se actúa) y todas después (`tool.invoke`).
+5. Resultado: se guarda en `tool_invocations` (estado, argumentos validados, resultado ≤ 32 KB,
+   código de error, tiempos). Fallos: `timeout` (504), `execution_failed` / `result_too_large` (502).
+   El detalle interno del error solo va al log.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/api/v1/tools` | Herramientas disponibles para el rol (con su schema) |
+| `POST` | `/api/v1/tools/:id/invoke` | `{ arguments? }` → `200` `{ invocationId, status: "succeeded", result }` o `202` `{ status: "pending_approval" }` |
+| `GET` | `/api/v1/tools/invocations` | Propias, más nuevas primero (`limit`, `cursor`; admin: `all=true`) |
+| `GET` | `/api/v1/tools/invocations/:id` | Una invocación (propia; admin: cualquiera) |
+
+**Herramientas incluidas** ([read-tools.ts](./src/tools/builtin/read-tools.ts)), todas `read`/`L0`, roles `admin` y `member`:
+
+| Id | Devuelve |
+|---|---|
+| `system.api_health` | Estado de la API, base de datos y tiempo activo |
+| `ai.list_providers` | Proveedores de IA habilitados y modelo por defecto (sin claves ni URLs) |
+| `ai.my_usage` | `{ month? }` → uso de IA del propio usuario (pedidos, tokens, costo) |
+
+**Agregar una herramienta:** crear la clase (`@Injectable`, implementa `ToolDefinition`), su DTO y
+su schema; registrarla en `providers` y en el `inject` de `TOOL_DEFINITIONS` en
+[tools.module.ts](./src/tools/tools.module.ts); tests de su ejecutor. Las acciones sobre el host
+(Fase 8) se implementan como herramientas `L2` que piden al agente de host un id de su catálogo
+estático, nunca un comando.
+
+### ApprovalModule (`src/approvals`)
+
+Decisión humana sobre invocaciones `L2` ([security-model.md §4](../../docs/architecture/security-model.md)).
+Todo el controlador es **solo `admin`**.
+
+```text
+POST /tools/:id/invoke (L2) ─► invocación pending_approval + aprobación pending (vence en 10 min)
+GET  /approvals/:id         ─► detalle + confirmation (firmada)
+POST /auth/reauthenticate   ─► step-up (5 min)
+POST /approvals/:id/approve ─► { confirmation } ─► approved (atómico) ─► auditoría ─► ejecución
+```
+
+| Control | Implementación |
+|---|---|
+| Confirmación firmada | [approval-signer.ts](./src/approvals/approval-signer.ts): `HMAC-SHA256` con una clave derivada de `SESSION_SECRET` (separada de la de sesiones) sobre `aprobación | invocación | herramienta | SHA-256(argumentos canónicos) | vencimiento`. Si cambia cualquiera (p. ej. alguien edita los argumentos en la base), la confirmación deja de valer. Solo se obtiene leyendo el detalle con sesión de admin: un "sí" en el chat, el modelo o una petición cross-site no pueden aprobar |
+| Step-up | `@RequireRecentAuth()`: contraseña reingresada en los últimos 5 min (`403 reauthentication_required`) |
+| Un solo uso | Transición atómica `pending → approved` condicionada a no vencida: aprobaciones repetidas o concurrentes → una gana, el resto `409`. La ejecución vuelve a reclamar la invocación (`pending_approval → running`) |
+| Fail closed | Se audita `approval.approve` **antes** de ejecutar; si no se puede, la invocación queda `failed` (`audit_failed`) y no se ejecuta |
+| Revalidación | Antes de ejecutar se comprueba que la herramienta siga registrada con el mismo nivel y que los argumentos guardados sigan siendo válidos |
+| Vencimiento | 10 min. Barrido cada 60 s y al consultar: aprobación e invocación → `expired` (auditado `approval.expire`). Aprobar o rechazar una vencida → `410 approval_expired` |
+| Rechazo | Sin step-up ni confirmación (no ejecuta nada): aprobación e invocación → `rejected` |
+| Origen | La invocación guarda `source` (`user`/`llm`) y el detalle lo muestra; el origen no cambia los requisitos para aprobar |
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/api/v1/approvals?status=` | Por estado (por defecto `pending`), más nuevas primero (hasta 100) |
+| `GET` | `/api/v1/approvals/:id` | Detalle con herramienta, argumentos, solicitante, origen y `confirmation` (solo si está pendiente) |
+| `POST` | `/api/v1/approvals/:id/approve` | `{ confirmation, note? }` + step-up → `200 { approval, result }` |
+| `POST` | `/api/v1/approvals/:id/reject` | `{ note? }` → `200` |
+
+Pendiente: aviso por ntfy de cada acción L2 (llega con `NotificationModule`) y TOTP para admin
+(Fase 8, requisito antes de habilitar acciones L2 reales sobre el host). Con un solo admin, quien
+pide y quien aprueba puede ser la misma persona: el step-up y la confirmación firmada siguen siendo obligatorios.
+
+### SystemModule (`src/system`)
+
+| Método | Ruta | Auth | Respuesta |
+|---|---|---|---|
+| `GET` | `/api/health` | No | `200 { "status": "ok", "uptimeSeconds": number }` |
+| `GET` | `/api/health/ready` | No | `200 { "status": "ok", "checks": { "database": "up" } }` o `503` con `"unavailable"` / `"down"` |
+| `GET` | `/api/v1/system/status` | Sesión | Estado del servidor (ver abajo). También como herramienta L0 `homelab.status` |
+
+- **Liveness** (`/api/health`, healthcheck del contenedor): no consulta dependencias, para que una
+  dependencia caída no reinicie la API en bucle.
+- **Readiness** (`/api/health/ready`): `SELECT 1` con timeout de 2 s. El detalle del error va solo
+  al log, nunca a la respuesta.
+
+**Estado del servidor** ([system-status.service.ts](./src/system/system-status.service.ts)). Solo
+lectura: no existe ninguna operación que cambie algo. Cada sección se obtiene por separado y, si su
+fuente falla o no está configurada, vale `{ available: false, reason }` (nunca datos inventados).
+Cache de 5 s.
+
+| Sección | Fuente | Notas |
+|---|---|---|
+| `host` | `os` + `/proc/meminfo` (`MemAvailable`) + `/sys/fs/cgroup/memory.max` | El contenedor comparte el kernel: uptime, carga, CPUs y memoria son del **host**; `api` = RSS de la API contra su `mem_limit` |
+| `disks` | `statfs` de `SYSTEM_DISK_PATHS` | Por defecto `/` (overlay del contenedor = disco de `/var/lib/docker`, el M.2). `/srv/data` y `/srv/backup` **no** se montan en la API (le darían acceso a los datos): su uso llega con el agente de host (Fase 8) |
+| `database` | Readiness | |
+| `containers` | `docker-socket-proxy` vía `IntegrationModule` | Solo `GET /containers/json`; se exponen nombre, imagen, estado, salud y labels de Compose (sin env, mounts ni comandos) |
+| `ollama` | `GET /api/ps` | Modelos cargados y VRAM que usan |
+| `gpu` | — | No disponible: `nvidia-smi` no es accesible desde el contenedor de la API (agente de host, Fase 8) |
+
+`status` es `degraded` si hay advertencias: base caída, disco ≥ 90 %, API ≥ 90 % de su límite de
+memoria, contenedor `unhealthy`, contenedor de un stack `jarvis-*` detenido, Ollama inaccesible.
+
+### IntegrationModule (`src/integrations`)
+
+Clientes de servicios del homelab detrás de interfaces. Hoy: `DockerReadClient`
+([docker-read-client.ts](./src/integrations/docker/docker-read-client.ts)), implementado por
+[docker-socket-proxy.client.ts](./src/integrations/docker/docker-socket-proxy.client.ts): solo `GET`,
+timeout 3 s, máximo 200 contenedores. La API **no** monta `docker.sock`; el proxy corre con
+`CONTAINERS=1`, `INFO=1`, `POST=0` (verificado: `POST /containers/:id/restart` y `GET /images/json`
+responden `403`). Próximos: Home Assistant (Fase 6) y agente de host (Fase 8).
+
+## Tests
+
+| Archivo | Tipo | Cubre |
+|---|---|---|
+| `src/config/env.validation.spec.ts` | Unit | Valores por defecto, conversión de tipos, `DB_PASSWORD` obligatoria, rechazo de valores inválidos, el error no filtra valores |
+| `src/system/health.service.spec.ts` | Unit | Readiness `up`, `down` por error y `down` por timeout |
+| `src/audit/sanitize-metadata.spec.ts` | Unit | Detección de claves secretas (y falsos positivos), redacción anidada, valores no JSON, ciclos, límites de tamaño |
+| `src/audit/audit.service.spec.ts` | Unit | Rechazo de nombres de acción inválidos sin escribir, mapeo del actor, IP inválida descartada, errores propagados |
+| `src/audit/dto/list-audit-events.query.dto.spec.ts` | Unit | Validación de filtros, `limit`, cursor y propiedades no permitidas |
+| `src/auth/session-token.spec.ts` | Unit | Tokens de 256 bits, formato, HMAC dependiente del secreto |
+| `src/auth/password.service.spec.ts` | Unit | Hash argon2id con parámetros OWASP, verificación, hash corrupto no lanza |
+| `src/auth/login-rate-limiter.spec.ts` | Unit | Bloqueo por usuario (aunque no exista) y por IP, fin de ventana, reseteo tras éxito |
+| `src/auth/guards/guards.spec.ts` | Unit | CSRF por método y valor, roles, ventana de re-autenticación |
+| `test/auth.int-spec.ts` | Integración | Login con cookie endurecida y solo HMAC en la base; mismo 401 para usuario inexistente y contraseña incorrecta (auditados, sin contraseña); bloqueo tras 5 fallos; usuario deshabilitado; logout revoca; sesiones expiradas/inactivas; CSRF con sesión válida; step-up; `/audit` solo admin |
+| `src/ai/stream-utils.spec.ts` | Unit | Líneas partidas entre fragmentos y UTF-8 cortado; timeouts de primer fragmento, inactividad y total; cancelación externa y del consumidor abortan la petición |
+| `src/ai/providers/ollama.provider.spec.ts` | Unit (HTTP real en loopback) | Streaming NDJSON y cuerpo enviado, 404 → `model_not_found`, conexión rechazada → `unavailable`, error a mitad del stream, stream truncado, timeout, listado de modelos |
+| `src/ai/providers/openai-compatible.provider.spec.ts` | Unit (HTTP real en loopback) | SSE con uso final, header `Authorization`, costo; 401 sin devolver el cuerpo (la clave no aparece); limpieza de claves en otros errores; 429 |
+| `src/ai/llm-router.spec.ts` | Unit | Proveedor por defecto, elección explícita, **sensible nunca a cloud**, proveedor desconocido, validación al arrancar |
+| `src/ai/semaphore.spec.ts` | Unit | Cola, `busy` por timeout, cancelación en cola, liberación idempotente |
+| `src/ai/ai.service.spec.ts` | Unit | Eventos y métrica de éxito; error registrado; corte del consumidor → aborta y registra `cancelled`; límite por usuario; presupuesto agotado y contexto sensible **sin llamar** al proveedor cloud; costo; `busy` |
+| `test/ai.int-spec.ts` | Integración | Agregados de `llm_usage` por mes (meses anteriores no cuentan para el presupuesto); `/ai/providers` sin secretos; errores de proveedor con `code`; `/ai/usage` solo admin |
+| `test/ollama.live-spec.ts` | Live (opcional) | Contra Ollama real: modelo instalado, streaming con tokens, modelo inexistente, cancelación. No mide rendimiento (eso es el benchmark de la Fase 3) |
+| `src/chat/chat-context.spec.ts` | Unit | Orden del contexto, se excluyen mensajes `system`/`tool` guardados, presupuesto de caracteres y de mensajes, título, formato SSE |
+| `test/chat.int-spec.ts` | Integración (PostgreSQL + proveedores falsos por HTTP real) | Stream completo y persistencia (mensajes, título, uso); historial en el contexto; aislamiento entre usuarios (404) y validación sin guardar nada; **conversación sensible nunca llega al proveedor cloud** (0 pedidos) y la estándar sí; sensibilidad de un solo sentido (API + trigger); error del proveedor como evento SSE; desconexión aborta la generación, registra `cancelled`, no guarda respuesta parcial y libera la conversación; `409` concurrente; listado, paginación y archivado |
+| `src/tools/tool-registry.spec.ts` | Unit | Cada invariante rechaza la definición inválida (id, L3, read≠L0, write=L0, L2 abierto a members, schema abierto, schema ≠ DTO); duplicados; filtro por rol; las herramientas incluidas cumplen todo |
+| `test/tools.int-spec.ts` | Integración (con herramientas de prueba L1/L2) | Listado por rol; ejecución L0 guardada y auditada; argumentos inválidos (faltantes, extra, tipo, largo, array) sin ejecutar; prototype pollution (descartado por HTTP y rechazado para llamadores internos); fuera de lista y rol insuficiente auditados; **L2 nunca se ejecuta** (`pending_approval` + aprobación); L1 auditada antes y después; timeout, error (sin filtrar detalles) y resultado demasiado grande; invocaciones visibles solo para su dueño/admin; herramientas incluidas con base real |
+| `src/approvals/approval-signer.spec.ts` | Unit | JSON canónico; la confirmación verifica solo para el mismo sujeto (otra aprobación, invocación, herramienta, argumentos o vencimiento la invalidan); otro secreto y tokens mal formados |
+| `test/approvals.int-spec.ts` | Integración | Camino completo (detalle → step-up → aprobar → ejecuta una vez, auditoría en orden); sin step-up `403`; confirmación faltante, falsa o de otra aprobación sin ejecutar (auditado); argumentos alterados en la base invalidan la confirmación; **aprobaciones concurrentes: una sola ejecución**; vencida `410`; barrido periódico; rechazo sin ejecutar; solo admin y CSRF |
+| `src/system/host-metrics.spec.ts` | Unit | `MemAvailable` (no `MemFree`), límite cgroup (`max` = sin límite), cálculo de disco como `df`, fallback sin `/proc` |
+| `src/integrations/docker/docker-socket-proxy.client.spec.ts` | Unit (HTTP real en loopback) | Solo `GET /containers/json?all=1`; campos mínimos (labels arbitrarios, mounts y comandos no salen); `403`/`500`/inaccesible → no disponible; salud desde el estado |
+| `src/system/system-status.service.spec.ts` | Unit | Todo sano → `ok`; cada advertencia (base, disco, contenedor unhealthy o detenido, Ollama); contenedores ajenos detenidos no alertan; fuentes caídas o sin configurar no rompen el resto ni filtran el error; cache |
+| `test/system.int-spec.ts` | Integración (PostgreSQL + proxy falso) | Requiere sesión; agrega host real, disco, base, contenedores y lo no disponible; advertencias; solo `GET` al proxy; herramienta `homelab.status` |
+| `test/health.e2e-spec.ts` | E2E | `/api/health` sin auth, sin `X-Powered-By`, `X-Request-Id` del servidor, contrato OpenAPI, 404, OpenAPI deshabilitable, readiness `503` sin base; borde de auth: 401 sin sesión o con cookie mal formada, 403 sin CSRF, 400 por cuerpo inválido |
+| `test/audit.int-spec.ts` | Integración | Evento saneado con `requestId`; `UPDATE`/`DELETE`/`TRUNCATE` (SQL y Prisma) rechazados sin cambiar la fila; paginación sin huecos ni duplicados; filtros |
+| `test/persistence.int-spec.ts` | Integración | Sin drift entre esquema y migraciones; conversación + mensajes (cascade); usernames únicos; no se borra un usuario con historial; **`L3` no representable en la base**; una aprobación por invocación; auditoría sin FK |
+| `test/readiness.int-spec.ts` | Integración | `/api/health/ready` → `200` con PostgreSQL real |
+
+**Integración:** [postgres.global-setup.ts](./test/support/postgres.global-setup.ts) levanta un
+contenedor `postgres:17.12-trixie` (misma imagen que Compose) con datos en `tmpfs`, puerto
+aleatorio en `127.0.0.1` y contraseña aleatoria, aplica las migraciones reales con
+`prisma migrate deploy` y lo detiene al terminar (`--rm`). No hay `DROP`/`TRUNCATE`: la base
+desaparece con el contenedor. Los tests usan datos únicos (UUID) en lugar de limpiar tablas.
+
+`configureApp()` ([configure-app.ts](./src/bootstrap/configure-app.ts)) se comparte entre
+`main.ts` y los e2e: los tests usan el mismo prefijo, versionado, validación y OpenAPI que producción.

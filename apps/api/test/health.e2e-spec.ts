@@ -1,0 +1,113 @@
+import type { INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/bootstrap/configure-app.js';
+import { AppConfigService } from '../src/config/app-config.service.js';
+
+async function createApp(overrides: Partial<AppConfigService> = {}): Promise<INestApplication> {
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const app = moduleRef.createNestApplication<NestExpressApplication>();
+  if (Object.keys(overrides).length > 0) {
+    const config = app.get(AppConfigService);
+    for (const [key, value] of Object.entries(overrides)) {
+      Object.defineProperty(config, key, { get: () => value });
+    }
+  }
+  configureApp(app);
+  await app.init();
+  return app;
+}
+
+describe('System health (e2e)', () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    app = await createApp();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('GET /api/health answers 200 without authentication', async () => {
+    const res = await request(app.getHttpServer()).get('/api/health').expect(200);
+
+    expect(res.body).toEqual({ status: 'ok', uptimeSeconds: expect.any(Number) });
+    expect(res.headers['x-powered-by']).toBeUndefined();
+  });
+
+  it('assigns a server-generated X-Request-Id and ignores the client-provided one', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/health')
+      .set('X-Request-Id', 'forged-id')
+      .expect(200);
+
+    expect(res.headers['x-request-id']).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+  });
+
+  it('exposes the OpenAPI contract with the health endpoint', async () => {
+    const res = await request(app.getHttpServer()).get('/api/docs/openapi.json').expect(200);
+
+    expect(res.body.openapi).toMatch(/^3\./);
+    expect(res.body.paths).toHaveProperty('/api/health');
+  });
+
+  it('answers 404 for unknown routes', async () => {
+    await request(app.getHttpServer()).get('/api/v1/does-not-exist').expect(404);
+  });
+
+  it('GET /api/health/ready answers 503 when PostgreSQL is unreachable, while liveness stays 200', async () => {
+    const res = await request(app.getHttpServer()).get('/api/health/ready').expect(503);
+
+    expect(res.body).toEqual({ status: 'unavailable', checks: { database: 'down' } });
+    await request(app.getHttpServer()).get('/api/health').expect(200);
+  });
+
+  describe('auth boundary (no database needed)', () => {
+    it.each(['/api/v1/auth/me', '/api/v1/audit'])('GET %s without a session answers 401', async (path) => {
+      await request(app.getHttpServer()).get(path).expect(401);
+    });
+
+    it('rejects a malformed session cookie with 401 before touching the database', async () => {
+      await request(app.getHttpServer())
+        .get('/api/v1/auth/me')
+        .set('Cookie', 'jarvis_session=not-a-token')
+        .expect(401);
+    });
+
+    it('rejects state-changing requests without the CSRF header (403), even on public routes', async () => {
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({ username: 'miguel', password: 'x' })
+        .expect(403);
+    });
+
+    it.each([
+      [{ username: 'miguel' }],
+      [{ username: 'miguel', password: 'x'.repeat(257) }],
+      [{ username: 'miguel', password: 'x', role: 'admin' }],
+    ])('validates the login body %o (400)', async (body) => {
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Jarvis-CSRF', '1')
+        .send(body)
+        .expect(400);
+    });
+  });
+});
+
+describe('OpenAPI disabled (e2e)', () => {
+  it('does not serve the OpenAPI document when swaggerEnabled is false', async () => {
+    const app = await createApp({ swaggerEnabled: false });
+    try {
+      await request(app.getHttpServer()).get('/api/docs/openapi.json').expect(404);
+      await request(app.getHttpServer()).get('/api/health').expect(200);
+    } finally {
+      await app.close();
+    }
+  });
+});

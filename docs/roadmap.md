@@ -1,7 +1,21 @@
 # Roadmap
 
-> Estado actual: **Fase 0 no iniciada**. Solo existe documentación de diseño.
+> Estado actual: **Fase 0 no iniciada**. Existen la documentación de diseño, los ADR,
+> `infra/ansible` (validado solo de forma estática) e `infra/compose` (validado de forma estática
+> y con pruebas de arranque en desarrollo; ver [VALIDATION.md](../infra/compose/VALIDATION.md)).
+> Nada fue aplicado al servidor. `apps/api` está en desarrollo (ver tabla siguiente).
 > Cada fase tiene criterios de salida; no se avanza sin cumplirlos.
+>
+> Trabajo adelantado respecto de su fase (pendiente de verificar en el servidor real):
+>
+> | Entregable | Fase | Pendiente |
+> |---|---|---|
+> | Roles Ansible base/ssh/firewall/tailscale/docker/nvidia/monitoring | 1 | Aplicar al host; rol `caddy` aún no existe |
+> | Rol `storage` (verificación de montajes) | 2 | Aplicar al host; rol `backup` (restic) aún no existe |
+> | Stack `ai` (Ollama, Wyoming whisper/piper) | 3, 6 | Acceso a GPU, benchmark real |
+> | Stack `core` (PostgreSQL, `api`, docker-socket-proxy) | 4, 7 | Imagen `jarvis/api` (Fase 4) |
+> | Stacks `home`, `notify`, `media`, `cameras` | 6, 7, 9, 10 | Arranque en el host real con `/srv/*` |
+> | `apps/api` (NestJS + Prisma, [ADR-0023](./decisions/0023-orm-prisma.md)): MVP backend (incrementos 1–9) | 4–8 | Imagen Docker, despliegue, frontend, TOTP, ntfy, agente de host; ver [apps/api/README.md](../apps/api/README.md) |
 
 ## Resumen
 
@@ -40,8 +54,9 @@
 
 ## Fase 4 — JARVIS MVP
 - Monorepo pnpm: `apps/web`, `apps/api`, `packages/shared`.
-- ADR del ORM (TypeORM vs Prisma).
-- Módulos `auth`, `assistant`, `llm` (adaptador Ollama), `audit`.
+- ADR del ORM: [ADR-0023](./decisions/0023-orm-prisma.md) (Prisma 7).
+- Módulos `AuthModule`, `ChatModule`, `AIProviderModule` (adaptador Ollama + cloud abstracto),
+  `AuditModule`, `SystemModule` (health + estado), `ToolsModule` y `ApprovalModule` básicos.
 - UI: login, lista de conversaciones, chat con streaming SSE.
 - **Salida:** chat funcional desde el celular vía Tailscale; funciona con WAN desconectada.
 

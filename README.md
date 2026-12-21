@@ -3,9 +3,13 @@
 Servidor doméstico autoadministrado con IA local, automatizaciones, servicios de red,
 almacenamiento y domótica, operado a través de un asistente llamado **JARVIS**.
 
-> **Estado del proyecto: diseño.** Todavía no hay código de aplicación ni archivos Compose.
-> Existe la configuración de Ansible del host (`infra/ansible`), validada solo de forma
-> estática. Nada fue instalado en el servidor aún.
+> **Estado del proyecto: diseño + infraestructura como código, sin desplegar.**
+> Existen la configuración de Ansible del host (`infra/ansible`, validada solo de forma
+> estática) y los stacks Docker Compose (`infra/compose`, validados de forma estática y con
+> pruebas de arranque en un entorno de desarrollo; ver [VALIDATION.md](./infra/compose/VALIDATION.md)).
+> Todavía no hay código de aplicación funcional: `apps/api` está en desarrollo por incrementos
+> ([README](./apps/api/README.md)). Nada fue instalado en el servidor aún
+> (Fase 0 del [roadmap](./docs/roadmap.md) sin iniciar).
 
 ## Qué es
 
@@ -58,9 +62,11 @@ jarvis-homelab/
 └── docs/
 ```
 
-Existen `docs/` e `infra/ansible/` ([README](./infra/ansible/README.md); validado solo de
-forma estática, no aplicado aún a un host). El resto se crea en las fases indicadas en el
-[roadmap](./docs/roadmap.md).
+Existen `docs/`, `infra/ansible/` ([README](./infra/ansible/README.md); validado solo de
+forma estática, no aplicado aún a un host) e `infra/compose/` ([README](./infra/compose/README.md);
+stacks `ai`, `cameras`, `core`, `home`, `media` y `notify`, validados en desarrollo) y `apps/api/`
+([README](./apps/api/README.md); backend NestJS en desarrollo por incrementos). `apps/web`,
+`apps/agent` y `packages/` se crean en las fases indicadas en el [roadmap](./docs/roadmap.md).
 
 ## Principios
 

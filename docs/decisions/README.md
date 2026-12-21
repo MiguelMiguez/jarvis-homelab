@@ -44,9 +44,9 @@ Un ADR aceptado no se edita en su sustancia: si cambia la decisión se crea uno 
 | [0020](./0020-workflow-automation-n8n.md) | Orquestador de flujos visuales con n8n | Propuesta |
 | [0021](./0021-dns-adblocker-adguard-home.md) | DNS local con bloqueo de publicidad usando AdGuard Home | Propuesta |
 | [0022](./0022-auxiliary-llm-ui-open-webui.md) | Interfaz auxiliar opcional para Ollama con Open WebUI | Propuesta |
+| [0023](./0023-orm-prisma.md) | Prisma como ORM del backend | Propuesta |
 
 ## Decisiones pendientes
 
-- ORM del backend (TypeORM vs Prisma) — Fase 4.
 - Modelos LLM concretos — Fase 3, con benchmark medido.
 - Destino de backup offsite — Fase 11.

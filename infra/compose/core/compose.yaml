@@ -53,6 +53,9 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
+      # The app defaults to loopback; inside the container it must listen on all interfaces
+      # (the port is still published only on 127.0.0.1).
+      HOST: "0.0.0.0"
       PORT: "3000"
       TZ: ${TZ:-America/Argentina/Buenos_Aires}
       DB_HOST: postgres
@@ -61,7 +64,19 @@ services:
       DB_USER: ${POSTGRES_USER:-jarvis}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
+      # Caddy (host) reaches the API through the docker bridge gateway (private range).
+      TRUST_PROXY: "loopback, uniquelocal"
       OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_DEFAULT_MODEL: ${OLLAMA_DEFAULT_MODEL:-qwen2.5:7b}
+      # Cloud LLM (ADR-0007): disabled unless explicitly enabled; key only in .env (0600).
+      CLOUD_ENABLED: ${CLOUD_ENABLED:-false}
+      CLOUD_PROVIDER_ID: ${CLOUD_PROVIDER_ID:-openai}
+      CLOUD_BASE_URL: ${CLOUD_BASE_URL:-}
+      CLOUD_API_KEY: ${CLOUD_API_KEY:-}
+      CLOUD_DEFAULT_MODEL: ${CLOUD_DEFAULT_MODEL:-}
+      CLOUD_INPUT_USD_PER_MTOK: ${CLOUD_INPUT_USD_PER_MTOK:-0}
+      CLOUD_OUTPUT_USD_PER_MTOK: ${CLOUD_OUTPUT_USD_PER_MTOK:-0}
+      CLOUD_MONTHLY_BUDGET_USD: ${CLOUD_MONTHLY_BUDGET_USD:-5}
       WHISPER_URL: tcp://whisper:10300
       PIPER_URL: tcp://piper:10200
       NTFY_BASE_URL: http://ntfy:8080

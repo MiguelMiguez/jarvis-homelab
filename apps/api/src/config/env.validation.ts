@@ -1,0 +1,244 @@
+import { plainToInstance, Transform, type TransformFnParams } from 'class-transformer';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUrl,
+  Matches,
+  Max,
+  Min,
+  MinLength,
+  validateSync,
+} from 'class-validator';
+
+export enum NodeEnv {
+  Development = 'development',
+  Production = 'production',
+  Test = 'test',
+}
+
+// Implicit conversion turns any non-empty string (even "false") into true; parse explicitly.
+function toOptionalBoolean({ obj, key }: TransformFnParams): unknown {
+  const raw: unknown = (obj as Record<string, unknown>)[key];
+  if (raw === undefined || raw === '') return undefined;
+  if (raw === true || raw === 'true' || raw === '1') return true;
+  if (raw === false || raw === 'false' || raw === '0') return false;
+  return raw;
+}
+
+export class EnvironmentVariables {
+  @IsEnum(NodeEnv)
+  NODE_ENV: NodeEnv = NodeEnv.Development;
+
+  // Explicit annotations: per-file transformers (vitest/oxc) cannot infer design:type metadata.
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  PORT: number = 3000;
+
+  // Loopback by default; containers set HOST=0.0.0.0 and publish on 127.0.0.1 (compose).
+  @IsString()
+  HOST: string = '127.0.0.1';
+
+  @IsOptional()
+  @Transform(toOptionalBoolean)
+  @IsBoolean()
+  SWAGGER_ENABLED?: boolean;
+
+  // Database: same variable names as infra/compose/core (DB_HOST is "postgres" there).
+  @IsString()
+  @IsNotEmpty()
+  DB_HOST: string = '127.0.0.1';
+
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  DB_PORT: number = 5432;
+
+  @IsString()
+  @IsNotEmpty()
+  DB_NAME: string = 'jarvis';
+
+  @IsString()
+  @IsNotEmpty()
+  DB_USER: string = 'jarvis';
+
+  @IsString()
+  @IsNotEmpty()
+  DB_PASSWORD: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  DB_POOL_MAX: number = 10;
+
+  // --- Sessions (ADR-0013) ---
+  /** HMAC key for session token hashes and server-signed objects. openssl rand -base64 48 */
+  @IsString()
+  @MinLength(32)
+  SESSION_SECRET: string;
+
+  /** Absolute session lifetime. */
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  SESSION_TTL_HOURS: number = 168;
+
+  /** Inactivity timeout. */
+  @IsInt()
+  @Min(5)
+  @Max(10_080)
+  SESSION_IDLE_TIMEOUT_MINUTES: number = 720;
+
+  /** Secure cookie flag. Only disable for plain-HTTP local development. */
+  @Transform(toOptionalBoolean)
+  @IsBoolean()
+  SESSION_COOKIE_SECURE: boolean = true;
+
+  /** Express "trust proxy" (proxy-addr syntax). Compose: "loopback, uniquelocal" (Caddy via docker bridge). */
+  @IsString()
+  @IsNotEmpty()
+  TRUST_PROXY: string = 'loopback';
+
+  // --- AI providers (ADR-0007) ---
+  /** Provider used when the request does not name one. */
+  @IsString()
+  @IsNotEmpty()
+  AI_DEFAULT_PROVIDER: string = 'ollama';
+
+  @IsInt()
+  @Min(1)
+  @Max(600)
+  AI_USER_REQUESTS_PER_MINUTE: number = 20;
+
+  /** Model load on CPU/GPU can take a while: generous by default. */
+  @IsInt()
+  @Min(1_000)
+  @Max(600_000)
+  AI_FIRST_TOKEN_TIMEOUT_MS: number = 120_000;
+
+  @IsInt()
+  @Min(1_000)
+  @Max(600_000)
+  AI_IDLE_TIMEOUT_MS: number = 30_000;
+
+  @IsInt()
+  @Min(1_000)
+  @Max(3_600_000)
+  AI_TOTAL_TIMEOUT_MS: number = 300_000;
+
+  /** Max time a request waits for a free provider slot before failing with "busy". */
+  @IsInt()
+  @Min(0)
+  @Max(600_000)
+  AI_QUEUE_TIMEOUT_MS: number = 60_000;
+
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
+  OLLAMA_BASE_URL: string = 'http://127.0.0.1:11434';
+
+  /** Assumption until the Phase 3 benchmark picks the real models. */
+  @IsString()
+  @IsNotEmpty()
+  OLLAMA_DEFAULT_MODEL: string = 'qwen2.5:7b';
+
+  /** One GPU: concurrent generations compete for VRAM. */
+  @IsInt()
+  @Min(1)
+  @Max(8)
+  OLLAMA_MAX_CONCURRENCY: number = 1;
+
+  // OpenAI-compatible cloud provider (OpenAI, Gemini OpenAI endpoint, ...). Disabled by default.
+  @Transform(toOptionalBoolean)
+  @IsBoolean()
+  CLOUD_ENABLED: boolean = false;
+
+  /** Provider id shown to users, e.g. "openai" or "gemini". */
+  @Matches(/^[a-z][a-z0-9-]{1,31}$/)
+  CLOUD_PROVIDER_ID: string = 'openai';
+
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
+  CLOUD_BASE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  CLOUD_API_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  CLOUD_DEFAULT_MODEL?: string;
+
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(0)
+  CLOUD_INPUT_USD_PER_MTOK: number = 0;
+
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(0)
+  CLOUD_OUTPUT_USD_PER_MTOK: number = 0;
+
+  /** Monthly spending cap (UTC calendar month). Requests are refused once reached. */
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(0)
+  CLOUD_MONTHLY_BUDGET_USD: number = 5;
+
+  @IsInt()
+  @Min(1)
+  @Max(32)
+  CLOUD_MAX_CONCURRENCY: number = 2;
+
+  // --- System status (read-only) ---
+  /** docker-socket-proxy (read-only Docker API). Unset: container status reported as not configured. */
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
+  DOCKER_PROXY_URL?: string;
+
+  /** Comma-separated absolute paths measured with statfs. "/" = filesystem backing the container (Docker root). */
+  @Matches(/^\/[^,]*(,\/[^,]*)*$/)
+  SYSTEM_DISK_PATHS: string = '/';
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** Rules that involve several variables (class-validator only sees one property at a time). */
+function crossFieldErrors(env: EnvironmentVariables): string[] {
+  const errors: string[] = [];
+  if (env.CLOUD_ENABLED) {
+    for (const key of ['CLOUD_BASE_URL', 'CLOUD_API_KEY', 'CLOUD_DEFAULT_MODEL'] as const) {
+      if (!env[key]) errors.push(`  - ${key}: required when CLOUD_ENABLED=true`);
+    }
+    if (env.CLOUD_BASE_URL) {
+      const url = new URL(env.CLOUD_BASE_URL);
+      if (url.protocol !== 'https:' && !LOOPBACK_HOSTS.has(url.hostname)) {
+        errors.push('  - CLOUD_BASE_URL: must use https (API key in transit)');
+      }
+    }
+    if (env.CLOUD_PROVIDER_ID === env.AI_DEFAULT_PROVIDER) {
+      errors.push('  - AI_DEFAULT_PROVIDER: the default provider must be local (ADR-0007)');
+    }
+    if (env.CLOUD_PROVIDER_ID === 'ollama') {
+      errors.push('  - CLOUD_PROVIDER_ID: "ollama" is reserved for the local provider');
+    }
+  }
+  return errors;
+}
+
+export function validateEnv(raw: Record<string, unknown>): EnvironmentVariables {
+  const env = plainToInstance(EnvironmentVariables, raw, {
+    enableImplicitConversion: true,
+    exposeDefaultValues: true,
+  });
+  const errors = validateSync(env, { skipMissingProperties: false });
+  // Only property names and rule messages: never echo values (they may be secrets).
+  const details = [
+    ...errors.map((e) => `  - ${e.property}: ${Object.values(e.constraints ?? {}).join('; ')}`),
+    ...(errors.length === 0 ? crossFieldErrors(env) : []),
+  ];
+  if (details.length > 0) {
+    throw new Error(`Invalid environment configuration:\n${details.join('\n')}`);
+  }
+  return env;
+}
