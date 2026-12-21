@@ -6,14 +6,14 @@
 # Keep a copy of the vault password in your password manager (not in the repo).
 
 # sudo password of the admin user (alternative: run playbooks with -K).
-ansible_become_password: ""
+ansible_become_password: ''
 
 # Optional local password hash for the admin user (SSH stays key-only).
 # Generate on the control node: mkpasswd --method=sha-512  (package "whois")
-vault_users_admin_password_hash: ""
+vault_users_admin_password_hash: ''
 
 # Tailscale auth key for tag:homelab (pre-approved). Only used on first join.
-vault_tailscale_authkey: ""
+vault_tailscale_authkey: ''
 
 # Per-stack .env contents rendered by deploy.yml (mode 0600 on the server).
 # Keys per stack: see infra/compose/<stack>/.env.example. Example:

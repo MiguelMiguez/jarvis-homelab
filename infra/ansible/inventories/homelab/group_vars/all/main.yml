@@ -12,11 +12,11 @@ common_timezone: America/Argentina/Buenos_Aires
 
 # --- users ---
 users_admin_authorized_keys:
-  - "ssh-ed25519 AAAA_REPLACE_WITH_YOUR_PUBLIC_KEY owner-notebook"
+  - 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIT+PVUEohmj0/wUkcmKFPRnOddoUW9/ie6s8GRcUIW8 homelab'
 users_admin_password_hash: "{{ vault_users_admin_password_hash | default('') }}"
 
 # --- firewall (docs/architecture/network-architecture.md section 4) ---
-firewall_lan_subnet: 192.168.1.0/24
+firewall_lan_subnet: 192.168.0.0/24
 firewall_tailscale_tcp_ports: [22, 443, 8443, 8444]
 firewall_lan_tcp_ports: []
 firewall_tailscale_direct_udp: false
@@ -25,7 +25,7 @@ firewall_tailscale_direct_udp: false
 tailscale_enabled: true
 tailscale_authkey: "{{ vault_tailscale_authkey | default('') }}"
 tailscale_hostname: jarvis
-tailscale_tags: ["tag:homelab"]
+tailscale_tags: ['tag:homelab']
 
 # --- docker ---
 # ASSUMPTION: Docker's apt repo may not publish the Ubuntu 26.04 codename yet.
@@ -38,7 +38,7 @@ docker_enable_nvidia_runtime: true
 # ASSUMPTION: driver branch for Ubuntu 26.04 + RTX 2060 not verified yet.
 # Choose it from `ubuntu-drivers list --gpgpu` on the server (preflight shows it).
 nvidia_enabled: true
-nvidia_driver_package: CHANGEME   # e.g. nvidia-driver-580-server
+nvidia_driver_package: CHANGEME # e.g. nvidia-driver-580-server
 
 # --- storage (ADR-0003 / ADR-0004) ---
 # Identify each disk by model + serial + /dev/disk/by-id name (whole disk) and
@@ -50,7 +50,7 @@ storage_disks:
     mount_point: /srv/fast
     model: CHANGEME
     serial: CHANGEME
-    by_id: CHANGEME   # e.g. ata-<MODEL>_<SERIAL>
+    by_id: CHANGEME # e.g. ata-<MODEL>_<SERIAL>
     uuid: CHANGEME
     fstype: ext4
     required: true
@@ -80,4 +80,4 @@ directories_appdata_require_mount: true
 # --- deploy ---
 # Stacks under infra/compose/<name>/ to copy to /opt/jarvis (no "up" is run).
 deploy_stacks: []
-deploy_stack_env: "{{ vault_deploy_stack_env | default({}) }}"
+deploy_stack_env: '{{ vault_deploy_stack_env | default({}) }}'
