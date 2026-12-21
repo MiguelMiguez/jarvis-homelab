@@ -4,12 +4,13 @@ extends: default
 ignore: |
   collections/
   .ansible/
+  inventories/*/group_vars/all/vault.yml
 
 rules:
   line-length:
     max: 160
   truthy:
-    allowed-values: ["true", "false"]
+    allowed-values: ['true', 'false']
     check-keys: false
   comments:
     min-spaces-from-content: 1

@@ -3,3 +3,4 @@ profile: production
 exclude_paths:
   - collections/
   - .ansible/
+  - inventories/*/group_vars/all/vault.yml

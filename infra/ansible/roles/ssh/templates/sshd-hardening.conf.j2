@@ -6,6 +6,8 @@ KbdInteractiveAuthentication {{ 'yes' if ssh_kbd_interactive_authentication | bo
 PubkeyAuthentication yes
 PermitEmptyPasswords no
 AllowUsers {{ ssh_allow_users | join(' ') }}
+AllowTcpForwarding {{ ssh_allow_tcp_forwarding }}
+GatewayPorts {{ 'yes' if ssh_gateway_ports | bool else 'no' }}
 X11Forwarding {{ 'yes' if ssh_x11_forwarding | bool else 'no' }}
 MaxAuthTries {{ ssh_max_auth_tries }}
 LoginGraceTime {{ ssh_login_grace_time }}

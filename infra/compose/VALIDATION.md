@@ -56,5 +56,18 @@ Con override de dev: volúmenes con nombre en lugar de `/srv`, sin GPU y con bui
 | Home Assistant con `network_mode: host` | Fase 6 | Healthy; `ss -tlnp` muestra `:8123`; no accesible desde la LAN (UFW) |
 | API → HA por `host.docker.internal` a través de UFW | Fase 6 | Requiere una regla UFW para la subred de `jarvis-core_default` (pendiente) |
 | `api` y `web` (no existe `apps/` todavía) | Fase 4 | Imagen `jarvis/api` con `GET /api/health`; `compose.dev.yaml` con el monorepo |
-| Consumo real de RAM/VRAM frente a los `mem_limit` | Fases 3, 6, 9, 10 | `docker stats`, `nvidia-smi` |
-| Ejecución de `deploy.yml` (copia, `.env`, creación de redes) | Fase 1+ | `--check --diff` y luego aplicar |
+| Consumo real de RAM/VRAM frente a los `mem_limit` | Fases 3, 6, 9, 10 | `docker stats`, `nvidia-smi` *(medido `ai/ollama` en §4; resto pendiente)* |
+| Ejecución de `deploy.yml` (copia, `.env`, creación de redes) | Fase 1+ | ✅ Verificado en `jarvis` el 2026-12-21 (`ai`, `core`) — ver §4 |
+
+## 4. Validación en el servidor real (`jarvis` — 2026-12-21)
+
+Entorno: Ubuntu Server 26.04.1 LTS (`7.0.0-48-generic`), RTX 2060 12 GB (`580.196.07`, CUDA `13.0`), Docker Compose `v5.8.1`, `/var/lib/docker` (`lv-docker` 60 GB), `/srv/appdata` (`lv-appdata` 45 GB) y `/srv/{fast,data,backup}` verificados por `storage.yml`.
+
+| Componente | Resultado | Qué se verificó en `jarvis` |
+|---|---|---|
+| `deploy.yml` (`ai`, `core`) | ✅ OK | `ok=43 changed=7 failed=0`; redes internas `jarvis-ai` y `jarvis-notify` creadas; `.env` renderizados con modo `600 root`; `docker compose config --quiet` OK |
+| GPU en contenedor (`nvidia/cuda:12.6.3-base-ubuntu24.04`) | ✅ OK | `nvidia-smi` detectó la RTX 2060 (`12 288 MiB`, driver `580.196.07`, CUDA `13.0`) |
+| `ai` / `ollama` (`ollama/ollama:0.40.24`, profile `llm`) | ✅ healthy | Montado en `/srv/fast/ollama`; puerto solo en `127.0.0.1:11434`; `qwen2.5:7b` cargado 100 % GPU (`4 643 MiB` VRAM, **60,45 tok/s** en caliente; detalle en [llm-phase3.md](../../docs/benchmarks/llm-phase3.md)) |
+| `core` / `postgres` (`postgres:17.12-trixie`, profile `db`) | ✅ healthy | Montado en `/srv/appdata/postgres`; sin puertos publicados en el host |
+| Imágenes `jarvis/api:0.1.0` y `jarvis/api-migrate:0.1.0` | ✅ construidas | Build local desde `/opt/jarvis/repo` con `apps/api/Dockerfile` (`62,5 s` + `51,8 s`) |
+| `core` / `migrate`, `api`, `panel` (`docker-socket-proxy`) | ⏳ Pendiente | Siguiente paso de validación en `jarvis` |

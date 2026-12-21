@@ -9,6 +9,8 @@ ssh_allow_users:
 ssh_permit_root_login: "no"
 ssh_password_authentication: false
 ssh_kbd_interactive_authentication: false
+ssh_allow_tcp_forwarding: "local"
+ssh_gateway_ports: false
 ssh_x11_forwarding: false
 ssh_max_auth_tries: 4
 ssh_login_grace_time: 30

@@ -5,7 +5,7 @@
 # Values marked CHANGEME must be filled from the preflight report before applying.
 
 jarvis_environment: homelab
-jarvis_admin_user: jarvis
+jarvis_admin_user: mkz2
 
 # --- common ---
 common_timezone: America/Argentina/Buenos_Aires
@@ -35,41 +35,40 @@ docker_install_source: docker_ce
 docker_enable_nvidia_runtime: true
 
 # --- nvidia ---
-# ASSUMPTION: driver branch for Ubuntu 26.04 + RTX 2060 not verified yet.
-# Choose it from `ubuntu-drivers list --gpgpu` on the server (preflight shows it).
+# Verified via `ubuntu-drivers list --gpgpu` on Ubuntu 26.04 + RTX 2060 12 GB (SecureBoot disabled).
 nvidia_enabled: true
-nvidia_driver_package: CHANGEME # e.g. nvidia-driver-580-server
+nvidia_driver_package: nvidia-driver-580-server-open
 
 # --- storage (ADR-0003 / ADR-0004) ---
 # Identify each disk by model + serial + /dev/disk/by-id name (whole disk) and
-# filesystem UUID (partition). Never /dev/sdX. Fill from the preflight report.
+# filesystem UUID (partition). Never /dev/sdX. Verified from preflight + manual formatting.
 storage_allow_changes: false
 storage_disks:
   - name: fast
     label: JARVIS_FAST
     mount_point: /srv/fast
-    model: CHANGEME
-    serial: CHANGEME
-    by_id: CHANGEME # e.g. ata-<MODEL>_<SERIAL>
-    uuid: CHANGEME
+    model: GIGABYTE GP-GSTF
+    serial: SN200908969752
+    by_id: ata-GIGABYTE_GP-GSTFS31120GNTD_SN200908969752
+    uuid: 2aa3de40-3e4e-4c22-826c-143eb92109ee
     fstype: ext4
     required: true
   - name: data
     label: JARVIS_DATA
     mount_point: /srv/data
-    model: CHANGEME
-    serial: CHANGEME
-    by_id: CHANGEME
-    uuid: CHANGEME
+    model: ST1000LM048-2E71
+    serial: ZDEDMHS5
+    by_id: ata-ST1000LM048-2E7172_ZDEDMHS5
+    uuid: 415bfd72-1b1a-4acd-b8c4-5b5aee7ca678
     fstype: ext4
     required: true
   - name: backup
     label: JARVIS_BACKUP
     mount_point: /srv/backup
-    model: CHANGEME
-    serial: CHANGEME
-    by_id: CHANGEME
-    uuid: CHANGEME
+    model: ST500LT012-1DG14
+    serial: W3PLBC34
+    by_id: ata-ST500LT012-1DG142_W3PLBC34
+    uuid: 710b2476-54fb-409f-8472-df01f6584061
     fstype: ext4
     required: true
 
@@ -79,5 +78,7 @@ directories_appdata_require_mount: true
 
 # --- deploy ---
 # Stacks under infra/compose/<name>/ to copy to /opt/jarvis (no "up" is run).
-deploy_stacks: []
+deploy_stacks:
+  - ai
+  - core
 deploy_stack_env: '{{ vault_deploy_stack_env | default({}) }}'
