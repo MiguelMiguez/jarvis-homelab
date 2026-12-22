@@ -346,6 +346,9 @@
   :root {
     --layout-content-padding: var(--spacing-md);
     --stat-grid-min-column: 100%;
+    /* Single-column section grids: a rem minimum wider than the viewport would push the page sideways. */
+    --chart-grid-min-column: 100%;
+    --dashboard-section-min-column: 100%;
     --form-field-width-sm: 100%;
     --form-field-width-md: 100%;
     --toast-width: calc(100vw - 2 * var(--spacing-md));

@@ -1,6 +1,9 @@
 import { DataGrid, type GridColDef } from '@mui/x-data-grid';
 import { esES } from '@mui/x-data-grid/locales';
+import { BREAKPOINT_MAX_QUERIES } from '../../config/breakpoints';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { cx } from '../../utils/classNames';
+import { getColumnVisibilityModel } from './columnVisibility';
 import type { TableColumn, TableProps, TableRowAction, TableRowModel } from './types';
 import './Table.css';
 
@@ -99,6 +102,9 @@ export const Table = <T extends TableRowModel>({
 }: TableProps<T>) => {
   const gridColumns: GridColDef<T>[] = columns.map((column) => toGridColumn(column));
   if (rowActions && rowActions.length > 0) gridColumns.push(toActionsColumn(rowActions));
+  const belowSm = useMediaQuery(BREAKPOINT_MAX_QUERIES.sm);
+  const belowMd = useMediaQuery(BREAKPOINT_MAX_QUERIES.md);
+  const columnVisibilityModel = getColumnVisibilityModel(columns, { sm: belowSm, md: belowMd });
   const serverMode = paginationMode === 'server';
   const unknownTotal = serverMode && rowCount === undefined;
 
@@ -115,6 +121,7 @@ export const Table = <T extends TableRowModel>({
         aria-label={ariaLabel}
         rows={rows}
         columns={gridColumns}
+        columnVisibilityModel={columnVisibilityModel}
         getRowId={getRowId}
         loading={loading}
         density={density}
