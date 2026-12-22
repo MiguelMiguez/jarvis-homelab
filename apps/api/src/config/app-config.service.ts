@@ -63,6 +63,11 @@ export class AppConfigService {
       .filter((p) => p.length > 0 && !p.split('/').includes('..'));
   }
 
+  /** Host-written backup status file (validated absolute path, configuration only). */
+  get backupStatusPath(): string {
+    return this.config.get('BACKUP_STATUS_PATH', { infer: true });
+  }
+
   get ai(): AiConfig {
     const get = <K extends keyof EnvironmentVariables>(key: K) => this.config.get(key, { infer: true });
     return {

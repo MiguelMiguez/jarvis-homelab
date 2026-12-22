@@ -56,6 +56,37 @@ describe('System health (e2e)', () => {
     expect(res.body.paths).toHaveProperty('/api/health');
   });
 
+  it('describes the system status sections and the new endpoints with concrete schemas', async () => {
+    const res = await request(app.getHttpServer()).get('/api/docs/openapi.json').expect(200);
+    const { paths, components } = res.body as {
+      paths: Record<string, unknown>;
+      components: { schemas: Record<string, { properties: Record<string, Record<string, unknown>>; required?: string[] }> };
+    };
+    const schemas = components.schemas;
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+
+    expect(paths).toHaveProperty(['/api/v1/system/backups', 'get']);
+    expect(paths).toHaveProperty(['/api/v1/ai/usage/timeseries', 'get']);
+    expect(schemas.SystemStatusDto!.properties).toMatchObject({
+      host: ref('HostSectionDto'),
+      disks: ref('DisksSectionDto'),
+      database: ref('DatabaseSectionDto'),
+      containers: ref('ContainersSectionDto'),
+      ollama: ref('OllamaSectionDto'),
+      gpu: ref('GpuSectionDto'),
+      backups: { allOf: [ref('BackupStatusDto')] },
+    });
+    for (const section of ['HostSectionDto', 'DisksSectionDto', 'DatabaseSectionDto', 'ContainersSectionDto', 'OllamaSectionDto', 'GpuSectionDto', 'BackupStatusDto']) {
+      expect(schemas[section]!.required).toEqual(['available']);
+      expect(schemas[section]!.properties).toHaveProperty('reason');
+    }
+    expect(schemas.ApiProcessMemoryDto!.properties.memoryLimitBytes).toMatchObject({ type: 'number', nullable: true });
+    // Admin-only field: optional and nullable (null for non-admin roles).
+    expect(schemas.BackupStatusDto!.properties.repository).toMatchObject({ type: 'string', nullable: true });
+    expect(schemas.ContainerSummaryDto!.properties.health).toMatchObject({ enum: ['healthy', 'unhealthy', 'starting', 'none'] });
+    expect(schemas.UsageTimeseriesDto!.properties.points).toMatchObject({ type: 'array', items: ref('UsageTimeseriesPointDto') });
+  });
+
   it('answers 404 for unknown routes', async () => {
     await request(app.getHttpServer()).get('/api/v1/does-not-exist').expect(404);
   });

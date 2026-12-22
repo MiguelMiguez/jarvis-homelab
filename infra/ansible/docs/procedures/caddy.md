@@ -23,6 +23,13 @@ ansible-playbook -i $INV playbooks/caddy.yml --diff --ask-vault-pass
 - Crea drop-in `/etc/systemd/system/caddy.service.d/10-tailscale.conf` (`After=tailscaled.service`).
 - Despliega `/etc/caddy/Caddyfile` validado con `caddy validate`:
   - `https://<caddy_ts_domain>` (`:443`): `/api/*` → `127.0.0.1:3000` (con `flush_interval -1` para streaming SSE) y estáticos desde `/var/www/jarvis` (SPA fallback `try_files {path} /index.html`).
+  - Cabeceras de seguridad **solo en el sitio JARVIS** (`:443`, SPA + `/api`):
+    - `Content-Security-Policy`: `default-src 'self'`, `script-src 'self'` (sin inline/eval), `style-src 'self' 'unsafe-inline'` (requerido por MUI/Emotion, que inyecta `<style>` en runtime sin nonce), `img-src 'self' data: blob:`, `media-src 'self' blob:`, `connect-src 'self'`, `font-src 'self' data:`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'none'`.
+    - `Strict-Transport-Security: max-age=31536000` (sin `includeSubDomains`/`preload`: el nombre `*.ts.net` es del tailnet).
+    - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` (no `no-referrer`: con esa política el navegador envía `Origin: null` en POST same-origin).
+    - `Permissions-Policy: microphone=(self), camera=(), geolocation=()` (micrófono reservado para la futura UI de voz).
+    - Los sitios opcionales de Home Assistant y ntfy tienen UIs propias y mantienen solo `nosniff`; la CSP de JARVIS no se les aplica.
+    - El build de `apps/web` (Vite) no usa scripts inline, así que es compatible con `script-src 'self'`. Swagger UI (`/api/docs`) está desactivado por defecto en producción.
   - Desactiva redirecciones automáticas en puerto 80 (`auto_https disable_redirects`).
   - Opcionales para fases futuras: `:8443` (Home Assistant) y `:8444` (ntfy), desactivados por defecto.
 - Si `/var/www/jarvis/index.html` no existe, coloca una página mínima de verificación (sin pisar nunca un build desplegado de `apps/web/dist`).
@@ -33,4 +40,10 @@ ansible-playbook -i $INV playbooks/caddy.yml --diff --ask-vault-pass
 # Desde un dispositivo dentro de tu tailnet (PC o celular):
 curl -sS https://jarvis.<tailnet>.ts.net/api/health
 # Abrir https://jarvis.<tailnet>.ts.net en el navegador y verificar candado TLS válido.
+# Cabeceras de seguridad (CSP, HSTS, Permissions-Policy, nosniff, Referrer-Policy):
+curl -sSI https://jarvis.<tailnet>.ts.net/ | grep -iE 'content-security|strict-transport|permissions-policy|nosniff|referrer-policy'
 ```
+
+> Despliegue de `apps/web`: Caddy sirve `caddy_web_root` (`/var/www/jarvis`), pero hoy **no hay
+> tarea automatizada** que copie `apps/web/dist` ahí (solo la página placeholder). Hasta que exista,
+> el build se copia manualmente. Tras desplegarlo, revisar la consola del navegador por violaciones de CSP.

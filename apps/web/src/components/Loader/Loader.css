@@ -1,0 +1,54 @@
+.loader {
+  --loader-size: var(--loader-size-md);
+
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.loader--sm {
+  --loader-size: var(--loader-size-sm);
+}
+
+.loader--lg {
+  --loader-size: var(--loader-size-lg);
+}
+
+.loader--inline {
+  display: inline-flex;
+}
+
+.loader--block,
+.loader--page {
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--spacing-md);
+  padding: var(--spacing-xl);
+}
+
+.loader--page {
+  min-height: var(--layout-viewport-height);
+  background-color: var(--color-bg-base);
+}
+
+.loader__spinner {
+  width: var(--loader-size);
+  height: var(--loader-size);
+  flex-shrink: 0;
+  border: var(--loader-stroke) solid var(--color-accent-subtle);
+  border-top-color: var(--color-accent);
+  border-radius: var(--radius-full);
+  animation: loader-spin var(--duration-spin) linear infinite;
+}
+
+.loader__label {
+  letter-spacing: var(--letter-spacing-wide);
+}
+
+@keyframes loader-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

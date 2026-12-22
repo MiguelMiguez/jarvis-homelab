@@ -136,6 +136,7 @@ verificado.
 | `/srv/data/media` | HDD 1 TB | jellyfin → `/media` (**ro**) | Biblioteca multimedia | Re-obtenible | No |
 | `/srv/data/frigate` | HDD 1 TB | frigate → `/media/frigate` | Grabaciones y snapshots | Privado, con retención | No (no entra en el disco de backup) |
 | `/var/run/docker.sock` | — | docker-socket-proxy (**ro**) | API Docker | — | — |
+| `/var/lib/jarvis` | M.2 | api → `/var/lib/jarvis` (**ro**) | `backup-status.json` del rol Ansible `backup` (sin secretos) | Estado derivado | No |
 | tmpfs | RAM | frigate → `/tmp/cache` | Segmentos de grabación en curso | Volátil | — |
 
 `/opt/jarvis/compose/<stack>/{compose.yaml,.env}` (M.2) entra en el backup diario
@@ -276,6 +277,12 @@ Diferencias de `compose.dev.yaml` con producción:
   Contrato de la imagen: escucha en `${HOST}:3000` (`HOST=0.0.0.0` en el contenedor; la app usa
   `127.0.0.1` por defecto fuera de él) y responde `GET /api/health` con 2xx sin autenticación.
   Ollama, ntfy y HA son **opcionales** en tiempo de ejecución: la API degrada si no están.
+- **Estado de backups:** `api` monta `/var/lib/jarvis` en **solo lectura** para leer
+  `backup-status.json` (`BACKUP_STATUS_PATH`, `GET /api/v1/system/backups`). Se monta el directorio
+  y no el archivo porque `jarvis-backup` lo reemplaza con `mv` atómico: un bind mount de archivo
+  seguiría mostrando el inodo viejo (y, si el archivo no existe, Docker crearía un directorio con
+  su nombre). No guardar secretos en `/var/lib/jarvis`. Si el rol `backup` no se aplicó, Docker crea
+  el directorio vacío y la API informa `available: false`. Validado solo con `docker compose config`.
 - **Iniciar:** `--profile db` (solo Postgres, paso 1 del plan) → `--profile migrate run --rm migrate`
   → `--profile app` (Postgres + API) → `--profile panel` (Fase 7).
 - **Detener:** `--profile app --profile panel stop`.

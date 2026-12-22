@@ -1,0 +1,14 @@
+export const ROUTES = {
+  login: '/login',
+  dashboard: '/',
+  chat: '/chat',
+  chatConversation: '/chat/:id',
+  ai: '/ai',
+  tools: '/tools',
+  approvals: '/approvals',
+  audit: '/audit',
+} as const;
+
+export function chatConversationPath(id: string): string {
+  return `${ROUTES.chat}/${encodeURIComponent(id)}`;
+}

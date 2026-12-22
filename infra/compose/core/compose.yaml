@@ -113,6 +113,12 @@ services:
       HA_BASE_URL: http://host.docker.internal:8123
       HA_TOKEN: ${HA_TOKEN:-}
       DOCKER_PROXY_URL: http://docker-socket-proxy:2375
+      # Written by the host after each successful restic run (Ansible role "backup").
+      BACKUP_STATUS_PATH: /var/lib/jarvis/backup-status.json
+    volumes:
+      # Read-only, whole directory: jarvis-backup replaces the file atomically (mv), which a
+      # single-file bind mount would not follow (it keeps the old inode). Nothing secret lives here.
+      - /var/lib/jarvis:/var/lib/jarvis:ro
     extra_hosts:
       # Home Assistant uses host networking (ADR-0009).
       - "host.docker.internal:host-gateway"

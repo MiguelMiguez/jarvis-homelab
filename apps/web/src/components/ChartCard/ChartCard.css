@@ -1,0 +1,34 @@
+.chart-card__plot {
+  --chart-height: var(--chart-height-md);
+
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: var(--chart-height);
+  min-width: 0;
+}
+
+.chart-card__plot--sm {
+  --chart-height: var(--chart-height-sm);
+}
+
+.chart-card__plot--lg {
+  --chart-height: var(--chart-height-lg);
+}
+
+.chart-card__chart {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  font-size: var(--font-size-xs);
+}
+
+/* Recharts tooltips render HTML: keep them on-theme. */
+.chart-card .recharts-default-tooltip {
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.chart-card .recharts-cartesian-axis-tick-value {
+  font-family: var(--font-family-mono);
+}

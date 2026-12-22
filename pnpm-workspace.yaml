@@ -5,3 +5,15 @@ allowBuilds:
   '@prisma/engines': true
   '@scarf/scarf': false
   prisma: true
+minimumReleaseAgeExclude:
+  - vite@8.4.5
+# Security overrides for transitive dev/tooling deps (pnpm audit). Remove each one once the
+# parent ships a patched version:
+# - effect (GHSA-7589-6fvf-x4pw) and mysql2 (GHSA-f763-mv98-7rv9): via prisma 7.10.1 /
+#   @prisma/config (pinned effect 3.20.0, mysql2 3.24.4). prisma CLI also ships in the
+#   api-migrate image. Latest stable 7.x is 7.10.1; 8.x is only RC.
+# - minimatch (GHSA-3924-r96c-gp9w): via @nestjs/cli 12.0.15 (latest, pins 11.0.9).
+overrides:
+  'effect@<3.22.1': 3.22.6
+  'mysql2@<3.25.0': 3.27.0
+  'minimatch@>=11.0.6 <11.0.10': 11.0.19

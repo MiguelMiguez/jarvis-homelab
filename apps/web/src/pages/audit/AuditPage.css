@@ -1,0 +1,15 @@
+.audit-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+}
+
+.audit-page__range {
+  grid-column: 1 / -1;
+}
+
+.audit-page__detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}

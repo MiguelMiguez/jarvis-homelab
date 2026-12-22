@@ -1,5 +1,5 @@
 import { Controller, Get, Param, Query, UseFilters } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBadRequestResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ApiAuth, Roles } from '../auth/auth.decorators.js';
 import {
   ModelInfoDto,
@@ -7,6 +7,8 @@ import {
   ProviderInfoDto,
   UsageQueryDto,
   UsageSummaryDto,
+  UsageTimeseriesDto,
+  UsageTimeseriesQueryDto,
 } from './dto/ai.dto.js';
 import { LlmExceptionFilter } from './llm-exception.filter.js';
 import { LlmRouter } from './llm-router.js';
@@ -43,6 +45,15 @@ export class AiController {
   @ApiOkResponse({ type: [ModelInfoDto] })
   async models(@Param() params: ProviderIdParamDto): Promise<ModelInfoDto[]> {
     return this.router.get(params.id).listModels(new AbortController().signal);
+  }
+
+  @Get('usage/timeseries')
+  @Roles('admin')
+  @ApiOperation({ summary: 'AI usage per UTC day/hour, provider and model (admin)' })
+  @ApiOkResponse({ type: UsageTimeseriesDto })
+  @ApiBadRequestResponse({ description: 'Invalid dates, from >= to, or range too large for the granularity' })
+  usageTimeseries(@Query() query: UsageTimeseriesQueryDto): Promise<UsageTimeseriesDto> {
+    return this.usage.timeseries(query);
   }
 
   @Get('usage')

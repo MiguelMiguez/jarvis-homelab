@@ -1,0 +1,143 @@
+import { Check, MessageSquare, Pencil, X } from 'lucide-react';
+import { useState, type FormEvent, type KeyboardEvent } from 'react';
+import { cx } from '../../utils/classNames';
+import { Button } from '../Button';
+import { EmptyState } from '../EmptyState';
+import { ErrorState } from '../ErrorState';
+import { IconButton } from '../IconButton';
+import { Loader } from '../Loader';
+import type { ConversationListItem, ConversationListProps } from './types';
+import './ConversationList.css';
+
+interface RenameFormProps {
+  item: ConversationListItem;
+  maxLength: number;
+  onSave: (title: string) => void;
+  onCancel: () => void;
+}
+
+const RenameForm = ({ item, maxLength, onSave, onCancel }: RenameFormProps) => {
+  const [value, setValue] = useState(item.title);
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const title = value.trim();
+    if (title && title !== item.title) onSave(title);
+    else onCancel();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onCancel();
+    }
+  };
+
+  return (
+    <form className="conversation-list__rename" onSubmit={handleSubmit}>
+      <input
+        className="conversation-list__rename-input"
+        aria-label="Nuevo título"
+        value={value}
+        maxLength={maxLength}
+        // Inline edit started by the user: moving focus into the field is expected.
+        // oxlint-disable-next-line jsx-a11y/no-autofocus
+        autoFocus
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={handleKeyDown}
+      />
+      <IconButton icon={Check} label="Guardar título" size="sm" type="submit" />
+      <IconButton icon={X} label="Cancelar" size="sm" onClick={onCancel} />
+    </form>
+  );
+};
+
+/** Selectable list of threads with optional inline rename and "load more". */
+export const ConversationList = ({
+  items,
+  activeId,
+  onSelect,
+  onRename,
+  ariaLabel,
+  untitledLabel = 'Sin título',
+  renameLabel = 'Renombrar',
+  maxTitleLength = 200,
+  loading = false,
+  error,
+  onRetry,
+  emptyLabel = 'Sin conversaciones',
+  emptyIcon = MessageSquare,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
+  header,
+  className,
+}: ConversationListProps) => {
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const renderBody = () => {
+    if (loading && items.length === 0) return <Loader size="sm" label="Cargando conversaciones…" />;
+    if (error && items.length === 0) return <ErrorState size="sm" message={error} onRetry={onRetry} />;
+    if (items.length === 0) return <EmptyState size="sm" icon={emptyIcon} title={emptyLabel} />;
+    return (
+      <ul className="conversation-list__items">
+        {items.map((item) => {
+          const active = item.id === activeId;
+          return (
+            <li key={item.id} className={cx('conversation-list__item', active && 'conversation-list__item--active')}>
+              {editingId === item.id && onRename ? (
+                <RenameForm
+                  item={item}
+                  maxLength={maxTitleLength}
+                  onCancel={() => setEditingId(null)}
+                  onSave={(title) => {
+                    setEditingId(null);
+                    void onRename(item.id, title);
+                  }}
+                />
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="conversation-list__select"
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => onSelect(item.id)}
+                  >
+                    <span className="conversation-list__title">{item.title || untitledLabel}</span>
+                    {item.subtitle && <span className="conversation-list__subtitle">{item.subtitle}</span>}
+                  </button>
+                  {item.badge && <span className="conversation-list__badge">{item.badge}</span>}
+                  {onRename && (
+                    <IconButton
+                      icon={Pencil}
+                      label={`${renameLabel}: ${item.title || untitledLabel}`}
+                      size="sm"
+                      className="conversation-list__edit"
+                      onClick={() => setEditingId(item.id)}
+                    />
+                  )}
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
+
+  return (
+    <nav className={cx('conversation-list', className)} aria-label={ariaLabel}>
+      {header && <div className="conversation-list__header">{header}</div>}
+      <div className="conversation-list__body">
+        {renderBody()}
+        {hasMore && onLoadMore && items.length > 0 && (
+          <div className="conversation-list__more">
+            <Button variant="ghost" size="sm" fullWidth loading={loadingMore} onClick={onLoadMore}>
+              Cargar más
+            </Button>
+          </div>
+        )}
+      </div>
+    </nav>
+  );
+};

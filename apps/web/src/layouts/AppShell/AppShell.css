@@ -1,0 +1,17 @@
+.app-shell__user {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-0) var(--spacing-sm);
+  border-left: var(--border-width) solid var(--color-border);
+}
+
+.app-shell__user-name {
+  max-width: var(--layout-sidebar-width);
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--color-text-primary);
+}

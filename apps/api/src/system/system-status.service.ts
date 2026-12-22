@@ -2,11 +2,13 @@ import { Inject, Injectable } from '@nestjs/common';
 import { LlmRouter } from '../ai/llm-router.js';
 import { OllamaProvider, type RunningModel } from '../ai/providers/ollama.provider.js';
 import { AppConfigService } from '../config/app-config.service.js';
+import type { UserRole } from '../generated/prisma/client.js';
 import {
   DOCKER_READ_CLIENT,
   type ContainerSummary,
   type DockerReadClient,
 } from '../integrations/docker/docker-read-client.js';
+import { BackupStatusService, backupStatusForRole, type BackupStatus, type BackupStatusView } from './backup-status.service.js';
 import { HealthService } from './health.service.js';
 import { nodeHostReader, readDiskUsage, readHostMetrics, type DiskUsage, type HostMetrics, type HostReader } from './host-metrics.js';
 
@@ -28,7 +30,11 @@ export interface SystemStatus {
   containers: Section<{ items: ContainerSummary[] }>;
   ollama: Section<{ loadedModels: RunningModel[] }>;
   gpu: Section<Record<string, never>>;
+  backups: BackupStatus;
 }
+
+/** Client-facing status: backups redacted for the caller's role (see backupStatusForRole). */
+export type SystemStatusView = Omit<SystemStatus, 'backups'> & { backups: BackupStatusView };
 
 const unavailable = (reason: string) => ({ available: false as const, reason });
 
@@ -55,6 +61,7 @@ export class SystemStatusService {
     private readonly config: AppConfigService,
     @Inject(DOCKER_READ_CLIENT) private readonly docker: DockerReadClient | null,
     @Inject(HOST_READER) private readonly reader: HostReader,
+    private readonly backups: BackupStatusService,
   ) {}
 
   /** Cached for a few seconds so dashboards and tools cannot hammer Docker or the database. */
@@ -67,11 +74,17 @@ export class SystemStatusService {
     return this.cache.value;
   }
 
+  /** Client-facing status for the caller's role. The cache holds the unredacted value. */
+  async statusFor(role: UserRole, now = Date.now()): Promise<SystemStatusView> {
+    const status = await this.status(now);
+    return { ...status, backups: backupStatusForRole(status.backups, role) };
+  }
+
   private async collect(): Promise<SystemStatus> {
     const ollama = this.router.list().find((p): p is OllamaProvider => p instanceof OllamaProvider);
     const docker = this.docker;
 
-    const [host, disks, database, containers, ollamaSection] = await Promise.all([
+    const [host, disks, database, containers, ollamaSection, backups] = await Promise.all([
       section(() => readHostMetrics(this.reader), 'host metrics unavailable'),
       section(
         async () => ({ items: await Promise.all(this.config.systemDiskPaths.map((p) => readDiskUsage(p, this.reader))) }),
@@ -84,9 +97,11 @@ export class SystemStatusService {
       ollama
         ? section(async (signal) => ({ loadedModels: await ollama.listRunning(signal) }), 'Ollama unreachable')
         : Promise.resolve(unavailable('Ollama provider not registered')),
+      // Never throws: reports unavailable with a client-safe reason.
+      this.backups.status(),
     ]);
 
-    const warnings = this.warnings({ host, disks, database, containers, ollama: ollamaSection });
+    const warnings = this.warnings({ host, disks, database, containers, ollama: ollamaSection, backups });
     return {
       status: warnings.length > 0 ? 'degraded' : 'ok',
       checkedAt: new Date().toISOString(),
@@ -97,10 +112,11 @@ export class SystemStatusService {
       containers,
       ollama: ollamaSection,
       gpu: unavailable('nvidia-smi is not reachable from the API container (host agent, Phase 8)'),
+      backups,
     };
   }
 
-  private warnings(s: Pick<SystemStatus, 'host' | 'disks' | 'database' | 'containers' | 'ollama'>): string[] {
+  private warnings(s: Omit<SystemStatus, 'status' | 'checkedAt' | 'warnings' | 'gpu'>): string[] {
     const out: string[] = [];
     if (!s.database.available || s.database.state === 'down') out.push('Database is not reachable');
     if (s.disks.available) {
@@ -118,6 +134,8 @@ export class SystemStatusService {
       }
     }
     if (!s.ollama.available) out.push('Ollama is not reachable');
+    // A missing file is not a warning (dev machines, backup role not applied yet); a stale one is.
+    if (s.backups.available && s.backups.stale) out.push(`Last successful backup was ${Math.floor(s.backups.ageSeconds / 3600)} h ago`);
     return out;
   }
 }

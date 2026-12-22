@@ -70,8 +70,18 @@ describe('validateEnv', () => {
     [{ ...REQUIRED, NODE_ENV: 'staging' }, 'NODE_ENV'],
     [{ ...REQUIRED, SWAGGER_ENABLED: 'yes' }, 'SWAGGER_ENABLED'],
     [{ ...REQUIRED, DB_POOL_MAX: '500' }, 'DB_POOL_MAX'],
+    [{ ...REQUIRED, BACKUP_STATUS_PATH: 'backup-status.json' }, 'BACKUP_STATUS_PATH'],
+    [{ ...REQUIRED, BACKUP_STATUS_PATH: '/var/lib/jarvis/../../etc/shadow' }, 'BACKUP_STATUS_PATH'],
+    [{ ...REQUIRED, BACKUP_STATUS_PATH: '/var/lib/jarvis/' }, 'BACKUP_STATUS_PATH'],
   ])('rejects invalid configuration %o', (raw, property) => {
     expect(() => validateEnv(raw)).toThrow(property);
+  });
+
+  it('defaults BACKUP_STATUS_PATH to the file written by the Ansible backup role', () => {
+    expect(validateEnv(REQUIRED).BACKUP_STATUS_PATH).toBe('/var/lib/jarvis/backup-status.json');
+    expect(validateEnv({ ...REQUIRED, BACKUP_STATUS_PATH: '/run/jarvis/.status.json' }).BACKUP_STATUS_PATH).toBe(
+      '/run/jarvis/.status.json',
+    );
   });
 
   it('does not echo the offending value in the error', () => {

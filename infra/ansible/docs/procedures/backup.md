@@ -26,7 +26,7 @@ ansible-playbook -i $INV playbooks/backup.yml --diff --ask-vault-pass
 | Dump PostgreSQL | `/srv/backup/dumps/jarvis.dump` (`pg_dump -Fc`, atómico vía `.tmp`) |
 | Scripts | `/usr/local/sbin/jarvis-pgdump`, `jarvis-backup`, `jarvis-backup-check` (`0750`) |
 | Timers systemd | `jarvis-pgdump.timer` (02:30 diario), `jarvis-backup.timer` (03:00 diario), `jarvis-backup-check.timer` (domingos 04:30) |
-| Estado de lectura | `/var/lib/jarvis/backup-status.json` (`0644`) para monitoreo futuro en Fase 7 |
+| Estado de lectura | `/var/lib/jarvis/backup-status.json` (`0644`), solo tras una corrida exitosa. Lo lee la API (montaje `:ro` de `/var/lib/jarvis`, `GET /api/v1/system/backups`); si tiene más de 36 h, el estado del servidor advierte |
 
 ## Garantías de seguridad
 

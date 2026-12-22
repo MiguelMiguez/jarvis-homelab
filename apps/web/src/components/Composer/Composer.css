@@ -1,0 +1,82 @@
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.composer__box {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-bg-input);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.composer__box:focus-within {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 var(--focus-ring-width) var(--color-accent-muted);
+}
+
+.composer--disabled .composer__box {
+  opacity: var(--opacity-disabled);
+}
+
+.composer__leading {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+/* Grows with content up to --composer-max-height (field-sizing where supported). */
+.composer__input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--control-height-md);
+  max-height: var(--composer-max-height);
+  padding: var(--spacing-sm) var(--spacing-xs);
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  resize: none;
+  field-sizing: content;
+}
+
+.composer__input:focus-visible {
+  outline: none;
+}
+
+.composer__input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.composer__meta {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-0) var(--spacing-xs);
+}
+
+.composer__hint,
+.composer__counter {
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-muted);
+}
+
+.composer__counter--limit {
+  color: var(--color-danger);
+}
+
+.composer__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+}

@@ -1,0 +1,15 @@
+.date-range-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-sm);
+  min-width: 0;
+  border: none;
+}
+
+.date-range-picker:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.date-range-picker .input__control::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+}

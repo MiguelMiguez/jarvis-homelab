@@ -57,7 +57,8 @@ services:
     environment:
       <<: *dev-node-env
       # Vite dev server proxies /api to this target (same origin as Caddy in production).
-      VITE_API_PROXY_TARGET: http://api:3000
+      # Read only by apps/web/vite.config.ts (dev server), never by client code.
+      VITE_DEV_API_PROXY_TARGET: http://api:3000
     ports:
       - "127.0.0.1:5173:5173"
     mem_limit: 768m

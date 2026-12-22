@@ -1,0 +1,86 @@
+.segmented {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  border: none;
+}
+
+.segmented:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.segmented__legend {
+  margin-bottom: var(--spacing-xs);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+}
+
+.segmented__track {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2xs);
+  padding: var(--spacing-2xs);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-sunken);
+}
+
+.segmented__option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: calc(var(--control-height-md) - 2 * var(--spacing-2xs) - 2 * var(--border-width));
+  padding: var(--spacing-0) var(--spacing-md);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.segmented--sm .segmented__option {
+  min-height: calc(var(--control-height-sm) - 2 * var(--spacing-2xs) - 2 * var(--border-width));
+  padding: var(--spacing-0) var(--spacing-sm);
+  font-size: var(--font-size-xs);
+}
+
+.segmented__option:hover {
+  color: var(--color-text-primary);
+}
+
+.segmented__option--checked {
+  background-color: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.segmented__option--disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+.segmented__option:has(.segmented__input:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* Visually hidden radio; the label is the visible control. */
+.segmented__input {
+  position: absolute;
+  inset: 0;
+  margin: var(--spacing-0);
+  opacity: 0;
+  cursor: inherit;
+}
+
+.segmented__icon {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+}

@@ -1,0 +1,4 @@
+.confirm-dialog .modal__body {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}

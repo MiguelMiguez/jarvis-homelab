@@ -1,0 +1,123 @@
+.conversation-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.conversation-list__header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.conversation-list__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--spacing-sm);
+}
+
+.conversation-list__items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2xs);
+  list-style: none;
+}
+
+.conversation-list__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  border-radius: var(--radius-md);
+  transition: background-color var(--transition-fast);
+}
+
+.conversation-list__item:hover {
+  background-color: var(--color-bg-hover);
+}
+
+.conversation-list__item--active,
+.conversation-list__item--active:hover {
+  background-color: var(--color-accent-subtle);
+}
+
+.conversation-list__select {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-2xs);
+  min-width: 0;
+  padding: var(--spacing-sm);
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  text-align: left;
+}
+
+.conversation-list__title {
+  width: 100%;
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--color-text-primary);
+}
+
+.conversation-list__item--active .conversation-list__title {
+  color: var(--color-accent);
+}
+
+.conversation-list__subtitle {
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-muted);
+}
+
+.conversation-list__badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--color-warning);
+}
+
+.conversation-list__badge svg {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+}
+
+/* Edit button appears on hover/focus to keep the list calm. */
+.conversation-list__edit {
+  opacity: 0;
+}
+
+.conversation-list__item:hover .conversation-list__edit,
+.conversation-list__item:focus-within .conversation-list__edit {
+  opacity: 1;
+}
+
+.conversation-list__rename {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--spacing-2xs);
+  padding: var(--spacing-xs);
+}
+
+.conversation-list__rename-input {
+  flex: 1;
+  min-width: 0;
+  height: var(--control-height-sm);
+  padding: var(--spacing-0) var(--spacing-sm);
+  border: var(--border-width) solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-bg-input);
+  font-size: var(--font-size-sm);
+}
+
+.conversation-list__more {
+  padding: var(--spacing-sm) var(--spacing-0);
+}

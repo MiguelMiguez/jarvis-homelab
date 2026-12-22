@@ -1,0 +1,7 @@
+.theme-toggle .icon-button__icon {
+  transition: transform var(--transition-slow);
+}
+
+.theme-toggle:hover .icon-button__icon {
+  transform: rotate(20deg);
+}

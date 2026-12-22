@@ -138,6 +138,7 @@ Plantilla local: [.env.example](./.env.example). En contenedores las define
 | `CLOUD_MAX_CONCURRENCY` | `2` | Pedidos cloud simultáneos |
 | `DOCKER_PROXY_URL` | — | `docker-socket-proxy` (solo lectura). En Compose: `http://docker-socket-proxy:2375` (perfil `panel`). Sin valor: contenedores "no configurado" |
 | `SYSTEM_DISK_PATHS` | `/` | Rutas absolutas separadas por coma, medidas con `statfs`. `/` = el disco de `/var/lib/docker` |
+| `BACKUP_STATUS_PATH` | `/var/lib/jarvis/backup-status.json` | JSON que escribe el host tras cada backup exitoso (rol Ansible `backup`). Ruta absoluta sin `.`/`..`; solo configuración, nunca desde un pedido. En Compose: montaje `:ro` de `/var/lib/jarvis` |
 
 Los módulos leen la configuración solo a través de `AppConfigService` (tipado), nunca de
 `process.env`. Excepción: `prisma.config.ts` (CLI de Prisma) arma la URL con las mismas variables.
@@ -283,6 +284,17 @@ streamChat ─► límite por usuario ─► LlmRouter (proveedor + sensibilidad
 | `GET` | `/api/v1/ai/providers` | Sesión | Proveedores habilitados (sin secretos) |
 | `GET` | `/api/v1/ai/providers/:id/models` | Sesión | Modelos del proveedor |
 | `GET` | `/api/v1/ai/usage?month=YYYY-MM` | `admin` | Uso por proveedor/modelo y estado del presupuesto cloud |
+| `GET` | `/api/v1/ai/usage/timeseries?from&to&granularity&provider` | `admin` | Serie temporal por bucket UTC + proveedor + modelo (ver abajo) |
+
+**Serie temporal de uso** (`UsageService.timeseries`). `from` inclusivo y `to` **exclusivo**: fecha
+(`2026-12-01` = medianoche UTC) o fecha-hora **con** zona (`Z`/`±hh:mm`; sin zona → `400`, se
+leería en la zona del servidor). Por defecto: los 30 días que terminan en la próxima medianoche UTC.
+`granularity`: `day` (defecto, rango máx. 366 días) u `hour` (máx. 7 días); `from < to` o `400`.
+`provider` opcional. Agrega en PostgreSQL con `date_trunc(granularity, created_at, 'UTC')` mediante
+`Prisma.sql` (todos los valores como parámetros `$n`, sin interpolar texto). Cada punto:
+`bucket`, `provider`, `model`, `requests`, `promptTokens`, `completionTokens`, `costUsd` (6
+decimales), `avgLatencyMs`, `errorCount` (`outcome = error`). Los buckets sin pedidos se omiten
+(el cliente completa los ceros).
 
 ### ChatModule (`src/chat`)
 
@@ -424,6 +436,7 @@ pide y quien aprueba puede ser la misma persona: el step-up y la confirmación f
 | `GET` | `/api/health` | No | `200 { "status": "ok", "uptimeSeconds": number }` |
 | `GET` | `/api/health/ready` | No | `200 { "status": "ok", "checks": { "database": "up" } }` o `503` con `"unavailable"` / `"down"` |
 | `GET` | `/api/v1/system/status` | Sesión | Estado del servidor (ver abajo). También como herramienta L0 `homelab.status` |
+| `GET` | `/api/v1/system/backups` | Sesión | Último backup exitoso del host (ver abajo). Misma información que la sección `backups` del estado |
 
 - **Liveness** (`/api/health`, healthcheck del contenedor): no consulta dependencias, para que una
   dependencia caída no reinicie la API en bucle.
@@ -443,9 +456,30 @@ Cache de 5 s.
 | `containers` | `docker-socket-proxy` vía `IntegrationModule` | Solo `GET /containers/json`; se exponen nombre, imagen, estado, salud y labels de Compose (sin env, mounts ni comandos) |
 | `ollama` | `GET /api/ps` | Modelos cargados y VRAM que usan |
 | `gpu` | — | No disponible: `nvidia-smi` no es accesible desde el contenedor de la API (agente de host, Fase 8) |
+| `backups` | `BACKUP_STATUS_PATH` | Igual que `GET /system/backups` |
+
+Contrato OpenAPI: cada sección es una clase concreta (`HostSectionDto`, `DisksSectionDto`,
+`DatabaseSectionDto`, `ContainersSectionDto`, `OllamaSectionDto`, `GpuSectionDto`,
+`BackupStatusDto`) con `available` obligatorio, `reason` solo si `available=false` y el resto de
+los campos solo si `available=true` ([system-status.dto.ts](./src/system/system-status.dto.ts)).
 
 `status` es `degraded` si hay advertencias: base caída, disco ≥ 90 %, API ≥ 90 % de su límite de
-memoria, contenedor `unhealthy`, contenedor de un stack `jarvis-*` detenido, Ollama inaccesible.
+memoria, contenedor `unhealthy`, contenedor de un stack `jarvis-*` detenido, Ollama inaccesible,
+último backup exitoso con más de 36 h. Un archivo de backup ausente **no** advierte (desarrollo,
+rol `backup` sin aplicar): se ve como `backups.available=false`.
+
+**Estado de backups** ([backup-status.service.ts](./src/system/backup-status.service.ts)). Lee el
+JSON que escribe `jarvis-backup` en el host
+([plantilla](../../infra/ansible/roles/backup/templates/jarvis-backup.sh.j2)):
+`{"status":"ok","last_success_utc":"…Z","repository":"/srv/backup/restic","snapshot_count":N}`.
+El script solo lo escribe tras una corrida exitosa: un backup fallido se detecta por antigüedad
+(`stale` > 36 h). Lectura acotada (≤ 4 KB, solo archivo regular, `O_NONBLOCK`), `JSON.parse` seguro
+y **lista blanca** de campos validados (`status`, `lastSuccessAt`, `repository`, `snapshotCount`);
+campos desconocidos se descartan y cualquier campo inválido invalida el archivo. Derivados:
+`ageSeconds` y `stale`. Ausente, ilegible, demasiado grande o inválido →
+`{ available: false, reason }` con motivo genérico (sin ruta, contenido ni stack). `repository` (ruta
+del host) solo se muestra a `admin`; para otros roles es `null` (en `GET /system/backups`,
+`GET /system/status` y la herramienta `homelab.status`).
 
 ### IntegrationModule (`src/integrations`)
 
@@ -476,7 +510,7 @@ responden `403`). Próximos: Home Assistant (Fase 6) y agente de host (Fase 8).
 | `src/ai/llm-router.spec.ts` | Unit | Proveedor por defecto, elección explícita, **sensible nunca a cloud**, proveedor desconocido, validación al arrancar |
 | `src/ai/semaphore.spec.ts` | Unit | Cola, `busy` por timeout, cancelación en cola, liberación idempotente |
 | `src/ai/ai.service.spec.ts` | Unit | Eventos y métrica de éxito; error registrado; corte del consumidor → aborta y registra `cancelled`; límite por usuario; presupuesto agotado y contexto sensible **sin llamar** al proveedor cloud; costo; `busy` |
-| `test/ai.int-spec.ts` | Integración | Agregados de `llm_usage` por mes (meses anteriores no cuentan para el presupuesto); `/ai/providers` sin secretos; errores de proveedor con `code`; `/ai/usage` solo admin |
+| `test/ai.int-spec.ts` | Integración | Agregados de `llm_usage` por mes (meses anteriores no cuentan para el presupuesto); `/ai/providers` sin secretos; errores de proveedor con `code`; `/ai/usage` y `/ai/usage/timeseries` solo admin; serie por día y por hora (`to` exclusivo, errores, costo, latencia media) y rechazos `400` |
 | `test/ollama.live-spec.ts` | Live (opcional) | Contra Ollama real: modelo instalado, streaming con tokens, modelo inexistente, cancelación. No mide rendimiento (eso es el benchmark de la Fase 3) |
 | `src/chat/chat-context.spec.ts` | Unit | Orden del contexto, se excluyen mensajes `system`/`tool` guardados, presupuesto de caracteres y de mensajes, título, formato SSE |
 | `test/chat.int-spec.ts` | Integración (PostgreSQL + proveedores falsos por HTTP real) | Stream completo y persistencia (mensajes, título, uso); historial en el contexto; aislamiento entre usuarios (404) y validación sin guardar nada; **conversación sensible nunca llega al proveedor cloud** (0 pedidos) y la estándar sí; sensibilidad de un solo sentido (API + trigger); error del proveedor como evento SSE; desconexión aborta la generación, registra `cancelled`, no guarda respuesta parcial y libera la conversación; `409` concurrente; listado, paginación y archivado |
@@ -486,9 +520,12 @@ responden `403`). Próximos: Home Assistant (Fase 6) y agente de host (Fase 8).
 | `test/approvals.int-spec.ts` | Integración | Camino completo (detalle → step-up → aprobar → ejecuta una vez, auditoría en orden); sin step-up `403`; confirmación faltante, falsa o de otra aprobación sin ejecutar (auditado); argumentos alterados en la base invalidan la confirmación; **aprobaciones concurrentes: una sola ejecución**; vencida `410`; barrido periódico; rechazo sin ejecutar; solo admin y CSRF |
 | `src/system/host-metrics.spec.ts` | Unit | `MemAvailable` (no `MemFree`), límite cgroup (`max` = sin límite), cálculo de disco como `df`, fallback sin `/proc` |
 | `src/integrations/docker/docker-socket-proxy.client.spec.ts` | Unit (HTTP real en loopback) | Solo `GET /containers/json?all=1`; campos mínimos (labels arbitrarios, mounts y comandos no salen); `403`/`500`/inaccesible → no disponible; salud desde el estado |
-| `src/system/system-status.service.spec.ts` | Unit | Todo sano → `ok`; cada advertencia (base, disco, contenedor unhealthy o detenido, Ollama); contenedores ajenos detenidos no alertan; fuentes caídas o sin configurar no rompen el resto ni filtran el error; cache |
+| `src/system/system-status.service.spec.ts` | Unit | Todo sano → `ok`; cada advertencia (base, disco, contenedor unhealthy o detenido, Ollama, backup viejo); contenedores ajenos detenidos y backup ausente no alertan; fuentes caídas o sin configurar no rompen el resto ni filtran el error; cache |
+| `src/system/backup-status.service.spec.ts` | Unit (archivos temporales reales) | Formato exacto del script del host; lista blanca (campos extra y `__proto__` descartados); JSON inválido y cada campo inválido; límite de tamaño; solo la ruta configurada; `stale` a las 36 h y fecha futura; `ENOENT`/`EACCES`/`EISDIR`/otros sin filtrar ruta, stack ni contenido |
+| `src/ai/usage.service.spec.ts` | Unit | Rango por defecto, límite derivado, zonas horarias, `from ≥ to` y rango máximo por granularidad (sin consultar la base); SQL con todos los valores como parámetros (`$n`); filtro de proveedor opcional; mapeo y redondeo de puntos |
+| `src/ai/dto/usage-timeseries.query.dto.spec.ts` | Unit | Fechas válidas, fecha-hora sin zona, fechas imposibles, granularidad, `provider` y propiedades no permitidas |
 | `test/system.int-spec.ts` | Integración (PostgreSQL + proxy falso) | Requiere sesión; agrega host real, disco, base, contenedores y lo no disponible; advertencias; solo `GET` al proxy; herramienta `homelab.status` |
-| `test/health.e2e-spec.ts` | E2E | `/api/health` sin auth, sin `X-Powered-By`, `X-Request-Id` del servidor, contrato OpenAPI, 404, OpenAPI deshabilitable, readiness `503` sin base; borde de auth: 401 sin sesión o con cookie mal formada, 403 sin CSRF, 400 por cuerpo inválido |
+| `test/health.e2e-spec.ts` | E2E | `/api/health` sin auth, sin `X-Powered-By`, `X-Request-Id` del servidor, contrato OpenAPI (incluye secciones tipadas del estado, `/system/backups` y `/ai/usage/timeseries`), 404, OpenAPI deshabilitable, readiness `503` sin base; borde de auth: 401 sin sesión o con cookie mal formada, 403 sin CSRF, 400 por cuerpo inválido |
 | `test/audit.int-spec.ts` | Integración | Evento saneado con `requestId`; `UPDATE`/`DELETE`/`TRUNCATE` (SQL y Prisma) rechazados sin cambiar la fila; paginación sin huecos ni duplicados; filtros |
 | `test/persistence.int-spec.ts` | Integración | Sin drift entre esquema y migraciones; conversación + mensajes (cascade); usernames únicos; no se borra un usuario con historial; **`L3` no representable en la base**; una aprobación por invocación; auditoría sin FK |
 | `test/readiness.int-spec.ts` | Integración | `/api/health/ready` → `200` con PostgreSQL real |

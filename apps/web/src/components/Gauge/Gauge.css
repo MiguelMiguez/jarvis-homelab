@@ -1,0 +1,103 @@
+.gauge {
+  --gauge-color: var(--color-accent);
+  --gauge-size: var(--gauge-size-md);
+  --gauge-font-size: var(--font-size-xl);
+
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.gauge--sm {
+  --gauge-size: var(--gauge-size-sm);
+  --gauge-font-size: var(--font-size-md);
+}
+
+.gauge--lg {
+  --gauge-size: var(--gauge-size-lg);
+  --gauge-font-size: var(--font-size-2xl);
+}
+
+.gauge--success {
+  --gauge-color: var(--color-success);
+}
+
+.gauge--warning {
+  --gauge-color: var(--color-warning);
+}
+
+.gauge--danger {
+  --gauge-color: var(--color-danger);
+}
+
+.gauge--info {
+  --gauge-color: var(--color-info);
+}
+
+.gauge--neutral {
+  --gauge-color: var(--color-neutral);
+}
+
+.gauge__dial {
+  position: relative;
+  width: var(--gauge-size);
+  height: var(--gauge-size);
+}
+
+.gauge__svg {
+  width: 100%;
+  height: 100%;
+}
+
+.gauge__track {
+  stroke: var(--color-bg-active);
+}
+
+.gauge__value {
+  stroke: var(--gauge-color);
+  transition:
+    stroke-dasharray var(--transition-slow),
+    stroke var(--transition-normal);
+}
+
+.gauge__center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.gauge__number {
+  font-family: var(--font-family-mono);
+  font-size: var(--gauge-font-size);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.gauge__unit {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.gauge__caption {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.gauge__label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+}
+
+.gauge__description {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}

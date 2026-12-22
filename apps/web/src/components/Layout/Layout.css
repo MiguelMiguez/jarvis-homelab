@@ -1,0 +1,77 @@
+.layout {
+  display: flex;
+  min-height: var(--layout-viewport-height);
+  background-color: var(--color-bg-base);
+}
+
+.layout__skip-link {
+  position: absolute;
+  top: var(--spacing-sm);
+  left: var(--spacing-sm);
+  z-index: var(--z-toast);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-md);
+  background-color: var(--color-accent);
+  color: var(--color-text-on-accent);
+  font-weight: var(--font-weight-semibold);
+  transform: translateY(-200%);
+  transition: transform var(--transition-fast);
+}
+
+.layout__skip-link:focus-visible {
+  transform: translateY(0);
+  text-decoration: none;
+}
+
+/* Sticky column on desktop; off-canvas drawer below --breakpoint-md (see index.css tokens). */
+.layout__sidebar {
+  position: var(--sidebar-position);
+  top: 0;
+  left: 0;
+  z-index: var(--z-sidebar);
+  flex-shrink: 0;
+  width: var(--layout-sidebar-width);
+  height: var(--layout-viewport-height);
+  border-right: var(--border-width) solid var(--color-border);
+  /* Closed drawer is hidden from focus/AT (visibility), not only moved off-screen. */
+  visibility: var(--sidebar-closed-visibility);
+  transform: translateX(var(--sidebar-closed-offset));
+  transition:
+    transform var(--transition-normal),
+    visibility var(--transition-normal);
+}
+
+.layout--sidebar-open .layout__sidebar {
+  visibility: visible;
+  transform: translateX(0);
+  box-shadow: var(--shadow-lg);
+}
+
+.layout__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sidebar-backdrop);
+  display: var(--sidebar-backdrop-display);
+  border: none;
+  background-color: var(--color-bg-overlay);
+  cursor: default;
+}
+
+.layout__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.layout__content {
+  flex: 1;
+  width: 100%;
+  max-width: var(--layout-content-max-width);
+  margin: var(--spacing-0) auto;
+  padding: var(--layout-content-padding);
+}
+
+.layout__content:focus {
+  outline: none;
+}

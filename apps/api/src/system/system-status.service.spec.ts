@@ -2,6 +2,7 @@ import type { LlmRouter } from '../ai/llm-router.js';
 import { OllamaProvider } from '../ai/providers/ollama.provider.js';
 import type { AppConfigService } from '../config/app-config.service.js';
 import type { ContainerSummary, DockerReadClient } from '../integrations/docker/docker-read-client.js';
+import type { BackupStatus, BackupStatusService } from './backup-status.service.js';
 import type { HealthService } from './health.service.js';
 import type { HostReader } from './host-metrics.js';
 import { STATUS_CACHE_MS, SystemStatusService } from './system-status.service.js';
@@ -24,6 +25,7 @@ function setup({
   docker = true,
   ollamaUp = true,
   hostFails = false,
+  backups = { available: false, reason: 'backup status file not found' } as BackupStatus,
 } = {}) {
   const ollama = new OllamaProvider({ baseUrl: 'http://127.0.0.1:1', defaultModel: 'm', maxConcurrency: 1 }, {
     firstTokenMs: 1,
@@ -46,6 +48,7 @@ function setup({
     { systemDiskPaths: ['/'] } as AppConfigService,
     docker ? dockerClient : null,
     reader,
+    { status: () => Promise.resolve(backups) } as BackupStatusService,
   );
   return { service, dockerClient };
 }
@@ -63,7 +66,40 @@ describe('SystemStatusService', () => {
       containers: { available: true, items: [{ name: 'jarvis-core-api-1' }] },
       ollama: { available: true, loadedModels: [{ id: 'qwen2.5:7b' }] },
       gpu: { available: false, reason: expect.stringContaining('nvidia-smi') },
+      backups: { available: false, reason: 'backup status file not found' },
     });
+  });
+
+  const backup = (ageSeconds: number, stale: boolean): BackupStatus => ({
+    available: true,
+    status: 'ok',
+    lastSuccessAt: '2026-12-20T06:00:00.000Z',
+    repository: '/srv/backup/restic',
+    snapshotCount: 10,
+    ageSeconds,
+    stale,
+  });
+
+  it('warns about a stale backup but not about a fresh or missing one', async () => {
+    expect((await setup({ backups: backup(3_600, false) }).service.status()).warnings).toEqual([]);
+
+    const stale = await setup({ backups: backup(50 * 3_600 + 59, true) }).service.status();
+    expect(stale.status).toBe('degraded');
+    expect(stale.warnings).toEqual(['Last successful backup was 50 h ago']);
+    expect(stale.backups).toMatchObject({ available: true, stale: true, snapshotCount: 10 });
+  });
+
+  it('statusFor hides the backup repository path from non-admins, from the same cached data', async () => {
+    const { service } = setup({ backups: backup(3_600, false) });
+
+    const admin = await service.statusFor('admin');
+    const member = await service.statusFor('member');
+
+    expect(admin.backups).toMatchObject({ repository: '/srv/backup/restic' });
+    expect(member.backups).toMatchObject({ available: true, repository: null, snapshotCount: 10 });
+    expect(JSON.stringify(member)).not.toContain('/srv/backup');
+    // Redaction must not leak back into the shared cache.
+    expect((await service.status()).backups).toMatchObject({ repository: '/srv/backup/restic' });
   });
 
   it.each([

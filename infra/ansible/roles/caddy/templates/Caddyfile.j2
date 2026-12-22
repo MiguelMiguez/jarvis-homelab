@@ -5,11 +5,22 @@
 }
 
 https://{{ caddy_ts_domain }} {
+	# Security headers scoped to the JARVIS site only (web SPA + /api). The optional
+	# Home Assistant / ntfy sites below ship their own UIs and keep their minimal headers.
 	header {
 		-Server
+		# style-src 'unsafe-inline' is required by MUI/Emotion, which injects <style> tags at
+		# runtime without nonces. Scripts stay 'self' only (no inline/eval).
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		# No includeSubDomains/preload: the *.ts.net name is tailnet-scoped.
+		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
+		# same-origin (not no-referrer): never leaks to third parties, and keeps a real Origin
+		# header on same-origin POSTs (no-referrer serializes it as "null").
 		Referrer-Policy "same-origin"
+		# microphone=(self) reserved for the future voice UI.
+		Permissions-Policy "microphone=(self), camera=(), geolocation=()"
 	}
 
 	handle /api/* {

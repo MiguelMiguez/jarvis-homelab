@@ -3,7 +3,7 @@ import { IsOptional, IsString, Matches } from 'class-validator';
 import { LlmRouter } from '../../ai/llm-router.js';
 import { UsageService, currentMonth } from '../../ai/usage.service.js';
 import { HealthService } from '../../system/health.service.js';
-import { SystemStatusService, type SystemStatus } from '../../system/system-status.service.js';
+import { SystemStatusService, type SystemStatusView } from '../../system/system-status.service.js';
 import {
   NO_PARAMETERS,
   NoArguments,
@@ -106,8 +106,8 @@ export class HomelabStatusTool implements ToolDefinition<NoArguments> {
 
   constructor(private readonly system: SystemStatusService) {}
 
-  execute(): Promise<SystemStatus> {
-    return this.system.status();
+  execute(_args: NoArguments, context: ToolContext): Promise<SystemStatusView> {
+    return this.system.statusFor(context.user.role);
   }
 }
 

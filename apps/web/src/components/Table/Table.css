@@ -1,0 +1,142 @@
+.table {
+  --table-height: var(--table-height-md);
+
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-bg-surface);
+}
+
+.table--height-sm {
+  --table-height: var(--table-height-sm);
+}
+
+.table--height-lg {
+  --table-height: var(--table-height-lg);
+}
+
+.table--height-sm,
+.table--height-md,
+.table--height-lg {
+  height: var(--table-height);
+}
+
+/* DataGrid overrides: tokens only (MUI styles are injected first, so these win). */
+.table .MuiDataGrid-root {
+  flex: 1;
+  min-height: 0;
+  border: none;
+  border-radius: var(--radius-lg);
+  background-color: transparent;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-sm);
+}
+
+.table .MuiDataGrid-columnHeaders,
+.table .MuiDataGrid-columnHeader,
+.table .MuiDataGrid-filler {
+  background-color: var(--color-bg-elevated);
+}
+
+.table .MuiDataGrid-columnHeaderTitle {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-wide);
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+
+.table .MuiDataGrid-row:hover {
+  background-color: var(--color-bg-hover);
+}
+
+.table .MuiDataGrid-cell,
+.table .MuiDataGrid-columnHeaders,
+.table .MuiDataGrid-footerContainer {
+  border-color: var(--color-border-subtle);
+}
+
+.table .MuiDataGrid-cell:focus,
+.table .MuiDataGrid-cell:focus-within,
+.table .MuiDataGrid-columnHeader:focus,
+.table .MuiDataGrid-columnHeader:focus-within {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.table .MuiDataGrid-overlay {
+  background-color: var(--color-bg-surface);
+  color: var(--color-text-muted);
+}
+
+.table .MuiTablePagination-root,
+.table .MuiDataGrid-footerContainer {
+  color: var(--color-text-secondary);
+}
+
+.table--clickable .MuiDataGrid-row {
+  cursor: pointer;
+}
+
+.table__cell--ellipsis {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.table .table__cell--mono {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.table__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+  width: 100%;
+  height: 100%;
+}
+
+.table__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-secondary);
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.table__action svg {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+}
+
+.table__action:hover:not(:disabled) {
+  background-color: var(--color-bg-active);
+  color: var(--color-accent);
+}
+
+.table__action--danger:hover:not(:disabled) {
+  background-color: var(--color-danger-subtle);
+  color: var(--color-danger);
+}
+
+.table__action:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}

@@ -199,6 +199,13 @@ export class EnvironmentVariables {
   /** Comma-separated absolute paths measured with statfs. "/" = filesystem backing the container (Docker root). */
   @Matches(/^\/[^,]*(,\/[^,]*)*$/)
   SYSTEM_DISK_PATHS: string = '/';
+
+  /**
+   * JSON written by the host after each successful restic run (Ansible role "backup").
+   * Absolute file path without "." / ".." segments; read-only, never taken from a request.
+   */
+  @Matches(/^(\/(?!\.\.?(\/|$))[^/]+)+$/, { message: 'BACKUP_STATUS_PATH must be an absolute file path without . or .. segments' })
+  BACKUP_STATUS_PATH: string = '/var/lib/jarvis/backup-status.json';
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

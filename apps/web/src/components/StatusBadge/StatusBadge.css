@@ -1,0 +1,70 @@
+.status-badge {
+  --badge-color: var(--color-neutral);
+  --badge-bg: var(--color-neutral-subtle);
+
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  max-width: 100%;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-full);
+  background-color: var(--badge-bg);
+  color: var(--badge-color);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-tight);
+  white-space: nowrap;
+}
+
+.status-badge--sm {
+  padding: var(--spacing-2xs) var(--spacing-sm);
+  font-size: var(--font-size-2xs);
+}
+
+.status-badge--md {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  font-size: var(--font-size-xs);
+}
+
+.status-badge--success {
+  --badge-color: var(--color-success);
+  --badge-bg: var(--color-success-subtle);
+}
+
+.status-badge--warning {
+  --badge-color: var(--color-warning);
+  --badge-bg: var(--color-warning-subtle);
+}
+
+.status-badge--danger {
+  --badge-color: var(--color-danger);
+  --badge-bg: var(--color-danger-subtle);
+}
+
+.status-badge--info {
+  --badge-color: var(--color-info);
+  --badge-bg: var(--color-info-subtle);
+}
+
+.status-badge--accent {
+  --badge-color: var(--color-accent);
+  --badge-bg: var(--color-accent-subtle);
+}
+
+.status-badge__dot {
+  width: var(--status-dot-size);
+  height: var(--status-dot-size);
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background-color: var(--badge-color);
+}
+
+.status-badge__icon {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+  flex-shrink: 0;
+}
+
+.status-badge__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

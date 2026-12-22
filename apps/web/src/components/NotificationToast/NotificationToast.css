@@ -1,0 +1,110 @@
+.toast-region {
+  position: fixed;
+  right: var(--spacing-md);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  width: var(--toast-width);
+  pointer-events: none;
+}
+
+.toast-region--top-right {
+  top: var(--spacing-md);
+}
+
+.toast-region--bottom-right {
+  bottom: var(--spacing-md);
+  flex-direction: column-reverse;
+}
+
+.toast {
+  --toast-color: var(--color-info);
+
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  border: var(--border-width) solid var(--color-border);
+  border-left: var(--border-width-accent) solid var(--toast-color);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-elevated);
+  box-shadow: var(--shadow-lg);
+  pointer-events: auto;
+  animation: toast-enter var(--duration-normal) var(--easing-standard);
+}
+
+.toast--success {
+  --toast-color: var(--color-success);
+}
+
+.toast--error {
+  --toast-color: var(--color-danger);
+}
+
+.toast--warning {
+  --toast-color: var(--color-warning);
+}
+
+.toast__icon {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  flex-shrink: 0;
+  color: var(--toast-color);
+}
+
+.toast__content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--spacing-2xs);
+  min-width: 0;
+}
+
+.toast__title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.toast__message {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.toast__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: var(--spacing-2xs);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.toast__close:hover {
+  background-color: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.toast__close svg {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+}
+
+@keyframes toast-enter {
+  from {
+    opacity: 0;
+    transform: translateX(var(--spacing-md));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
