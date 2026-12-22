@@ -99,6 +99,46 @@ export class AppConfigService {
         : null,
     };
   }
+
+  get searxngBaseUrl(): string | null {
+    return this.config.get('SEARXNG_BASE_URL', { infer: true }) ?? null;
+  }
+
+  get homeAssistant(): { baseUrl: string; token: string } | null {
+    const baseUrl = this.config.get('HA_BASE_URL', { infer: true });
+    const token = this.config.get('HA_TOKEN', { infer: true });
+    if (!baseUrl || !token) return null;
+    return { baseUrl, token };
+  }
+
+  get ntfy(): { baseUrl: string; topic: string; token: string | null } | null {
+    const baseUrl = this.config.get('NTFY_BASE_URL', { infer: true });
+    if (!baseUrl) return null;
+    return {
+      baseUrl,
+      topic: this.config.get('NTFY_TOPIC', { infer: true }),
+      token: this.config.get('NTFY_TOKEN', { infer: true }) ?? null,
+    };
+  }
+
+  get voice(): {
+    stt: { host: string; port: number } | null;
+    tts: { host: string; port: number } | null;
+  } {
+    const sttHost = this.config.get('WYOMING_STT_HOST', { infer: true });
+    const ttsHost = this.config.get('WYOMING_TTS_HOST', { infer: true });
+    return {
+      stt: sttHost ? { host: sttHost, port: this.config.get('WYOMING_STT_PORT', { infer: true }) } : null,
+      tts: ttsHost ? { host: ttsHost, port: this.config.get('WYOMING_TTS_PORT', { infer: true }) } : null,
+    };
+  }
+
+  get automation(): { enabled: boolean; morningBriefingHour: number } {
+    return {
+      enabled: this.config.get('AUTOMATION_ENABLED', { infer: true }),
+      morningBriefingHour: this.config.get('MORNING_BRIEFING_HOUR', { infer: true }),
+    };
+  }
 }
 
 export interface StreamTimeouts {

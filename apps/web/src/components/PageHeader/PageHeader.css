@@ -63,3 +63,50 @@
   align-items: center;
   gap: var(--spacing-sm);
 }
+
+.page-header__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+}
+
+/* Compact: header of a panel (single row, truncated title, no bottom margin). */
+.page-header--compact {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-0);
+}
+
+.page-header--compact .page-header__main {
+  flex: 1;
+  gap: var(--spacing-sm);
+}
+
+.page-header--compact .page-header__text {
+  flex: 1;
+  gap: var(--spacing-xs);
+}
+
+.page-header--compact .page-header__title {
+  overflow: hidden;
+  font-size: var(--font-size-lg);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.page-header--compact .page-header__actions {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+/* Responsive switches (tokens overridden below --breakpoint-md in index.css). */
+.page-header .page-header__back--compact,
+.page-header .page-header__action--compact {
+  display: var(--display-compact-only);
+}
+
+.page-header .page-header__action--wide {
+  display: var(--display-wide-only);
+  flex-shrink: 0;
+}

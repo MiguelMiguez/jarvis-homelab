@@ -1,0 +1,63 @@
+/* Desktop: sidebar + main side by side. Below --breakpoint-md (tokens in index.css): master/detail —
+   `master` shows the sidebar (+ footer), `detail` shows only the main pane. */
+.split-view {
+  display: grid;
+  grid-template-columns: var(--split-view-columns);
+  height: var(--split-view-height);
+  min-height: var(--split-view-min-height);
+  overflow: hidden;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-bg-surface);
+}
+
+.split-view--master {
+  grid-template-rows: var(--split-view-rows-master);
+}
+
+.split-view--detail {
+  grid-template-rows: var(--split-view-rows-detail);
+}
+
+.split-view__sidebar {
+  min-width: 0;
+  min-height: 0;
+  border-right: var(--border-width) solid var(--color-border);
+  border-bottom: var(--border-width) solid var(--color-border);
+  background-color: var(--color-bg-base);
+}
+
+.split-view--detail .split-view__sidebar {
+  display: var(--split-view-sidebar-display-detail);
+}
+
+.split-view__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.split-view__header {
+  flex-shrink: 0;
+  padding: var(--spacing-md) var(--panel-padding-inline);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.split-view__content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.split-view--master .split-view__content {
+  display: var(--split-view-content-display-master);
+}
+
+.split-view__footer {
+  flex-shrink: 0;
+  padding: var(--spacing-md) var(--panel-padding-inline);
+  border-top: var(--border-width) solid var(--color-border);
+  background-color: var(--color-bg-base);
+}

@@ -1,0 +1,17 @@
+# Plantilla de settings.yml para SearXNG (ADR-0024).
+# Copiar a /srv/appdata/searxng/settings.yml en el servidor y reemplazar secret_key
+# con: openssl rand -hex 32
+use_default_settings: true
+
+server:
+  secret_key: "CHANGE_ME_GENERATE_WITH_OPENSSL_RAND_HEX_32"
+  limiter: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "es"
+  formats:
+    - html
+    - json

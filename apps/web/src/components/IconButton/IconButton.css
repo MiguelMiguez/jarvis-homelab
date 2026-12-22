@@ -82,3 +82,30 @@
 .icon-button--danger:hover:not(:disabled) {
   background-color: var(--color-danger-subtle);
 }
+
+.icon-button--loading {
+  cursor: progress;
+}
+
+.icon-button__spinner {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+  border: var(--border-width-thick) solid currentColor;
+  border-top-color: transparent;
+  border-radius: var(--radius-full);
+  animation: icon-button-spin var(--duration-spin) linear infinite;
+}
+
+.icon-button--danger[aria-pressed='true'] {
+  background-color: var(--color-danger-subtle);
+}
+
+.icon-button--ghost[aria-disabled='true']:hover {
+  background-color: transparent;
+}
+
+@keyframes icon-button-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

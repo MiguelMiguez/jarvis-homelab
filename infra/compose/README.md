@@ -310,10 +310,15 @@ Diferencias de `compose.dev.yaml` con producción:
 
 - **Qué hace:** inferencia LLM local (`ollama`, `OLLAMA_MAX_LOADED_MODELS=1`,
   `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_KEEP_ALIVE` corto), STT (`whisper`, Wyoming, GPU) y TTS
-  (`piper`, Wyoming, CPU), compartidos por JARVIS y Home Assistant.
+  (`piper`, Wyoming, CPU), compartidos por JARVIS y Home Assistant. Opcional: búsqueda web
+  privada (`searxng`, perfil `search`, [ADR-0024](../../docs/decisions/0024-local-web-search-searxng.md)).
 - **Dependencias:** driver NVIDIA + NVIDIA Container Toolkit (rol `nvidia`), `/srv/fast` montado,
   red `jarvis-ai`, salida a Internet para la **primera** descarga de modelos (ollama.com, Hugging Face).
-- **Iniciar:** `--profile llm` (Fase 3); `--profile voice` (Fase 6).
+  `searxng` necesita `/srv/appdata/searxng/settings.yml` creado **antes** del primer arranque desde
+  `searxng-settings.yml.example` (con `secret_key` propio): sin `DAC_OVERRIDE` el entrypoint no
+  puede generarlo y el contenedor termina con error (comprobado en Docker Desktop el 2026-12-22).
+- **Iniciar:** `--profile llm` (Fase 3); `--profile voice` (Fase 6); `--profile search` (opcional;
+  luego `SEARXNG_BASE_URL=http://searxng:8080` en el `.env` de `core`).
   Descargar un modelo: `sudo docker compose --project-directory $S exec ollama ollama pull <modelo>`.
 - **Detener:** `--profile llm --profile voice stop` (libera toda la VRAM).
 - **Actualizar:** §9.2. Los modelos se conservan en `/srv/fast`.

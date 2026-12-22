@@ -1,10 +1,16 @@
 import type { GridValidRowModel } from '@mui/x-data-grid';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { Size } from '../../types';
+import type { Breakpoint, Size } from '../../types';
 
 export type TableRowModel = GridValidRowModel;
 export type TableRowId = string | number;
+
+/** Which "below breakpoint" media queries currently match. */
+export type ActiveBreakpoints = Readonly<Record<Breakpoint, boolean>>;
+
+/** DataGrid visibility model (`field → visible`); only fields hidden at the current width are listed. */
+export type ColumnVisibilityModel = Record<string, boolean>;
 
 export interface TableColumn<T> {
   field: string;
@@ -22,6 +28,11 @@ export interface TableColumn<T> {
   ellipsis?: boolean;
   /** Monospace + tabular numbers (ids, sizes, timestamps). */
   mono?: boolean;
+  /**
+   * Low-priority column: hidden below this breakpoint (--breakpoint-sm / --breakpoint-md) so narrow
+   * screens show the essential columns. Remaining overflow scrolls inside the table, never the page.
+   */
+  hideBelow?: Breakpoint;
 }
 
 export interface TableRowAction<T> {

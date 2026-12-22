@@ -12,7 +12,7 @@ import { sleep, startFakeServer, type FakeServer } from '../src/ai/testing/fake-
 import { AppModule } from '../src/app.module.js';
 import { UsersService } from '../src/auth/users.service.js';
 import { configureApp } from '../src/bootstrap/configure-app.js';
-import { SYSTEM_PROMPT } from '../src/chat/chat-context.js';
+import { buildSystemPrompt, SYSTEM_PROMPT } from '../src/chat/chat-context.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 
 const PASSWORD = 'correct horse battery staple';
@@ -109,11 +109,36 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
 
   const http = () => request(app.getHttpServer());
 
-  async function newUser(): Promise<string> {
+  async function newUserWithName(): Promise<{ cookie: string; username: string }> {
     const username = `u${randomUUID().slice(0, 8)}`;
     await app.get(UsersService).create({ username, displayName: username, password: PASSWORD, role: 'member' });
     const res = await http().post('/api/v1/auth/login').set(CSRF).send({ username, password: PASSWORD }).expect(200);
-    return (res.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!;
+    return { cookie: (res.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!, username };
+  }
+
+  async function newUser(): Promise<string> {
+    return (await newUserWithName()).cookie;
+  }
+
+  interface SentBody {
+    model?: string;
+    messages: { role: string; content: string }[];
+    tools?: { function: { name: string } }[];
+  }
+
+  /** Tool names as the app knows them (the OpenAI-compatible provider encodes "." as "-"). */
+  const toolNames = (body: SentBody) => (body.tools ?? []).map((t) => t.function.name.replace('-', '.'));
+
+  /**
+   * Local providers get the persona, the personal-tools sentence and the personal context block.
+   * The block embeds the current local date/time, so it is checked structurally, not verbatim.
+   */
+  function expectLocalSystemPrompt(content: string, displayName: string): void {
+    const header = buildSystemPrompt(undefined, { hasTools: true, hasPersonalTools: true });
+    expect(content.startsWith(`${header}\n\n--- Contexto personal (solo local) ---\n`)).toBe(true);
+    expect(content).toContain(`Usuario: ${displayName} | Zona horaria: America/Argentina/Buenos_Aires | Fecha/hora local: `);
+    // A fresh user has no memories or reminders.
+    expect(content).not.toMatch(/Recuerdos guardados|Recordatorios pendientes/);
   }
 
   async function newConversation(cookie: string, body: Record<string, unknown> = {}): Promise<string> {
@@ -166,7 +191,7 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
   }
 
   it('streams a reply over SSE and stores both messages, title and usage', async () => {
-    const cookie = await newUser();
+    const { cookie, username } = await newUserWithName();
     const id = await newConversation(cookie);
     const before = ollama.requests.length;
 
@@ -184,12 +209,16 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
       finishReason: 'stop',
     });
 
-    const sent = JSON.parse(ollama.requests[before]!.body) as { model: string; messages: { role: string; content: string }[] };
+    const sent = JSON.parse(ollama.requests[before]!.body) as SentBody;
     expect(sent.model).toBe('fake-model');
-    expect(sent.messages).toEqual([
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: '¿Hola JARVIS?' },
-    ]);
+    expect(sent.messages.map((m) => m.role)).toEqual(['system', 'user']);
+    expectLocalSystemPrompt(sent.messages[0]!.content, username);
+    expect(sent.messages[1]).toEqual({ role: 'user', content: '¿Hola JARVIS?' });
+    // Local provider: personal tools (incl. home.*) are offered; admin-only ones are not (member).
+    const offered = toolNames(sent);
+    expect(offered).toEqual(expect.arrayContaining(['system.api_health', 'memory.remember', 'reminder.create', 'home.call_service']));
+    expect(offered).not.toContain('notify.send');
+    expect(offered).not.toContain('home.run_script');
 
     const detail = await http().get(`/api/v1/conversations/${id}`).set('Cookie', cookie).expect(200);
     expect(detail.body.title).toBe('¿Hola JARVIS?');
@@ -205,16 +234,17 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
   });
 
   it('sends the previous turns as context on the next message', async () => {
-    const cookie = await newUser();
+    const { cookie, username } = await newUserWithName();
     const id = await newConversation(cookie);
     await send(cookie, id, { content: 'primero' }).expect(200);
     const before = ollama.requests.length;
 
     await send(cookie, id, { content: 'segundo' }).expect(200);
 
-    const sent = JSON.parse(ollama.requests[before]!.body) as { messages: { role: string; content: string }[] };
-    expect(sent.messages.map((m) => `${m.role}:${m.content}`)).toEqual([
-      `system:${SYSTEM_PROMPT}`,
+    const sent = JSON.parse(ollama.requests[before]!.body) as SentBody;
+    expect(sent.messages[0]!.role).toBe('system');
+    expectLocalSystemPrompt(sent.messages[0]!.content, username);
+    expect(sent.messages.slice(1).map((m) => `${m.role}:${m.content}`)).toEqual([
       'user:primero',
       'assistant:Hola mundo',
       'user:segundo',
@@ -251,6 +281,19 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
     const ok = await send(cookie, standard, { content: 'contame un chiste', provider: 'openai' }).expect(200);
     expect(parseSse(ok.body as string).at(-1)).toMatchObject({ event: 'done' });
     expect(cloud.requests.length).toBe(cloudBefore + 1);
+
+    // Standard conversation on cloud: persona + non-personal tools sentence only. No personal
+    // context (no date/time, so the prompt is deterministic) and no personal tools (ADR-0007).
+    const sent = JSON.parse(cloud.requests[cloudBefore]!.body) as SentBody;
+    expect(sent.messages[0]).toEqual({
+      role: 'system',
+      content: buildSystemPrompt(undefined, { hasTools: true, hasPersonalTools: false }),
+    });
+    expect(sent.messages[0]!.content.startsWith(SYSTEM_PROMPT)).toBe(true);
+    expect(sent.messages[0]!.content).not.toContain('Contexto personal');
+    const offered = toolNames(sent);
+    expect(offered).toContain('system.api_health');
+    expect(offered.filter((n) => /^(home|memory|reminder)\.|^system\.current_time$/.test(n))).toEqual([]);
   });
 
   it('makes sensitivity one-way, in the API and in the database', async () => {
