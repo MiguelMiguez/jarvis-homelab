@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { instanceToPlain, plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AuditService } from '../audit/audit.service.js';
@@ -6,6 +6,7 @@ import type { AuthenticatedUser } from '../auth/auth.constants.js';
 import { FixedWindowLimiter } from '../common/fixed-window-limiter.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma, ToolInvocation, ToolInvocationSource } from '../generated/prisma/client.js';
+import { NtfyClient } from '../integrations/notify/ntfy.client.js';
 import { ToolError } from './tool-error.js';
 import { ToolRegistry } from './tool-registry.js';
 import {
@@ -54,6 +55,7 @@ export class ToolsService {
     private readonly registry: ToolRegistry,
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    @Optional() private readonly ntfy?: NtfyClient,
   ) {}
 
   async invoke(request: InvokeRequest): Promise<InvokeResult> {
@@ -99,6 +101,12 @@ export class ToolsService {
       await this.recordAudit(request, tool, invocation.id, 'success', {
         status: 'pending_approval',
         approvalId: invocation.approval!.id,
+      });
+      void this.ntfy?.sendBestEffort({
+        title: `JARVIS: aprobación L2 pendiente (${tool.id})`,
+        message: `Solicitada por ${user.username} (origen: ${request.source}). Revisá Aprobaciones antes de ${expiresAt.toISOString()}.`,
+        priority: 4,
+        tags: ['warning', 'shield'],
       });
       return {
         invocationId: invocation.id,

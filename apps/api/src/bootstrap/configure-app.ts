@@ -19,6 +19,7 @@ export function configureApp(app: NestExpressApplication): void {
   app.disable('x-powered-by');
   // Caddy (host) is the only HTTP entry point; trust it so req.ip is the real client address.
   app.set('trust proxy', config.trustProxy);
+  app.useBodyParser('json', { limit: '4mb' });
   app.use(cookieParser());
   app.use(requestContextMiddleware);
   app.setGlobalPrefix(API_PREFIX);

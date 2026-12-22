@@ -105,6 +105,32 @@ services:
     networks: [default, jarvis-ai]
     logging: *logging
 
+  searxng:
+    # Pinned tag: verify exact release tag on Docker Hub before first pull on host (ADR-0024).
+    image: searxng/searxng:${SEARXNG_TAG:-2026.12.1-9c2a4b0}
+    profiles: [search]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID]
+    environment:
+      TZ: ${TZ:-America/Argentina/Buenos_Aires}
+      SEARXNG_BASE_URL: http://127.0.0.1:8888/
+    volumes:
+      - /srv/appdata/searxng:/etc/searxng:rw
+    ports:
+      - "127.0.0.1:8888:8080"
+    mem_limit: ${SEARXNG_MEM_LIMIT:-256m}
+    cpus: ${SEARXNG_CPUS:-1}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks: [default, jarvis-ai]
+    logging: *logging
+
 networks:
   # Bridge with egress: model downloads (ollama.com, Hugging Face) and loopback publishing.
   default: {}

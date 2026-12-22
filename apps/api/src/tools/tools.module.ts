@@ -1,7 +1,16 @@
 import { Module } from '@nestjs/common';
 import { AIProviderModule } from '../ai/ai.module.js';
+import { IntegrationModule } from '../integrations/integration.module.js';
 import { ProfileModule } from '../profile/profile.module.js';
 import { SystemModule } from '../system/system.module.js';
+import {
+  HOME_TOOLS,
+  HomeCalendarEventsTool,
+  HomeCallServiceTool,
+  HomeGetStateTool,
+  HomeListEntitiesTool,
+} from './builtin/home-tools.js';
+import { NotifySendTool } from './builtin/notify-tools.js';
 import {
   CurrentTimeTool,
   MemoryForgetTool,
@@ -13,6 +22,7 @@ import {
   ReminderListTool,
 } from './builtin/personal-tools.js';
 import { ApiHealthTool, BUILTIN_TOOLS, HomelabStatusTool, ListAiProvidersTool, MyAiUsageTool } from './builtin/read-tools.js';
+import { WebSearchTool } from './builtin/web-tools.js';
 import { ToolRegistry } from './tool-registry.js';
 import { TOOL_DEFINITIONS, type ToolDefinition } from './tool.types.js';
 import { ToolsController } from './tools.controller.js';
@@ -24,11 +34,14 @@ import { ToolsService } from './tools.service.js';
  * catalog, never through a shell or the Docker socket.
  */
 @Module({
-  imports: [AIProviderModule, SystemModule, ProfileModule],
+  imports: [AIProviderModule, SystemModule, ProfileModule, IntegrationModule],
   controllers: [ToolsController],
   providers: [
     ...BUILTIN_TOOLS,
     ...PERSONAL_TOOLS,
+    ...HOME_TOOLS,
+    WebSearchTool,
+    NotifySendTool,
     {
       provide: TOOL_DEFINITIONS,
       inject: [
@@ -43,6 +56,12 @@ import { ToolsService } from './tools.service.js';
         ReminderListTool,
         ReminderCreateTool,
         ReminderCompleteTool,
+        HomeListEntitiesTool,
+        HomeGetStateTool,
+        HomeCallServiceTool,
+        HomeCalendarEventsTool,
+        WebSearchTool,
+        NotifySendTool,
       ],
       useFactory: (...tools: ToolDefinition[]): ToolDefinition[] => tools,
     },
