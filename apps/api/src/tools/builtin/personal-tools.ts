@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { IsIn, IsISO8601, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 import type { MemoryCategory, ReminderStatus } from '../../generated/prisma/client.js';
 import { MEMORY_CATEGORIES, REMINDER_STATUSES } from '../../profile/dto/profile.dto.js';
-import { ProfileService } from '../../profile/profile.service.js';
+import { formatLocalDateTime } from '../../profile/locale.js';
+import { ProfileService, type ChangeOrigin } from '../../profile/profile.service.js';
 import {
   NO_PARAMETERS,
   NoArguments,
@@ -10,6 +11,30 @@ import {
   type ToolDefinition,
   type ToolParametersSchema,
 } from '../tool.types.js';
+
+/** Max items a list tool returns (keeps results well under MAX_TOOL_RESULT_BYTES and the model context). */
+export const LIST_TOOL_MAX_LIMIT = 50;
+export const LIST_TOOL_DEFAULT_LIMIT = 20;
+
+const LIMIT_PARAMETER = {
+  type: 'integer',
+  minimum: 1,
+  maximum: LIST_TOOL_MAX_LIMIT,
+  default: LIST_TOOL_DEFAULT_LIMIT,
+  description: `Cantidad máxima de resultados (1-${LIST_TOOL_MAX_LIMIT}, por defecto ${LIST_TOOL_DEFAULT_LIMIT}).`,
+};
+
+/** Changes requested through the UI/API are the user's; anything else (the model) is the assistant's. */
+function originOf(context: ToolContext): ChangeOrigin {
+  return context.source === 'user' ? 'user' : 'assistant';
+}
+
+/** Fetches one extra row to tell whether the list was cut. */
+async function limited<T>(limit: number | undefined, fetch: (take: number) => Promise<T[]>) {
+  const take = limit ?? LIST_TOOL_DEFAULT_LIMIT;
+  const rows = await fetch(take + 1);
+  return { items: rows.slice(0, take), truncated: rows.length > take };
+}
 
 /** L0: current date and time in the user's configured timezone. */
 @Injectable()
@@ -19,6 +44,7 @@ export class CurrentTimeTool implements ToolDefinition<NoArguments> {
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters = NO_PARAMETERS;
   readonly argsType = NoArguments;
 
@@ -27,11 +53,10 @@ export class CurrentTimeTool implements ToolDefinition<NoArguments> {
   async execute(_args: NoArguments, context: ToolContext) {
     const profile = await this.profile.getProfile(context.user);
     const now = new Date();
-    const local = new Intl.DateTimeFormat(profile.locale, {
-      timeZone: profile.timezone,
+    const local = formatLocalDateTime(now, profile.locale, profile.timezone, {
       dateStyle: 'full',
       timeStyle: 'medium',
-    }).format(now);
+    });
     return {
       isoUtc: now.toISOString(),
       timezone: profile.timezone,
@@ -49,6 +74,12 @@ export class MemoryRecallArgs {
   @IsString()
   @MaxLength(100)
   query?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(LIST_TOOL_MAX_LIMIT)
+  limit?: number;
 }
 
 /** L0: search or list the current user's personal memories. */
@@ -59,6 +90,7 @@ export class MemoryRecallTool implements ToolDefinition<MemoryRecallArgs> {
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -72,6 +104,7 @@ export class MemoryRecallTool implements ToolDefinition<MemoryRecallArgs> {
         maxLength: 100,
         description: 'Texto opcional para buscar dentro del contenido de los recuerdos.',
       },
+      limit: LIMIT_PARAMETER,
     },
     additionalProperties: false,
   };
@@ -80,11 +113,10 @@ export class MemoryRecallTool implements ToolDefinition<MemoryRecallArgs> {
   constructor(private readonly profile: ProfileService) {}
 
   async execute(args: MemoryRecallArgs, context: ToolContext) {
-    const items = await this.profile.listMemories(context.user, {
-      category: args.category,
-      q: args.query,
-    });
-    return { count: items.length, memories: items };
+    const { items, truncated } = await limited(args.limit, (take) =>
+      this.profile.listMemories(context.user, { category: args.category, q: args.query, limit: take }),
+    );
+    return { count: items.length, truncated, memories: items };
   }
 }
 
@@ -108,6 +140,7 @@ export class MemoryRememberTool implements ToolDefinition<MemoryRememberArgs> {
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -134,7 +167,7 @@ export class MemoryRememberTool implements ToolDefinition<MemoryRememberArgs> {
     return this.profile.createMemory(
       context.user,
       { category: args.category, content: args.content },
-      'assistant',
+      originOf(context),
     );
   }
 }
@@ -152,6 +185,7 @@ export class MemoryForgetTool implements ToolDefinition<MemoryForgetArgs> {
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -165,7 +199,7 @@ export class MemoryForgetTool implements ToolDefinition<MemoryForgetArgs> {
   constructor(private readonly profile: ProfileService) {}
 
   async execute(args: MemoryForgetArgs, context: ToolContext) {
-    await this.profile.deleteMemory(context.user, args.memoryId);
+    await this.profile.deleteMemory(context.user, args.memoryId, originOf(context));
     return { deleted: true, memoryId: args.memoryId };
   }
 }
@@ -174,6 +208,12 @@ export class ReminderListArgs {
   @IsOptional()
   @IsIn(REMINDER_STATUSES)
   status?: ReminderStatus;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(LIST_TOOL_MAX_LIMIT)
+  limit?: number;
 }
 
 /** L0: list the current user's reminders. */
@@ -184,6 +224,7 @@ export class ReminderListTool implements ToolDefinition<ReminderListArgs> {
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -192,6 +233,7 @@ export class ReminderListTool implements ToolDefinition<ReminderListArgs> {
         enum: [...REMINDER_STATUSES],
         description: 'Estado a filtrar: pending (por defecto), completed o cancelled.',
       },
+      limit: LIMIT_PARAMETER,
     },
     additionalProperties: false,
   };
@@ -200,8 +242,10 @@ export class ReminderListTool implements ToolDefinition<ReminderListArgs> {
   constructor(private readonly profile: ProfileService) {}
 
   async execute(args: ReminderListArgs, context: ToolContext) {
-    const items = await this.profile.listReminders(context.user, { status: args.status ?? 'pending' });
-    return { count: items.length, reminders: items };
+    const { items, truncated } = await limited(args.limit, (take) =>
+      this.profile.listReminders(context.user, { status: args.status ?? 'pending', limit: take }),
+    );
+    return { count: items.length, truncated, reminders: items };
   }
 }
 
@@ -228,6 +272,7 @@ export class ReminderCreateTool implements ToolDefinition<ReminderCreateArgs> {
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -246,11 +291,11 @@ export class ReminderCreateTool implements ToolDefinition<ReminderCreateArgs> {
   constructor(private readonly profile: ProfileService) {}
 
   execute(args: ReminderCreateArgs, context: ToolContext) {
-    return this.profile.createReminder(context.user, {
-      title: args.title,
-      dueAt: args.dueAt,
-      notes: args.notes,
-    });
+    return this.profile.createReminder(
+      context.user,
+      { title: args.title, dueAt: args.dueAt, notes: args.notes },
+      originOf(context),
+    );
   }
 }
 
@@ -267,6 +312,7 @@ export class ReminderCompleteTool implements ToolDefinition<ReminderCompleteArgs
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -280,7 +326,7 @@ export class ReminderCompleteTool implements ToolDefinition<ReminderCompleteArgs
   constructor(private readonly profile: ProfileService) {}
 
   execute(args: ReminderCompleteArgs, context: ToolContext) {
-    return this.profile.updateReminder(context.user, args.reminderId, { status: 'completed' });
+    return this.profile.updateReminder(context.user, args.reminderId, { status: 'completed' }, originOf(context));
   }
 }
 
@@ -293,6 +339,3 @@ export const PERSONAL_TOOLS = [
   ReminderCreateTool,
   ReminderCompleteTool,
 ];
-
-/** Tool prefixes that access personal user data and must NEVER be exposed to cloud LLMs. */
-export const PERSONAL_TOOL_PREFIXES = ['memory.', 'reminder.'] as const;

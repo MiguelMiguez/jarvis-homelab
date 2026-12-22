@@ -145,6 +145,26 @@ describe('AiService.streamChat', () => {
     await expect(collect(service.streamChat(input({ userId: 'user-2' })))).resolves.toHaveLength(2);
   });
 
+  it('does not count agent-loop continuations against the per-user limit', async () => {
+    const { service } = setup(async function* () {
+      yield DONE;
+    }, { perMinute: 1 });
+
+    await collect(service.streamChat(input()));
+    await expect(collect(service.streamChat(input({ continuation: true })))).resolves.toHaveLength(2);
+    await expect(collect(service.streamChat(input({ continuation: true })))).resolves.toHaveLength(2);
+    await expect(collect(service.streamChat(input()))).rejects.toMatchObject({ code: 'rate_limited' });
+  });
+
+  it('still enforces the cloud budget on continuations', async () => {
+    const { service, cloud } = setup(async function* () {}, { spent: 5 });
+
+    await expect(
+      collect(service.streamChat(input({ providerId: 'openai', continuation: true }))),
+    ).rejects.toMatchObject({ code: 'budget_exceeded' });
+    expect(cloud.calls).toBe(0);
+  });
+
   it('refuses a cloud request once the monthly budget is spent, without calling the provider', async () => {
     const { service, cloud } = setup(async function* () {}, { spent: 5 });
 

@@ -49,6 +49,28 @@ export interface CreateReminderRequest {
   notes?: string;
 }
 
+/** Everything the profile page loads at once. */
+export interface ProfileOverview {
+  profile: UserProfile;
+  memories: UserMemory[];
+  reminders: Reminder[];
+}
+
+export type ProfileFormValues = Pick<UserProfile, 'timezone' | 'locale' | 'bio' | 'routines' | 'preferences'>;
+export type ProfileFormField = keyof ProfileFormValues;
+export type ProfileFieldErrors = Partial<Record<ProfileFormField, string>>;
+
+export interface MemoryDraft {
+  category: MemoryCategory;
+  content: string;
+}
+
+export interface ReminderDraft {
+  title: string;
+  /** `datetime-local` value (local time, no zone). */
+  dueAt: string;
+}
+
 export interface UpdateReminderRequest {
   title?: string;
   notes?: string;

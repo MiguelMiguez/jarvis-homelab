@@ -3,6 +3,8 @@ import type {
   AuditOutcome,
   ContainerHealth,
   ConversationSensitivity,
+  MemoryCategory,
+  MemorySource,
   RiskLevel,
   ToolInvocationSource,
   ToolInvocationStatus,
@@ -71,6 +73,19 @@ export const AUDIT_OUTCOME_BADGE: Record<AuditOutcome, BadgeSpec> = {
   success: { label: 'Éxito', variant: 'success' },
   failure: { label: 'Fallo', variant: 'danger' },
   denied: { label: 'Denegado', variant: 'warning' },
+};
+
+export const MEMORY_CATEGORY_BADGE: Record<MemoryCategory, BadgeSpec> = {
+  general: { label: 'General', variant: 'info' },
+  preference: { label: 'Preferencia', variant: 'info' },
+  routine: { label: 'Rutina', variant: 'info' },
+  fact: { label: 'Dato', variant: 'info' },
+  project: { label: 'Proyecto', variant: 'info' },
+};
+
+export const MEMORY_SOURCE_LABEL: Record<MemorySource, string> = {
+  user: 'Cargado por vos',
+  assistant: 'Guardado por JARVIS',
 };
 
 export const SENSITIVITY_BADGE: Record<ConversationSensitivity, BadgeSpec> = {
