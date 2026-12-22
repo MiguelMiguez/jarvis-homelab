@@ -1,0 +1,49 @@
+# Managed by Ansible (role: caddy). Manual changes will be overwritten.
+# ADR-0005: Single HTTPS edge using Tailscale certificates. No port 80 exposure.
+{
+	auto_https disable_redirects
+}
+
+https://{{ caddy_ts_domain }} {
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+	}
+
+	handle /api/* {
+		reverse_proxy {{ caddy_api_upstream }} {
+			# Flush immediately for SSE chat streaming.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		root * {{ caddy_web_root }}
+		try_files {path} /index.html
+		file_server
+	}
+}
+{% if caddy_enable_homeassistant | bool %}
+
+https://{{ caddy_ts_domain }}:{{ caddy_homeassistant_port }} {
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+	}
+	reverse_proxy {{ caddy_homeassistant_upstream }}
+}
+{% endif %}
+{% if caddy_enable_ntfy | bool %}
+
+https://{{ caddy_ts_domain }}:{{ caddy_ntfy_port }} {
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+	}
+	reverse_proxy {{ caddy_ntfy_upstream }} {
+		flush_interval -1
+	}
+}
+{% endif %}

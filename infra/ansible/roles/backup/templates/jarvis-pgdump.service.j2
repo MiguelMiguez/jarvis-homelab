@@ -1,0 +1,12 @@
+# Managed by Ansible (role: backup). Manual changes will be overwritten.
+[Unit]
+Description=JARVIS PostgreSQL custom-format dump
+After=docker.service local-fs.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jarvis-pgdump
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6

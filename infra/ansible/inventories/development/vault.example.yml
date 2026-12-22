@@ -14,6 +14,9 @@ vault_users_admin_password_hash: ""
 # Tailscale auth key (tagged, reusable=false, pre-approved). Only used on first join.
 vault_tailscale_authkey: ""
 
+# Restic repository password (>= 16 chars). Unused while backup_enabled is false.
+vault_backup_restic_password: ""
+
 # Per-stack .env contents rendered by deploy.yml (mode 0600 on the server).
 # Example:
 #   vault_deploy_stack_env:

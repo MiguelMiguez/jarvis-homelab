@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Managed by Ansible (role: backup). Manual changes will be overwritten.
+set -euo pipefail
+
+BACKUP_MP="{{ backup_mount_point }}"
+EXPECTED_SENTINEL="{{ backup_disk.label }}:{{ backup_disk.uuid | lower }}"
+SENTINEL_FILE="${BACKUP_MP}/{{ backup_sentinel_filename }}"
+DUMPS_DIR="{{ backup_dumps_dir }}"
+DUMP_FILE="{{ backup_pg_dump_file }}"
+TMP_FILE="${DUMP_FILE}.tmp"
+
+if ! mountpoint -q "${BACKUP_MP}"; then
+  echo "ERROR: ${BACKUP_MP} is not mounted. Refusing to write dump." >&2
+  exit 1
+fi
+
+if [[ ! -f "${SENTINEL_FILE}" ]] || [[ "$(tr -d '[:space:]' < "${SENTINEL_FILE}")" != "${EXPECTED_SENTINEL}" ]]; then
+  echo "ERROR: Sentinel mismatch at ${SENTINEL_FILE}. Refusing to write dump." >&2
+  exit 1
+fi
+
+install -d -m 0700 -o root -g root "${DUMPS_DIR}"
+
+if ! docker compose --project-directory "{{ backup_pg_compose_dir }}" ps --status running --services | grep -qx "{{ backup_pg_service }}"; then
+  echo "ERROR: Service {{ backup_pg_service }} is not running in {{ backup_pg_compose_dir }}." >&2
+  exit 1
+fi
+
+docker compose --project-directory "{{ backup_pg_compose_dir }}" exec -T "{{ backup_pg_service }}" \
+  pg_dump -U "{{ backup_pg_user }}" -d "{{ backup_pg_db }}" -Fc > "${TMP_FILE}"
+
+if [[ ! -s "${TMP_FILE}" ]]; then
+  echo "ERROR: Generated PostgreSQL dump is empty." >&2
+  exit 1
+fi
+
+chmod 0600 "${TMP_FILE}"
+mv -f "${TMP_FILE}" "${DUMP_FILE}"
+echo "OK: PostgreSQL custom dump written to ${DUMP_FILE} ($(stat -c '%s' "${DUMP_FILE}") bytes)."

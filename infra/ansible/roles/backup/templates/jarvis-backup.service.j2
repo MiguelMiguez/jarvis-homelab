@@ -1,0 +1,10 @@
+# Managed by Ansible (role: backup). Manual changes will be overwritten.
+[Unit]
+Description=JARVIS restic backup and retention prune
+After=local-fs.target jarvis-pgdump.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jarvis-backup
+Nice=10
+IOSchedulingClass=idle

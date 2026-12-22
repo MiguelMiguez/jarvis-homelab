@@ -1,7 +1,7 @@
 # Convenience wrapper. Run from infra/ansible inside WSL2 with the venv active.
 ENV ?= development
 INV := inventories/$(ENV)/hosts.yml
-PLAYBOOKS := preflight base docker nvidia storage remote-access deploy site
+PLAYBOOKS := preflight base docker nvidia storage remote-access deploy backup caddy site
 
 .PHONY: deps lint syntax preflight check apply
 

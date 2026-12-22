@@ -1,0 +1,52 @@
+---
+# ADR-0011: backups with restic + pg_dump + systemd timers on the host.
+# Never deletes or formats source data; verifies mountpoint + sentinel before every run.
+backup_enabled: false
+
+# Password for the restic repository. Must come from Ansible Vault (vault_backup_restic_password)
+# and also be saved in an external password manager (ADR-0011).
+backup_restic_password: ""
+backup_password_file: /etc/jarvis/restic.pass
+
+backup_mount_point: /srv/backup
+backup_repo_path: /srv/backup/restic
+backup_dumps_dir: /srv/backup/dumps
+backup_sentinel_filename: .jarvis-disk-id
+
+backup_data_mount_point: /srv/data
+backup_appdata_mount_point: /srv/appdata
+backup_appdata_require_mount: "{{ directories_appdata_require_mount | default(true) }}"
+
+# PostgreSQL dump (custom format -Fc, never copy live PGDATA).
+backup_pg_compose_dir: /opt/jarvis/compose/core
+backup_pg_service: postgres
+backup_pg_user: jarvis
+backup_pg_db: jarvis
+backup_pg_dump_file: /srv/backup/dumps/jarvis.dump
+
+# Scope per deployment-plan.md section 5 and ADR-0011.
+backup_include_paths:
+  - /srv/appdata
+  - /opt/jarvis
+  - /srv/backup/dumps
+  - /srv/data/photos
+  - /srv/data/documents
+
+backup_exclude_paths:
+  - /srv/appdata/postgres
+  - /opt/jarvis/repo
+
+# Fixed retention policy (operates only on snapshots in the restic repository).
+backup_keep_daily: 7
+backup_keep_weekly: 4
+backup_keep_monthly: 6
+backup_check_read_data_subset: "10%"
+
+# Systemd OnCalendar schedules (host timezone: America/Argentina/Buenos_Aires).
+backup_pgdump_schedule: "*-*-* 02:30:00"
+backup_run_schedule: "*-*-* 03:00:00"
+backup_check_schedule: "Sun *-*-* 04:30:00"
+
+# Machine-readable status file for JARVIS read-only monitoring (Phase 7).
+backup_status_dir: /var/lib/jarvis
+backup_status_file: /var/lib/jarvis/backup-status.json

@@ -30,9 +30,11 @@ infra/ansible/
 │   ├── nvidia.yml              # driver fijado + nvidia-container-toolkit
 │   ├── docker.yml              # Docker Engine + Compose plugin
 │   ├── deploy.yml              # copia stacks Compose + .env desde Vault (sin "up")
+│   ├── backup.yml              # restic + pg_dump + timers systemd (ADR-0011)
+│   ├── caddy.yml               # Caddy en el host con HTTPS de Tailscale (ADR-0005)
 │   └── site.yml                # todo, en el orden del plan de despliegue
 ├── roles/                      # common, users, ssh, firewall, docker, nvidia,
-│                               # storage, tailscale, directories, monitoring
+│                               # storage, tailscale, directories, monitoring, backup, caddy
 └── docs/
     ├── procedures/             # un procedimiento por playbook
     ├── secrets.md              # Ansible Vault
@@ -53,6 +55,8 @@ infra/ansible/
 | `tailscale` | Instala y une al tailnet con auth key del Vault, tag `tag:homelab` | Funnel; `--reset` de un nodo ya logueado |
 | `directories` | `/opt/jarvis`, `/srv/appdata/*`, subdirectorios de datos | Escribir en un disco sin montaje + centinela verificados |
 | `monitoring` | smartmontools/smartd, lm-sensors, nvme-cli, sysstat, límite de journald | Prometheus/Grafana (ADR-0014) |
+| `backup` | `restic` + `pg_dump -Fc` + timers systemd con pre-chequeo de montaje y centinela | Borrar/modificar datos de origen; copiar PGDATA en caliente |
+| `caddy` | Caddy en el host con TLS automático de Tailscale (`ts.net`), proxy `/api/*` + estáticos | Abrir puerto 80; exponer servicios fuera de `tailscale0` |
 
 ## 1. Preparar el control node (WSL2 Ubuntu)
 

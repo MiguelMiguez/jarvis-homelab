@@ -1,0 +1,108 @@
+---
+- name: Skip Caddy role when disabled
+  ansible.builtin.debug:
+    msg: "caddy_enabled is false for {{ inventory_hostname }}: nothing to do."
+  when: not caddy_enabled | bool
+
+- name: Configure Caddy reverse proxy with Tailscale HTTPS
+  when: caddy_enabled | bool
+  block:
+    - name: Assert Tailscale domain is configured for Caddy
+      ansible.builtin.assert:
+        that:
+          - caddy_ts_domain | length > 0
+          - caddy_ts_domain is match('^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$')
+        fail_msg: >-
+          Set caddy_ts_domain to your real Tailscale MagicDNS FQDN (e.g. jarvis.<tailnet>.ts.net).
+          Got: "{{ caddy_ts_domain }}".
+        quiet: true
+
+    - name: Install Caddy from Ubuntu archive
+      ansible.builtin.apt:
+        name: caddy
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Check whether Caddy binary is present
+      ansible.builtin.stat:
+        path: /usr/bin/caddy
+      register: caddy_bin_stat
+
+    - name: Permit Caddy user to fetch Tailscale TLS certificates
+      ansible.builtin.lineinfile:
+        path: /etc/default/tailscaled
+        regexp: '^TS_PERMIT_CERT_UID='
+        line: "TS_PERMIT_CERT_UID={{ caddy_user }}"
+        create: false
+      notify: Restart tailscaled
+      when: caddy_configure_tailscale_cert_uid | bool
+
+    - name: Ensure Caddy systemd drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system/caddy.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Order Caddy after tailscaled on boot
+      ansible.builtin.template:
+        src: 10-tailscale.conf.j2
+        dest: /etc/systemd/system/caddy.service.d/10-tailscale.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload systemd daemon
+
+    - name: Ensure web root directory exists
+      ansible.builtin.file:
+        path: "{{ caddy_web_root }}"
+        state: directory
+        owner: "{{ jarvis_admin_user | default('jarvis') }}"
+        group: "{{ caddy_group if caddy_bin_stat.stat.exists else 'root' }}"
+        mode: "0755"
+
+    - name: Check whether web root already has an index.html
+      ansible.builtin.stat:
+        path: "{{ caddy_web_root }}/index.html"
+      register: caddy_index_stat
+
+    - name: Deploy minimal placeholder page when web app is not yet deployed
+      ansible.builtin.template:
+        src: placeholder-index.html.j2
+        dest: "{{ caddy_web_root }}/index.html"
+        owner: "{{ jarvis_admin_user | default('jarvis') }}"
+        group: "{{ caddy_group if caddy_bin_stat.stat.exists else 'root' }}"
+        mode: "0644"
+      when:
+        - caddy_deploy_placeholder | bool
+        - not caddy_index_stat.stat.exists
+
+    - name: Flush tailscaled and systemd changes before validating and loading Caddy
+      ansible.builtin.meta: flush_handlers
+
+    - name: Ensure Caddy config directory exists
+      ansible.builtin.file:
+        path: /etc/caddy
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy Caddyfile
+      ansible.builtin.template:
+        src: Caddyfile.j2
+        dest: /etc/caddy/Caddyfile
+        owner: root
+        group: "{{ caddy_group if caddy_bin_stat.stat.exists else 'root' }}"
+        mode: "0644"
+        validate: "{{ '/usr/bin/caddy validate --config %s --adapter caddyfile' if caddy_bin_stat.stat.exists else omit }}"
+      notify: Reload caddy
+
+    - name: Ensure Caddy service is enabled and running
+      ansible.builtin.systemd_service:
+        name: caddy
+        enabled: true
+        state: started
+      when: not ansible_check_mode

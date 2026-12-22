@@ -42,3 +42,9 @@ directories_appdata_require_mount: false
 # --- deploy ---
 deploy_stacks: []
 deploy_stack_env: "{{ vault_deploy_stack_env | default({}) }}"
+
+# --- backup ---
+backup_enabled: false
+
+# --- caddy ---
+caddy_enabled: false

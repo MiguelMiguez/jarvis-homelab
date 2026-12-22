@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Managed by Ansible (role: backup). Manual changes will be overwritten.
+set -euo pipefail
+
+BACKUP_MP="{{ backup_mount_point }}"
+BACKUP_SENTINEL="{{ backup_disk.label }}:{{ backup_disk.uuid | lower }}"
+SENTINEL_FILE="${BACKUP_MP}/{{ backup_sentinel_filename }}"
+REPO="{{ backup_repo_path }}"
+PASS_FILE="{{ backup_password_file }}"
+
+if ! mountpoint -q "${BACKUP_MP}"; then
+  echo "ERROR: ${BACKUP_MP} is not mounted. Refusing to run check." >&2
+  exit 1
+fi
+
+if [[ ! -f "${SENTINEL_FILE}" ]] || [[ "$(tr -d '[:space:]' < "${SENTINEL_FILE}")" != "${BACKUP_SENTINEL}" ]]; then
+  echo "ERROR: Sentinel mismatch at ${SENTINEL_FILE}. Refusing to run check." >&2
+  exit 1
+fi
+
+restic -r "${REPO}" --password-file "${PASS_FILE}" check \
+  --read-data-subset="{{ backup_check_read_data_subset }}"

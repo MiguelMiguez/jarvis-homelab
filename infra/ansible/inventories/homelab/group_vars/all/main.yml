@@ -82,3 +82,11 @@ deploy_stacks:
   - ai
   - core
 deploy_stack_env: '{{ vault_deploy_stack_env | default({}) }}'
+
+# --- backup (ADR-0011) ---
+backup_enabled: true
+backup_restic_password: '{{ vault_backup_restic_password | default("") }}'
+
+# --- caddy (ADR-0005) ---
+caddy_enabled: true
+caddy_ts_domain: jarvis.tail698388.ts.net

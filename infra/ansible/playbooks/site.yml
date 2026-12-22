@@ -22,3 +22,9 @@
 
 - name: Deploy
   ansible.builtin.import_playbook: deploy.yml
+
+- name: Backup
+  ansible.builtin.import_playbook: backup.yml
+
+- name: Caddy
+  ansible.builtin.import_playbook: caddy.yml

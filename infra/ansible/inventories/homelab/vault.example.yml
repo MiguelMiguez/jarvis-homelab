@@ -15,6 +15,9 @@ vault_users_admin_password_hash: ''
 # Tailscale auth key for tag:homelab (pre-approved). Only used on first join.
 vault_tailscale_authkey: ''
 
+# Restic repository password (>= 16 chars). ALSO store a copy in an external password manager (ADR-0011).
+vault_backup_restic_password: ''
+
 # Per-stack .env contents rendered by deploy.yml (mode 0600 on the server).
 # Keys per stack: see infra/compose/<stack>/.env.example. Example:
 #   vault_deploy_stack_env:

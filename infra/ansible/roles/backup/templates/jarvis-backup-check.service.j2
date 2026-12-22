@@ -1,0 +1,10 @@
+# Managed by Ansible (role: backup). Manual changes will be overwritten.
+[Unit]
+Description=JARVIS restic repository integrity check
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jarvis-backup-check
+Nice=15
+IOSchedulingClass=idle

@@ -73,4 +73,6 @@ Entorno: Ubuntu Server 26.04.1 LTS (`7.0.0-48-generic`), RTX 2060 12 GB (`580.19
 | `core` / `migrate` (`jarvis/api-migrate:0.1.0`, profile `migrate`) | ✅ OK | Aplicó las 5 migraciones Prisma contra PostgreSQL real |
 | `core` / `api` (`jarvis/api:0.1.0`, profile `app`) | ✅ healthy | `GET http://127.0.0.1:3000/api/health` → `200 {"status":"ok",...}`; puerto solo en `127.0.0.1:3000` (`ss -tlnH`); primer admin `miguel` creado vía `create-admin.js` |
 | `core` / `docker-socket-proxy` (`v0.5.0`, profile `panel`) | ✅ healthy | Sin puertos publicados en el host (`2375/tcp` solo en red interna `jarvis-core_docker-api`) |
-| Exposición de puertos (`ss -tlnH`) | ✅ OK | Único servicio TCP en `0.0.0.0` es `sshd` (`:22`); Ollama (`11434`) y API (`3000`) solo en `127.0.0.1` |
+| Exposición de puertos (`ss -tlnH`) | ✅ OK | Único servicio TCP en `0.0.0.0` es `sshd` (`:22`); Caddy en `*:443` (filtrado a `tailscale0` por UFW, sin puerto 80); Ollama (`11434`) y API (`3000`) solo en `127.0.0.1` |
+| `backup.yml` (`restic` + `pg_dump` + timers) | ✅ OK | `ok=16 changed=8`; timers activos; primer snapshot `112e6167` en `/srv/backup/restic`; `restic check --read-data-subset=10%` OK; restauración en `/tmp` + `pg_restore --list` (73 entradas TOC) validados |
+| `caddy.yml` (`https://jarvis.tail698388.ts.net`) | ✅ OK | Certificado real **Let's Encrypt** vía `tailscaled` (`TS_PERMIT_CERT_UID=caddy`); `HTTP/2 200` en `/api/health` con TLSv1.3 y cabeceras `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` |

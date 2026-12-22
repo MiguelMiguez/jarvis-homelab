@@ -1,0 +1,26 @@
+---
+# ADR-0005: Caddy on the host as the single HTTPS edge, using Tailscale certificates.
+caddy_enabled: false
+
+# Machine FQDN inside the tailnet (e.g. jarvis.tail698388.ts.net).
+caddy_ts_domain: ""
+
+caddy_user: caddy
+caddy_group: caddy
+caddy_web_root: /var/www/jarvis
+
+# Upstreams (loopback only; containers never publish on 0.0.0.0).
+caddy_api_upstream: 127.0.0.1:3000
+caddy_enable_homeassistant: false
+caddy_homeassistant_port: 8443
+caddy_homeassistant_upstream: 127.0.0.1:8123
+caddy_enable_ntfy: false
+caddy_ntfy_port: 8444
+caddy_ntfy_upstream: 127.0.0.1:8090
+
+# Deploy a minimal placeholder page only if index.html does not exist yet
+# (never overwrites a deployed apps/web/dist build).
+caddy_deploy_placeholder: true
+
+# Permit the caddy system user to request TLS certs from tailscaled (network-architecture.md section 6).
+caddy_configure_tailscale_cert_uid: true

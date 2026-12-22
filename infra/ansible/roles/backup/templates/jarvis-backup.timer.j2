@@ -1,0 +1,10 @@
+# Managed by Ansible (role: backup). Manual changes will be overwritten.
+[Unit]
+Description=Daily JARVIS restic backup timer
+
+[Timer]
+OnCalendar={{ backup_run_schedule }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

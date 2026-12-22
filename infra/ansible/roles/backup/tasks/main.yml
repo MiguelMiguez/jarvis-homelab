@@ -1,0 +1,160 @@
+---
+- name: Skip backup role when disabled
+  ansible.builtin.debug:
+    msg: "backup_enabled is false for {{ inventory_hostname }}: nothing to do."
+  when: not backup_enabled | bool
+
+- name: Configure restic and pg_dump host backups
+  when: backup_enabled | bool
+  block:
+    - name: Resolve backup and data disk declarations
+      ansible.builtin.set_fact:
+        backup_disk: >-
+          {{ storage_disks | default([])
+             | selectattr('mount_point', 'equalto', backup_mount_point)
+             | first | default({}) }}
+        backup_data_disk: >-
+          {{ storage_disks | default([])
+             | selectattr('mount_point', 'equalto', backup_data_mount_point)
+             | first | default({}) }}
+
+    - name: Assert backup prerequisites and restic password are set
+      ansible.builtin.assert:
+        that:
+          - backup_disk | length > 0
+          - backup_data_disk | length > 0
+          - backup_restic_password | length >= 16
+        fail_msg: >-
+          Backup role requires {{ backup_mount_point }} and {{ backup_data_mount_point }}
+          declared in storage_disks, and vault_backup_restic_password (>= 16 chars) in Ansible Vault
+          (also save a copy in your external password manager, ADR-0011).
+        quiet: true
+
+    - name: Install restic
+      ansible.builtin.apt:
+        name: restic
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Ensure JARVIS config and status directories exist
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - path: /etc/jarvis
+          mode: "0750"
+        - path: "{{ backup_status_dir }}"
+          mode: "0755"
+
+    - name: Deploy restic password file from Ansible Vault
+      ansible.builtin.copy:
+        content: "{{ backup_restic_password }}\n"
+        dest: "{{ backup_password_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Check backup disk mount point (read-only)
+      ansible.builtin.command: "mountpoint -q {{ backup_mount_point }}"
+      register: backup_mount_check
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read backup disk sentinel
+      ansible.builtin.slurp:
+        src: "{{ backup_mount_point }}/{{ backup_sentinel_filename }}"
+      register: backup_sentinel_raw
+      failed_when: false
+      when: backup_mount_check.rc == 0
+
+    - name: Assert backup disk is mounted with matching sentinel
+      ansible.builtin.assert:
+        that:
+          - backup_mount_check.rc == 0
+          - backup_sentinel_raw.content is defined
+          - (backup_sentinel_raw.content | b64decode | trim) == (backup_disk.label ~ ':' ~ (backup_disk.uuid | lower))
+        fail_msg: >-
+          {{ backup_mount_point }} is not mounted or sentinel {{ backup_sentinel_filename }} does not
+          match {{ backup_disk.label }}:{{ backup_disk.uuid | lower }}. Run storage.yml first.
+        quiet: true
+
+    - name: Ensure backup repository and dumps directories exist on verified disk
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      loop:
+        - "{{ backup_repo_path }}"
+        - "{{ backup_dumps_dir }}"
+
+    - name: Check whether restic repository is already initialized
+      ansible.builtin.stat:
+        path: "{{ backup_repo_path }}/config"
+      register: backup_repo_config
+
+    - name: Initialize restic repository
+      ansible.builtin.command:
+        argv:
+          - restic
+          - -r
+          - "{{ backup_repo_path }}"
+          - --password-file
+          - "{{ backup_password_file }}"
+          - init
+        creates: "{{ backup_repo_path }}/config"
+      when:
+        - not backup_repo_config.stat.exists
+        - not ansible_check_mode
+
+    - name: Deploy backup helper scripts
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0750"
+      loop:
+        - src: jarvis-pgdump.sh.j2
+          dest: /usr/local/sbin/jarvis-pgdump
+        - src: jarvis-backup.sh.j2
+          dest: /usr/local/sbin/jarvis-backup
+        - src: jarvis-backup-check.sh.j2
+          dest: /usr/local/sbin/jarvis-backup-check
+
+    - name: Deploy backup systemd units and timers
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - jarvis-pgdump.service
+        - jarvis-pgdump.timer
+        - jarvis-backup.service
+        - jarvis-backup.timer
+        - jarvis-backup-check.service
+        - jarvis-backup-check.timer
+      notify: Reload systemd daemon
+
+    - name: Flush systemd daemon-reload before enabling timers
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable and start backup systemd timers
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - jarvis-pgdump.timer
+        - jarvis-backup.timer
+        - jarvis-backup-check.timer
+      when: not ansible_check_mode

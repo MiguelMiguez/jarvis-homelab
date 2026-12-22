@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Managed by Ansible (role: backup). Manual changes will be overwritten.
+set -euo pipefail
+
+BACKUP_MP="{{ backup_mount_point }}"
+BACKUP_SENTINEL="{{ backup_disk.label }}:{{ backup_disk.uuid | lower }}"
+DATA_MP="{{ backup_data_mount_point }}"
+DATA_SENTINEL="{{ backup_data_disk.label }}:{{ backup_data_disk.uuid | lower }}"
+APPDATA_MP="{{ backup_appdata_mount_point }}"
+SENTINEL_NAME="{{ backup_sentinel_filename }}"
+REPO="{{ backup_repo_path }}"
+PASS_FILE="{{ backup_password_file }}"
+STATUS_FILE="{{ backup_status_file }}"
+
+verify_disk() {
+  local mp="$1"
+  local expected="$2"
+  if ! mountpoint -q "${mp}"; then
+    echo "ERROR: ${mp} is not mounted. Refusing to run backup." >&2
+    exit 1
+  fi
+  if [[ ! -f "${mp}/${SENTINEL_NAME}" ]] || [[ "$(tr -d '[:space:]' < "${mp}/${SENTINEL_NAME}")" != "${expected}" ]]; then
+    echo "ERROR: Sentinel mismatch at ${mp}/${SENTINEL_NAME}. Refusing to run backup." >&2
+    exit 1
+  fi
+}
+
+verify_disk "${BACKUP_MP}" "${BACKUP_SENTINEL}"
+verify_disk "${DATA_MP}" "${DATA_SENTINEL}"
+
+{% if backup_appdata_require_mount | bool %}
+if ! mountpoint -q "${APPDATA_MP}"; then
+  echo "ERROR: ${APPDATA_MP} is not mounted. Refusing to run backup." >&2
+  exit 1
+fi
+{% endif %}
+
+if [[ ! -f "${REPO}/config" ]]; then
+  echo "ERROR: Restic repository not initialized at ${REPO}." >&2
+  exit 1
+fi
+
+EXCLUDES=(
+{% for exc in backup_exclude_paths %}
+  --exclude "{{ exc }}"
+{% endfor %}
+)
+
+INCLUDES=(
+{% for inc in backup_include_paths %}
+  "{{ inc }}"
+{% endfor %}
+)
+
+restic -r "${REPO}" --password-file "${PASS_FILE}" backup \
+  --tag jarvis-daily \
+  "${EXCLUDES[@]}" \
+  "${INCLUDES[@]}"
+
+restic -r "${REPO}" --password-file "${PASS_FILE}" forget \
+  --keep-daily "{{ backup_keep_daily }}" \
+  --keep-weekly "{{ backup_keep_weekly }}" \
+  --keep-monthly "{{ backup_keep_monthly }}" \
+  --prune
+
+SNAPSHOT_COUNT="$(restic -r "${REPO}" --password-file "${PASS_FILE}" snapshots --json | python3 -c 'import sys, json; print(len(json.load(sys.stdin)))')"
+NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+TMP_STATUS="${STATUS_FILE}.tmp"
+
+printf '{"status":"ok","last_success_utc":"%s","repository":"%s","snapshot_count":%s}\n' \
+  "${NOW_UTC}" "${REPO}" "${SNAPSHOT_COUNT}" > "${TMP_STATUS}"
+chmod 0644 "${TMP_STATUS}"
+mv -f "${TMP_STATUS}" "${STATUS_FILE}"
+
+echo "OK: Backup completed at ${NOW_UTC} (snapshots: ${SNAPSHOT_COUNT})."

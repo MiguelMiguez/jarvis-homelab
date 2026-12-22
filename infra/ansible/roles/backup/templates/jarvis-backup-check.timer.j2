@@ -1,0 +1,10 @@
+# Managed by Ansible (role: backup). Manual changes will be overwritten.
+[Unit]
+Description=Weekly JARVIS restic integrity check timer
+
+[Timer]
+OnCalendar={{ backup_check_schedule }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target
