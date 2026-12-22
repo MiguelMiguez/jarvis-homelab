@@ -1,4 +1,4 @@
-import { Bot, Cpu, LayoutDashboard, MessagesSquare, ScrollText, ShieldCheck, Wrench } from 'lucide-react';
+import { Bot, Cpu, LayoutDashboard, MessagesSquare, ScrollText, ShieldCheck, User, Wrench } from 'lucide-react';
 import type { AppNavSection } from '../interfaces';
 import { ROUTES } from './routes';
 
@@ -13,6 +13,7 @@ export const NAV_SECTIONS: readonly AppNavSection[] = [
       { id: 'chat', label: 'Chat', path: ROUTES.chat, icon: MessagesSquare },
       { id: 'ai', label: 'IA y modelos', path: ROUTES.ai, icon: Cpu },
       { id: 'tools', label: 'Herramientas', path: ROUTES.tools, icon: Wrench },
+      { id: 'profile', label: 'Mi perfil', path: ROUTES.profile, icon: User },
     ],
   },
   {

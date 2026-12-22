@@ -15,6 +15,7 @@ const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage').then(
 const ChatPage = lazy(() => import('./pages/chat/ChatPage').then((m) => ({ default: m.ChatPage })));
 const AiPage = lazy(() => import('./pages/ai/AiPage').then((m) => ({ default: m.AiPage })));
 const ToolsPage = lazy(() => import('./pages/tools/ToolsPage').then((m) => ({ default: m.ToolsPage })));
+const ProfilePage = lazy(() => import('./pages/profile/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const ApprovalsPage = lazy(() => import('./pages/approvals/ApprovalsPage').then((m) => ({ default: m.ApprovalsPage })));
 const AuditPage = lazy(() => import('./pages/audit/AuditPage').then((m) => ({ default: m.AuditPage })));
 
@@ -34,6 +35,7 @@ function App() {
                     <Route path={ROUTES.chatConversation} element={<ChatPage />} />
                     <Route path={ROUTES.ai} element={<AiPage />} />
                     <Route path={ROUTES.tools} element={<ToolsPage />} />
+                    <Route path={ROUTES.profile} element={<ProfilePage />} />
                     <Route element={<ProtectedRoute roles={['admin']} />}>
                       <Route path={ROUTES.approvals} element={<ApprovalsPage />} />
                       <Route path={ROUTES.audit} element={<AuditPage />} />

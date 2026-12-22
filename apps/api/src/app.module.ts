@@ -5,6 +5,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { ChatModule } from './chat/chat.module.js';
 import { AppConfigModule } from './config/app-config.module.js';
 import { DatabaseModule } from './database/database.module.js';
+import { ProfileModule } from './profile/profile.module.js';
 import { SystemModule } from './system/system.module.js';
 import { ToolsModule } from './tools/tools.module.js';
 import { ApprovalModule } from './approvals/approvals.module.js';
@@ -16,6 +17,7 @@ import { ApprovalModule } from './approvals/approvals.module.js';
     AuditModule,
     AuthModule,
     AIProviderModule,
+    ProfileModule,
     ChatModule,
     ToolsModule,
     ApprovalModule,

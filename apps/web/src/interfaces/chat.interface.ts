@@ -4,7 +4,7 @@ import type { CursorPage } from './pagination.interface';
 
 export type MessageRole = 'system' | 'user' | 'assistant' | 'tool';
 export type ProviderLocality = 'local' | 'cloud';
-export type FinishReason = 'stop' | 'length' | 'other';
+export type FinishReason = 'stop' | 'length' | 'tool_calls' | 'other';
 /** One-way: standard -> sensitive (sensitive conversations never reach cloud providers). */
 export type ConversationSensitivity = 'standard' | 'sensitive';
 
@@ -68,11 +68,30 @@ export interface TokenUsage {
   completionTokens: number;
 }
 
-/** Event name -> payload, in emission order: user_message, start, delta*, done | error. */
+export interface ToolCallEventData {
+  callId: string;
+  toolId: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface ToolResultEventData {
+  callId: string;
+  toolId: string;
+  status: 'succeeded' | 'pending_approval' | 'failed';
+  invocationId?: string;
+  approvalId?: string;
+  expiresAt?: string;
+  errorCode?: string;
+  message?: string;
+}
+
+/** Event name -> payload, in emission order: user_message, start, (delta|tool_call|tool_result)*, done | error. */
 export interface ChatStreamEvents {
   user_message: ChatMessage;
   start: { provider: string; model: string; locality: ProviderLocality };
   delta: { text: string };
+  tool_call: ToolCallEventData;
+  tool_result: ToolResultEventData;
   done: { messageId: string; usage: TokenUsage; finishReason: FinishReason };
   error: { code: string; message: string; retryable: boolean };
 }

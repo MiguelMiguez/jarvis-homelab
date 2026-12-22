@@ -42,6 +42,8 @@ const SSE_DESCRIPTION = `Server-Sent Events, in order:
 - \`user_message\`: the stored user message (MessageDto)
 - \`start\`: { provider, model, locality }
 - \`delta\` (0..n): { text }
+- \`tool_call\` (0..n): { callId, toolId, arguments }
+- \`tool_result\` (0..n): { callId, toolId, status, invocationId?, approvalId?, expiresAt?, errorCode?, message? }
 - \`done\`: { messageId, usage: { promptTokens, completionTokens }, finishReason }
 - or \`error\`: { code, message, retryable } — the partial answer is not stored.
 Requests refused before generation (validation, 404/409, rate limit, sensitivity, budget, busy)

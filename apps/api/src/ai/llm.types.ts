@@ -3,16 +3,35 @@
  * nothing outside src/ai/providers knows a provider's wire format.
  */
 
-export type ChatRole = 'system' | 'user' | 'assistant';
+export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
 
-export interface ChatMessage {
-  role: ChatRole;
-  content: string;
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
 }
+
+export interface LlmToolSpec {
+  name: string;
+  description: string;
+  parameters: {
+    type: 'object';
+    properties: Record<string, Record<string, unknown>>;
+    required?: string[];
+    additionalProperties: false;
+  };
+}
+
+export type ChatMessage =
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string }
+  | { role: 'assistant'; content: string; toolCalls?: ToolCall[] }
+  | { role: 'tool'; toolCallId: string; name: string; content: string };
 
 export interface ChatRequest {
   model: string;
   messages: ChatMessage[];
+  tools?: LlmToolSpec[];
   temperature?: number;
   maxOutputTokens?: number;
 }
@@ -22,10 +41,11 @@ export interface TokenUsage {
   completionTokens: number;
 }
 
-export type FinishReason = 'stop' | 'length' | 'other';
+export type FinishReason = 'stop' | 'length' | 'tool_calls' | 'other';
 
 export type ChatChunk =
   | { type: 'delta'; text: string }
+  | { type: 'tool_calls'; calls: ToolCall[] }
   | { type: 'done'; usage: TokenUsage; finishReason: FinishReason };
 
 export type ProviderLocality = 'local' | 'cloud';

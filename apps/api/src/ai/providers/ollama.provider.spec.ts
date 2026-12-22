@@ -97,4 +97,42 @@ describe('OllamaProvider', () => {
     ]);
     expect(server.requests[0]).toMatchObject({ method: 'GET', url: '/api/tags' });
   });
+
+  it('sends tools and num_ctx, and emits tool_calls chunks from Ollama', async () => {
+    server = await startFakeServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      res.write(
+        '{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"system.current_time","arguments":{}}}]},"done":false}\n',
+      );
+      res.end('{"message":{"content":""},"done":true,"done_reason":"stop","prompt_eval_count":20,"eval_count":5}\n');
+    });
+
+    const p = new OllamaProvider(
+      { baseUrl: server.url, defaultModel: 'qwen2.5:7b', maxConcurrency: 1, numCtx: 16384 },
+      TIMEOUTS,
+    );
+    const chunks = await collect(
+      p.chat(
+        {
+          ...request,
+          tools: [
+            {
+              name: 'system.current_time',
+              description: 'Hora actual',
+              parameters: { type: 'object', properties: {}, additionalProperties: false },
+            },
+          ],
+        },
+        new AbortController().signal,
+      ),
+    );
+
+    expect(chunks).toEqual([
+      { type: 'tool_calls', calls: [{ id: 'ollama_call_0', name: 'system.current_time', arguments: {} }] },
+      { type: 'done', usage: { promptTokens: 20, completionTokens: 5 }, finishReason: 'tool_calls' },
+    ]);
+    const sent = JSON.parse(server.requests[0]!.body) as { options: { num_ctx: number }; tools: unknown[] };
+    expect(sent.options.num_ctx).toBe(16384);
+    expect(sent.tools).toHaveLength(1);
+  });
 });

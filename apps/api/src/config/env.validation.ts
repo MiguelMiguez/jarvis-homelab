@@ -151,6 +151,12 @@ export class EnvironmentVariables {
   @Max(8)
   OLLAMA_MAX_CONCURRENCY: number = 1;
 
+  /** Context window sent to Ollama (tokens). 16k fits 7-9B models in 12 GB VRAM with tools. */
+  @IsInt()
+  @Min(2_048)
+  @Max(65_536)
+  OLLAMA_NUM_CTX: number = 16_384;
+
   // OpenAI-compatible cloud provider (OpenAI, Gemini OpenAI endpoint, ...). Disabled by default.
   @Transform(toOptionalBoolean)
   @IsBoolean()

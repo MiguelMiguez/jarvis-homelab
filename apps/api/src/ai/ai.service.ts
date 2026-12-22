@@ -9,6 +9,7 @@ import {
   type ChatMessage,
   type DataSensitivity,
   type LlmProvider,
+  type LlmToolSpec,
   type ProviderLocality,
   type TokenUsage,
 } from './llm.types.js';
@@ -22,10 +23,17 @@ export interface AiChatInput {
   providerId?: string;
   model?: string;
   messages: ChatMessage[];
+  tools?: LlmToolSpec[];
   sensitivity: DataSensitivity;
   temperature?: number;
   maxOutputTokens?: number;
   signal: AbortSignal;
+  /**
+   * Follow-up call of an agent loop already admitted for the same user message: skips only the
+   * per-user rate limiter (sensitivity, budget and concurrency still apply). Internal use only;
+   * never set it from request input.
+   */
+  continuation?: boolean;
 }
 
 export type AiStreamEvent =
@@ -53,7 +61,7 @@ export class AiService {
   }
 
   async *streamChat(input: AiChatInput): AsyncGenerator<AiStreamEvent> {
-    if (!this.userLimiter.tryConsume(input.userId)) {
+    if (!input.continuation && !this.userLimiter.tryConsume(input.userId)) {
       throw new LlmError('rate_limited', 'Too many AI requests, slow down', true);
     }
     const provider = this.router.select({ providerId: input.providerId, sensitivity: input.sensitivity });
@@ -84,6 +92,7 @@ export class AiService {
         {
           model,
           messages: input.messages,
+          tools: input.tools,
           temperature: input.temperature,
           maxOutputTokens: input.maxOutputTokens,
         },

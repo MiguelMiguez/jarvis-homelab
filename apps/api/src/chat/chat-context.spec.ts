@@ -1,4 +1,12 @@
-import { HISTORY_MAX_CHARS, HISTORY_MAX_MESSAGES, SYSTEM_PROMPT, buildContext, titleFrom } from './chat-context.js';
+import type { PersonalPromptContext } from '../profile/profile.service.js';
+import {
+  HISTORY_MAX_CHARS,
+  HISTORY_MAX_MESSAGES,
+  SYSTEM_PROMPT,
+  buildContext,
+  buildSystemPrompt,
+  titleFrom,
+} from './chat-context.js';
 import { formatSseEvent } from './sse.js';
 
 describe('buildContext', () => {
@@ -56,6 +64,38 @@ describe('buildContext', () => {
 
     expect(context).toHaveLength(HISTORY_MAX_MESSAGES + 2);
     expect(context[1]?.content).toBe('m10');
+  });
+});
+
+describe('buildSystemPrompt', () => {
+  const personal: PersonalPromptContext = {
+    displayName: 'Miguel',
+    timezone: 'America/Argentina/Buenos_Aires',
+    locale: 'es-AR',
+    bio: '',
+    routines: '',
+    preferences: '',
+    memories: [],
+    pendingReminders: [],
+  };
+
+  it('only mentions memories/reminders when personal tools are offered', () => {
+    expect(buildSystemPrompt(undefined, { hasTools: true, hasPersonalTools: true })).toContain('recordatorios');
+    const cloud = buildSystemPrompt(undefined, { hasTools: true, hasPersonalTools: false });
+    expect(cloud).toContain('herramientas');
+    expect(cloud).not.toMatch(/recuerdos|recordatorios/);
+    expect(buildSystemPrompt()).toBe(SYSTEM_PROMPT);
+  });
+
+  it('falls back to the default locale/timezone when a stored profile has invalid ones', () => {
+    for (const broken of [
+      { ...personal, locale: 'x!' },
+      { ...personal, timezone: 'Mars/Olympus' },
+    ]) {
+      const prompt = buildSystemPrompt(broken);
+      expect(prompt).toContain('Usuario: Miguel');
+      expect(prompt).toMatch(/Fecha\/hora local: \S+/);
+    }
   });
 });
 

@@ -83,6 +83,7 @@ export class AppConfigService {
         baseUrl: get('OLLAMA_BASE_URL'),
         defaultModel: get('OLLAMA_DEFAULT_MODEL'),
         maxConcurrency: get('OLLAMA_MAX_CONCURRENCY'),
+        numCtx: get('OLLAMA_NUM_CTX'),
       },
       cloud: get('CLOUD_ENABLED')
         ? {
@@ -122,7 +123,7 @@ export interface AiConfig {
   userRequestsPerMinute: number;
   queueTimeoutMs: number;
   timeouts: StreamTimeouts;
-  ollama: { baseUrl: string; defaultModel: string; maxConcurrency: number };
+  ollama: { baseUrl: string; defaultModel: string; maxConcurrency: number; numCtx: number };
   /** null when CLOUD_ENABLED=false: the cloud provider is not even registered. */
   cloud: CloudProviderConfig | null;
 }

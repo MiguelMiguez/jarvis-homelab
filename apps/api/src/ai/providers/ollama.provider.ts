@@ -14,6 +14,7 @@ export interface OllamaConfig {
   baseUrl: string;
   defaultModel: string;
   maxConcurrency: number;
+  numCtx?: number;
 }
 
 export interface RunningModel {
@@ -25,13 +26,57 @@ export interface RunningModel {
 
 const LIST_MODELS_TIMEOUT_MS = 10_000;
 
+interface OllamaToolCall {
+  id?: string;
+  function?: { name?: string; arguments?: Record<string, unknown> | string };
+}
+
 interface OllamaChatLine {
-  message?: { content?: string };
+  message?: { content?: string; tool_calls?: OllamaToolCall[] };
   done?: boolean;
   done_reason?: string;
   prompt_eval_count?: number;
   eval_count?: number;
   error?: string;
+}
+
+function toOllamaMessages(messages: ChatRequest['messages']): Record<string, unknown>[] {
+  return messages.map((m) => {
+    if (m.role === 'tool') {
+      return { role: 'tool', tool_name: m.name, content: m.content };
+    }
+    if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
+      return {
+        role: 'assistant',
+        content: m.content,
+        tool_calls: m.toolCalls.map((c) => ({
+          function: { name: c.name, arguments: c.arguments },
+        })),
+      };
+    }
+    return { role: m.role, content: m.content };
+  });
+}
+
+function parseOllamaToolCalls(raw: OllamaToolCall[], offset: number): { id: string; name: string; arguments: Record<string, unknown> }[] {
+  const calls: { id: string; name: string; arguments: Record<string, unknown> }[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const fn = raw[i]?.function;
+    if (!fn?.name) continue;
+    let args: Record<string, unknown> = {};
+    if (typeof fn.arguments === 'string') {
+      try {
+        const parsed: unknown = JSON.parse(fn.arguments);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) args = parsed as Record<string, unknown>;
+      } catch {
+        args = {};
+      }
+    } else if (fn.arguments && typeof fn.arguments === 'object' && !Array.isArray(fn.arguments)) {
+      args = fn.arguments;
+    }
+    calls.push({ id: raw[i]?.id ?? `ollama_call_${offset + i}`, name: fn.name, arguments: args });
+  }
+  return calls;
 }
 
 /** Local Ollama (GPU) via its native streaming API (NDJSON on POST /api/chat). */
@@ -85,15 +130,25 @@ export class OllamaProvider implements LlmProvider {
   }
 
   private async *stream(request: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatChunk> {
+    const tools =
+      request.tools && request.tools.length > 0
+        ? request.tools.map((t) => ({
+            type: 'function',
+            function: { name: t.name, description: t.description, parameters: t.parameters },
+          }))
+        : undefined;
+
     const res = await this.request(
       '/api/chat',
       {
         method: 'POST',
         body: JSON.stringify({
           model: request.model,
-          messages: request.messages,
+          messages: toOllamaMessages(request.messages),
           stream: true,
+          ...(tools && { tools }),
           options: {
+            ...(this.config.numCtx !== undefined && { num_ctx: this.config.numCtx }),
             ...(request.temperature !== undefined && { temperature: request.temperature }),
             ...(request.maxOutputTokens !== undefined && { num_predict: request.maxOutputTokens }),
           },
@@ -102,6 +157,8 @@ export class OllamaProvider implements LlmProvider {
       signal,
     );
 
+    let callCounter = 0;
+    let sawToolCalls = false;
     for await (const line of readLines(res.body as unknown as AsyncIterable<Uint8Array>)) {
       if (line.trim() === '') continue;
       let data: OllamaChatLine;
@@ -112,11 +169,19 @@ export class OllamaProvider implements LlmProvider {
       }
       if (data.error) throw new LlmError('provider_error', `Ollama: ${excerpt(data.error)}`, true);
       if (data.message?.content) yield { type: 'delta', text: data.message.content };
+      if (data.message?.tool_calls && data.message.tool_calls.length > 0) {
+        const calls = parseOllamaToolCalls(data.message.tool_calls, callCounter);
+        callCounter += calls.length;
+        if (calls.length > 0) {
+          sawToolCalls = true;
+          yield { type: 'tool_calls', calls };
+        }
+      }
       if (data.done) {
         yield {
           type: 'done',
           usage: { promptTokens: data.prompt_eval_count ?? 0, completionTokens: data.eval_count ?? 0 },
-          finishReason: toFinishReason(data.done_reason),
+          finishReason: sawToolCalls ? 'tool_calls' : toFinishReason(data.done_reason),
         };
         return;
       }
