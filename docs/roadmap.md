@@ -14,6 +14,7 @@
 > | Host base + Ansible (`base/ssh/firewall/tailscale/docker/nvidia/caddy/storage/backup`) | 1–2 | Aplicado en `jarvis`; backups restic + restauración validados |
 > | Stack `ai` (`ollama`, `qwen2.5:7b` 60 tok/s) | 3 | Desplegado en GPU; pendiente comparar modelo ~9B con tools y 16k ctx |
 > | `apps/api` + `apps/web` (chat, ciclo agente, perfil/memoria, recordatorios, tools L0/L1) | 4–5 | Implementado y testeado en dev; pendiente desplegar actualización en `jarvis` |
+> | Wave 2 en `apps/api`: `web.search` + SearXNG ([ADR-0024](./decisions/0024-local-web-search-searxng.md)), herramientas `home.*` (allowlist por dominio/servicio; scripts solo L2 con aprobación), voz por Wyoming (`/voice/*`), ntfy (`notify.send` solo admin) y jobs de automatización (recordatorios persistidos, alertas, resumen matutino) | 6–7 | Implementado y testeado en dev (unit/e2e, servicios simulados); **pendiente de despliegue y verificación** contra HA, whisper/piper, ntfy y SearXNG reales. Notificaciones solo para admins (tópico ntfy único) |
 > | Stacks `home`, `ai` (`voice`), `notify`, `media`, `cameras` | 6–10 | Pendientes de despliegue en el host real con `/srv/*` |
 
 ## Resumen
@@ -66,11 +67,16 @@
 ## Fase 6 — Home Assistant + voz
 - Stack `home`; stack `ai` con Wyoming whisper/piper; HA Assist configurado.
 - Módulos `home` (tools L0/L1 con allowlist de dominios) y `voice` (push-to-talk).
+- Estado: herramientas `home.*` y `VoiceModule` implementados en dev (Wave 2), pendientes de
+  despliegue y de verificar con Home Assistant y whisper/piper reales.
 - **Salida:** "apagá la luz X" por voz desde el navegador funciona y queda auditado.
 
 ## Fase 7 — Panel homelab, notificaciones y jobs
 - `docker-socket-proxy` RO, módulos `homelab`, `storage`, `notification`, `automation`.
 - Jobs: estado de backups, SMART semanal, espacio en disco, "reboot required", contenedores unhealthy.
+- Estado: cliente ntfy, `notify.send` y `AutomationModule` (recordatorios vencidos, alertas de
+  salud, resumen matutino) implementados en dev (Wave 2), pendientes de despliegue. Tópicos ntfy
+  por usuario: pendiente (hoy solo se notifica a admins).
 - **Salida:** dashboard de estado y alertas ntfy ante condiciones simuladas no destructivas.
 
 ## Fase 8 — Acciones administrativas controladas

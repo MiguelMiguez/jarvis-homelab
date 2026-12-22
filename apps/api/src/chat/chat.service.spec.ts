@@ -2,6 +2,8 @@ import { vi } from 'vitest';
 import type { AiChatInput, AiStreamEvent } from '../ai/ai.service.js';
 import type { LlmProvider } from '../ai/llm.types.js';
 import type { AuthenticatedUser } from '../auth/auth.constants.js';
+import { HomeAssistantClient } from '../integrations/home-assistant/ha.client.js';
+import { HOME_TOOLS } from '../tools/builtin/home-tools.js';
 import { ToolError } from '../tools/tool-error.js';
 import { NoArguments, NO_PARAMETERS, type ToolDefinition } from '../tools/tool.types.js';
 import { ChatService, MAX_TOOL_MESSAGE_CHARS, TOOL_MESSAGE_TRUNCATION_MARKER, type ReplyEvent } from './chat.service.js';
@@ -28,7 +30,7 @@ function fakeProvider(locality: 'local' | 'cloud', id = locality === 'local' ? '
   };
 }
 
-function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][]) {
+function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][], extraTools: ToolDefinition[] = []) {
   const provider = fakeProvider(locality);
   let callIndex = 0;
   const capturedInputs: AiChatInput[] = [];
@@ -119,7 +121,7 @@ function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][]) {
   ];
 
   const registry = {
-    availableTo: vi.fn(() => fakeTools),
+    availableTo: vi.fn(() => [...fakeTools, ...extraTools]),
   };
 
   const profile = {
@@ -340,5 +342,27 @@ describe('ChatService agent tool-calling loop', () => {
     // The prompt only advertises the tools actually offered.
     expect(capturedInputs[0]?.messages[0]?.content).toContain('herramientas');
     expect(capturedInputs[0]?.messages[0]?.content).not.toMatch(/recuerdos|recordatorios|fecha\/hora/);
+  });
+
+  it('offers every home.* tool to local providers only (home state is personal data)', async () => {
+    const ha = new HomeAssistantClient({ homeAssistant: null } as never);
+    const homeTools: ToolDefinition[] = HOME_TOOLS.map((Tool) => new Tool(ha) as unknown as ToolDefinition);
+    expect(homeTools.length).toBeGreaterThan(0);
+    expect(homeTools.every((t) => t.id.startsWith('home.') && t.personal === true)).toBe(true);
+
+    const stream: AiStreamEvent[] = [
+      { type: 'start', provider: 'x', model: 'm', locality: 'cloud' },
+      { type: 'delta', text: 'ok' },
+      { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'stop' },
+    ];
+    const cloud = makeDeps('cloud', [stream], homeTools);
+    await collect((await cloud.service.startReply(USER, CONV_ID, { content: 'Hola', provider: 'openai' }, new AbortController().signal)).events);
+    const cloudNames = cloud.capturedInputs[0]?.tools?.map((t) => t.name) ?? [];
+    expect(cloudNames.some((n) => n.startsWith('home.'))).toBe(false);
+
+    const local = makeDeps('local', [stream], homeTools);
+    await collect((await local.service.startReply(USER, CONV_ID, { content: 'Hola' }, new AbortController().signal)).events);
+    const localNames = local.capturedInputs[0]?.tools?.map((t) => t.name) ?? [];
+    expect(localNames).toEqual(expect.arrayContaining(homeTools.map((t) => t.id)));
   });
 });

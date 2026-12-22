@@ -265,6 +265,10 @@ export class ProfileService {
         : nextStatus === 'pending'
           ? null
           : existing.completedAt;
+    // A rescheduled or reopened reminder must be notified again when it becomes due.
+    const resetNotification =
+      (dueAt !== undefined && dueAt.getTime() !== existing.dueAt.getTime()) ||
+      (nextStatus === 'pending' && existing.status !== 'pending');
 
     const updated = await this.prisma.reminder.update({
       where: { id },
@@ -273,6 +277,7 @@ export class ProfileService {
         ...(dto.notes !== undefined && { notes: dto.notes.trim() || null }),
         ...(dueAt !== undefined && { dueAt }),
         ...(dto.status !== undefined && { status: dto.status, completedAt }),
+        ...(resetNotification && { notifiedAt: null }),
       },
     });
     await this.audit.record({

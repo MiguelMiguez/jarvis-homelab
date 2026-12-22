@@ -212,6 +212,61 @@ export class EnvironmentVariables {
    */
   @Matches(/^(\/(?!\.\.?(\/|$))[^/]+)+$/, { message: 'BACKUP_STATUS_PATH must be an absolute file path without . or .. segments' })
   BACKUP_STATUS_PATH: string = '/var/lib/jarvis/backup-status.json';
+
+  // --- Local private web search (SearXNG, ADR-0024) ---
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
+  SEARXNG_BASE_URL?: string;
+
+  // --- Home Assistant (Phase 6, ADR-0009, ADR-0018) ---
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
+  HA_BASE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  HA_TOKEN?: string;
+
+  // --- Notifications (ntfy, Phase 7, ADR-0012) ---
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
+  NTFY_BASE_URL?: string;
+
+  @Matches(/^[a-zA-Z0-9_-]{1,64}$/)
+  NTFY_TOPIC: string = 'jarvis';
+
+  @IsOptional()
+  @IsString()
+  NTFY_TOKEN?: string;
+
+  // --- Voice pipeline (Wyoming TCP, Phase 6, ADR-0008) ---
+  @IsOptional()
+  @IsString()
+  WYOMING_STT_HOST?: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  WYOMING_STT_PORT: number = 10300;
+
+  @IsOptional()
+  @IsString()
+  WYOMING_TTS_HOST?: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  WYOMING_TTS_PORT: number = 10200;
+
+  // --- Proactive automation jobs (Phase 7) ---
+  @Transform(toOptionalBoolean)
+  @IsBoolean()
+  AUTOMATION_ENABLED: boolean = true;
+
+  @IsInt()
+  @Min(0)
+  @Max(23)
+  MORNING_BRIEFING_HOUR: number = 8;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

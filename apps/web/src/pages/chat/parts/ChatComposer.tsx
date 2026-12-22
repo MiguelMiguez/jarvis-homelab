@@ -1,20 +1,16 @@
-import { Mic, SlidersHorizontal } from 'lucide-react';
-import { useId } from 'react';
-import { Button } from '../../../components/Button';
-import { Composer } from '../../../components/Composer';
-import { FormField } from '../../../components/FormField';
-import { IconButton } from '../../../components/IconButton';
-import { SegmentedControl } from '../../../components/SegmentedControl';
-import { Select } from '../../../components/Select';
+import { Composer, type ComposerSetting } from '../../../components/Composer';
+import type { SegmentedOption } from '../../../components/SegmentedControl';
 import type { ModelOption } from '../../../hooks/chat/useChatModels';
-import { useDisclosure } from '../../../hooks/useDisclosure';
-import { MESSAGE_MAX_CHARS, type ConversationSensitivity, type VoiceController } from '../../../interfaces';
-import { cx } from '../../../utils/classNames';
+import { MESSAGE_MAX_CHARS, type ConversationSensitivity } from '../../../interfaces';
+import { voiceInputAction, type VoiceInputState } from './voiceActions';
 
-const SENSITIVITY_OPTIONS = [
+const SENSITIVITY_OPTIONS: readonly SegmentedOption<ConversationSensitivity>[] = [
   { value: 'standard', label: 'Estándar' },
   { value: 'sensitive', label: 'Sensible (solo local)' },
-] as const;
+];
+
+const isSensitivity = (value: string): value is ConversationSensitivity =>
+  SENSITIVITY_OPTIONS.some((option) => option.value === value);
 
 interface ChatComposerProps {
   draft: string;
@@ -33,7 +29,9 @@ interface ChatComposerProps {
   /** Only for a conversation that does not exist yet (sensitivity is set at creation). */
   newSensitivity?: ConversationSensitivity;
   onNewSensitivityChange?: (value: ConversationSensitivity) => void;
-  voice: VoiceController;
+  voice: VoiceInputState;
+  /** Mic button: starts recording, or stops it and dictates the transcript into the draft. */
+  onVoiceToggle: () => void;
 }
 
 /** Short summary on the collapsed options toggle (small screens): "ollama · qwen2.5:7b". */
@@ -58,9 +56,41 @@ export const ChatComposer = ({
   newSensitivity,
   onNewSensitivityChange,
   voice,
+  onVoiceToggle,
 }: ChatComposerProps) => {
-  const options = useDisclosure(false);
-  const optionsId = useId();
+  const settings: ComposerSetting[] = [
+    {
+      kind: 'select',
+      id: 'provider',
+      label: 'Proveedor',
+      options: providerOptions,
+      value: provider,
+      disabled: busy,
+      onChange: onProviderChange,
+    },
+    {
+      kind: 'select',
+      id: 'model',
+      label: 'Modelo',
+      hint: modelsLoading ? 'Cargando modelos…' : undefined,
+      options: modelOptions,
+      value: model,
+      disabled: busy,
+      onChange: onModelChange,
+    },
+  ];
+  if (newSensitivity && onNewSensitivityChange) {
+    settings.unshift({
+      kind: 'segmented',
+      id: 'sensitivity',
+      label: 'Sensibilidad de la nueva conversación',
+      options: SENSITIVITY_OPTIONS,
+      value: newSensitivity,
+      onChange: (value) => {
+        if (isSensitivity(value)) onNewSensitivityChange(value);
+      },
+    });
+  }
 
   return (
     <Composer
@@ -73,68 +103,8 @@ export const ChatComposer = ({
       busy={busy}
       disabled={disabled}
       maxLength={MESSAGE_MAX_CHARS}
-      leading={
-        <IconButton
-          icon={Mic}
-          label={voice.supported ? 'Grabar mensaje de voz' : `Entrada de voz: ${voice.unavailableReason ?? 'no disponible'}`}
-          aria-disabled={!voice.supported}
-          onClick={voice.supported ? () => void voice.startRecording() : undefined}
-        />
-      }
-      footer={
-        <>
-          {/* Visible only below --breakpoint-md (token): the options start collapsed there. */}
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={SlidersHorizontal}
-            truncate
-            className="chat-page__options-toggle"
-            aria-expanded={options.open}
-            aria-controls={optionsId}
-            onClick={options.toggle}
-          >
-            <span className="sr-only">Opciones del mensaje: </span>
-            {optionsSummary(provider, model)}
-          </Button>
-          <div id={optionsId} className={cx('chat-page__options', options.open && 'chat-page__options--open')}>
-            {newSensitivity && onNewSensitivityChange && (
-              <SegmentedControl
-                legend="Sensibilidad de la nueva conversación"
-                showLegend
-                size="sm"
-                options={SENSITIVITY_OPTIONS}
-                value={newSensitivity}
-                onChange={onNewSensitivityChange}
-              />
-            )}
-            <FormField label="Proveedor" className="chat-page__select">
-              {(control) => (
-                <Select
-                  {...control}
-                  size="sm"
-                  options={providerOptions}
-                  value={provider}
-                  disabled={busy}
-                  onChange={(event) => onProviderChange(event.target.value)}
-                />
-              )}
-            </FormField>
-            <FormField label="Modelo" className="chat-page__select" hint={modelsLoading ? 'Cargando modelos…' : undefined}>
-              {(control) => (
-                <Select
-                  {...control}
-                  size="sm"
-                  options={modelOptions}
-                  value={model}
-                  disabled={busy}
-                  onChange={(event) => onModelChange(event.target.value)}
-                />
-              )}
-            </FormField>
-          </div>
-        </>
-      }
+      leadingActions={[voiceInputAction(voice, onVoiceToggle, disabled)]}
+      settings={{ fields: settings, summary: optionsSummary(provider, model), toggleLabel: 'Opciones del mensaje' }}
     />
   );
 };

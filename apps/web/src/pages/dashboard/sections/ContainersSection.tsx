@@ -31,13 +31,14 @@ const COLUMNS: TableColumn<ContainerSummary>[] = [
       return <StatusBadge size="sm" label={badge.label} variant={badge.variant} />;
     },
   },
-  { field: 'status', headerName: 'Detalle', flex: 1, minWidth: 160, ellipsis: true },
+  { field: 'status', headerName: 'Detalle', flex: 1, minWidth: 160, ellipsis: true, hideBelow: 'sm' },
   {
     field: 'project',
     headerName: 'Proyecto / servicio',
     flex: 1,
     minWidth: 160,
     ellipsis: true,
+    hideBelow: 'sm',
     valueGetter: (row) => [row.project, row.service].filter(Boolean).join(' / ') || '—',
   },
 ];

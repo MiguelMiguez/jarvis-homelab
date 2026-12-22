@@ -97,6 +97,7 @@ services:
       TRUST_PROXY: "loopback, uniquelocal"
       OLLAMA_BASE_URL: http://ollama:11434
       OLLAMA_DEFAULT_MODEL: ${OLLAMA_DEFAULT_MODEL:-qwen2.5:7b}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-16384}
       # Cloud LLM (ADR-0007): disabled unless explicitly enabled; key only in .env (0600).
       CLOUD_ENABLED: ${CLOUD_ENABLED:-false}
       CLOUD_PROVIDER_ID: ${CLOUD_PROVIDER_ID:-openai}
@@ -106,12 +107,21 @@ services:
       CLOUD_INPUT_USD_PER_MTOK: ${CLOUD_INPUT_USD_PER_MTOK:-0}
       CLOUD_OUTPUT_USD_PER_MTOK: ${CLOUD_OUTPUT_USD_PER_MTOK:-0}
       CLOUD_MONTHLY_BUDGET_USD: ${CLOUD_MONTHLY_BUDGET_USD:-5}
-      WHISPER_URL: tcp://whisper:10300
-      PIPER_URL: tcp://piper:10200
+      # Local private web search (ADR-0024). Opt-in: searxng runs under the optional "search"
+      # profile of the ai stack. Set to http://searxng:8080 once that profile is up.
+      SEARXNG_BASE_URL: ${SEARXNG_BASE_URL:-}
+      # Wyoming voice (ai stack, profile "voice"): reached by service name over jarvis-ai.
+      WYOMING_STT_HOST: ${WYOMING_STT_HOST:-whisper}
+      WYOMING_STT_PORT: ${WYOMING_STT_PORT:-10300}
+      WYOMING_TTS_HOST: ${WYOMING_TTS_HOST:-piper}
+      WYOMING_TTS_PORT: ${WYOMING_TTS_PORT:-10200}
       NTFY_BASE_URL: http://ntfy:8080
+      NTFY_TOPIC: ${NTFY_TOPIC:-jarvis}
       NTFY_TOKEN: ${NTFY_TOKEN:-}
       HA_BASE_URL: http://host.docker.internal:8123
       HA_TOKEN: ${HA_TOKEN:-}
+      AUTOMATION_ENABLED: ${AUTOMATION_ENABLED:-true}
+      MORNING_BRIEFING_HOUR: ${MORNING_BRIEFING_HOUR:-8}
       DOCKER_PROXY_URL: http://docker-socket-proxy:2375
       # Written by the host after each successful restic run (Ansible role "backup").
       BACKUP_STATUS_PATH: /var/lib/jarvis/backup-status.json
