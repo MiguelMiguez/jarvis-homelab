@@ -35,6 +35,17 @@ function pendingStatusText(pending: PendingReply): string | undefined {
   switch (pending.status) {
     case 'connecting':
       return 'Pensando…';
+    case 'streaming': {
+      const activity = pending.toolActivity;
+      if (!activity || activity.length === 0) return undefined;
+      const latest = activity[activity.length - 1]!;
+      if (latest.status === 'running') return `Ejecutando herramienta: ${latest.toolId}…`;
+      if (latest.status === 'pending_approval') {
+        return `Herramienta ${latest.toolId} pendiente de aprobación humana (ver Aprobaciones).`;
+      }
+      if (latest.status === 'failed') return `Error en herramienta ${latest.toolId}: ${latest.message ?? 'falló'}`;
+      return `Herramientas usadas: ${activity.map((a) => a.toolId).join(', ')}`;
+    }
     case 'error':
       return `${pending.error ?? 'Error al generar la respuesta.'}${pending.content ? ' La respuesta parcial no se guardó.' : ''}`;
     case 'cancelled':

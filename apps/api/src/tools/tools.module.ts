@@ -1,6 +1,17 @@
 import { Module } from '@nestjs/common';
 import { AIProviderModule } from '../ai/ai.module.js';
+import { ProfileModule } from '../profile/profile.module.js';
 import { SystemModule } from '../system/system.module.js';
+import {
+  CurrentTimeTool,
+  MemoryForgetTool,
+  MemoryRecallTool,
+  MemoryRememberTool,
+  PERSONAL_TOOLS,
+  ReminderCompleteTool,
+  ReminderCreateTool,
+  ReminderListTool,
+} from './builtin/personal-tools.js';
 import { ApiHealthTool, BUILTIN_TOOLS, HomelabStatusTool, ListAiProvidersTool, MyAiUsageTool } from './builtin/read-tools.js';
 import { ToolRegistry } from './tool-registry.js';
 import { TOOL_DEFINITIONS, type ToolDefinition } from './tool.types.js';
@@ -13,13 +24,26 @@ import { ToolsService } from './tools.service.js';
  * catalog, never through a shell or the Docker socket.
  */
 @Module({
-  imports: [AIProviderModule, SystemModule],
+  imports: [AIProviderModule, SystemModule, ProfileModule],
   controllers: [ToolsController],
   providers: [
     ...BUILTIN_TOOLS,
+    ...PERSONAL_TOOLS,
     {
       provide: TOOL_DEFINITIONS,
-      inject: [ApiHealthTool, ListAiProvidersTool, MyAiUsageTool, HomelabStatusTool],
+      inject: [
+        ApiHealthTool,
+        ListAiProvidersTool,
+        MyAiUsageTool,
+        HomelabStatusTool,
+        CurrentTimeTool,
+        MemoryRecallTool,
+        MemoryRememberTool,
+        MemoryForgetTool,
+        ReminderListTool,
+        ReminderCreateTool,
+        ReminderCompleteTool,
+      ],
       useFactory: (...tools: ToolDefinition[]): ToolDefinition[] => tools,
     },
     ToolRegistry,

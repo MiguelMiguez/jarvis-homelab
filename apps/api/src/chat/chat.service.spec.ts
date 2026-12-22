@@ -1,0 +1,268 @@
+import { vi } from 'vitest';
+import type { AiChatInput, AiStreamEvent } from '../ai/ai.service.js';
+import type { LlmProvider } from '../ai/llm.types.js';
+import type { AuthenticatedUser } from '../auth/auth.constants.js';
+import { ToolError } from '../tools/tool-error.js';
+import { NoArguments, NO_PARAMETERS, type ToolDefinition } from '../tools/tool.types.js';
+import { ChatService, type ReplyEvent } from './chat.service.js';
+
+const USER: AuthenticatedUser = {
+  id: '01950000-0000-7000-8000-000000000001',
+  username: 'miguel',
+  displayName: 'Miguel',
+  role: 'admin',
+};
+
+const CONV_ID = '01950000-0000-7000-8000-000000000010';
+
+function fakeProvider(locality: 'local' | 'cloud', id = locality === 'local' ? 'ollama' : 'openai'): LlmProvider {
+  return {
+    id,
+    locality,
+    capabilities: { streaming: true, tools: true, vision: false },
+    defaultModel: 'test-model',
+    maxConcurrency: 1,
+    chat: () => (async function* () {})(),
+    listModels: async () => [],
+    cost: () => 0,
+  };
+}
+
+function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][]) {
+  const provider = fakeProvider(locality);
+  let callIndex = 0;
+  const capturedInputs: AiChatInput[] = [];
+
+  const ai = {
+    streamChat: vi.fn((input: AiChatInput) => {
+      capturedInputs.push({ ...input, messages: [...input.messages] });
+      const events = streams[callIndex++] ?? [];
+      return (async function* () {
+        for (const e of events) yield e;
+      })();
+    }),
+  };
+
+  const router = {
+    select: vi.fn(() => provider),
+  };
+
+  const conversationRow = {
+    id: CONV_ID,
+    userId: USER.id,
+    title: 'Test',
+    sensitivity: 'standard' as const,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    archivedAt: null,
+  };
+
+  const prisma = {
+    conversation: {
+      findFirst: vi.fn(async () => conversationRow),
+      update: vi.fn(async () => conversationRow),
+    },
+    message: {
+      findMany: vi.fn(async () => []),
+      create: vi.fn(async ({ data }: { data: { role: string; content: string } }) => ({
+        id: '01950000-0000-7000-8000-000000000099',
+        conversationId: CONV_ID,
+        role: data.role,
+        content: data.content,
+        provider: provider.id,
+        model: 'test-model',
+        promptTokens: 10,
+        completionTokens: 5,
+        createdAt: new Date(),
+      })),
+    },
+    $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
+  };
+
+  const tools = {
+    invoke: vi.fn(),
+  };
+
+  const fakeTools: ToolDefinition[] = [
+    {
+      id: 'system.current_time',
+      description: 'Hora actual',
+      category: 'read',
+      riskLevel: 'L0',
+      requiredRoles: ['admin', 'member'],
+      parameters: NO_PARAMETERS,
+      argsType: NoArguments,
+      execute: async () => ({ isoUtc: '2026-12-22T15:00:00Z' }),
+    },
+    {
+      id: 'memory.remember',
+      description: 'Guardar recuerdo',
+      category: 'write',
+      riskLevel: 'L1',
+      requiredRoles: ['admin', 'member'],
+      parameters: NO_PARAMETERS,
+      argsType: NoArguments,
+      execute: async () => ({}),
+    },
+  ];
+
+  const registry = {
+    availableTo: vi.fn(() => fakeTools),
+  };
+
+  const profile = {
+    getPromptContext: vi.fn(async () => ({
+      displayName: 'Miguel',
+      timezone: 'America/Argentina/Buenos_Aires',
+      locale: 'es-AR',
+      bio: 'Ingeniero y dueño del homelab',
+      routines: 'Trabaja de 9 a 18',
+      preferences: 'Respuestas breves',
+      memories: [{ id: 'm1', category: 'fact' as const, content: 'Le gusta el café' }],
+      pendingReminders: [],
+    })),
+  };
+
+  const service = new ChatService(
+    prisma as never,
+    ai as never,
+    router as never,
+    tools as never,
+    registry as never,
+    profile as never,
+  );
+
+  return { service, ai, tools, profile, prisma, capturedInputs };
+}
+
+async function collect(events: AsyncGenerator<ReplyEvent>): Promise<ReplyEvent[]> {
+  const out: ReplyEvent[] = [];
+  for await (const e of events) out.push(e);
+  return out;
+}
+
+describe('ChatService agent tool-calling loop', () => {
+  it('executes LLM tool calls via ToolsService (source=llm) and feeds results back', async () => {
+    const { service, tools, capturedInputs } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'tool_calls', calls: [{ id: 'c1', name: 'system.current_time', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 20, completionTokens: 5 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'delta', text: 'Son las 12:00.' },
+        { type: 'done', usage: { promptTokens: 35, completionTokens: 8 }, finishReason: 'stop' },
+      ],
+    ]);
+
+    tools.invoke.mockResolvedValueOnce({
+      invocationId: 'inv-1',
+      toolId: 'system.current_time',
+      status: 'succeeded',
+      result: { localFormatted: '12:00' },
+    });
+
+    const reply = await service.startReply(USER, CONV_ID, { content: '¿Qué hora es?' }, new AbortController().signal);
+    const events = await collect(reply.events);
+
+    expect(tools.invoke).toHaveBeenCalledWith({
+      toolId: 'system.current_time',
+      rawArguments: {},
+      user: USER,
+      source: 'llm',
+      conversationId: CONV_ID,
+    });
+    expect(events.map((e) => e.type)).toEqual(['tool_call', 'tool_result', 'delta', 'done']);
+    expect(events[1]).toMatchObject({ type: 'tool_result', status: 'succeeded', invocationId: 'inv-1' });
+    expect(events[3]).toMatchObject({
+      type: 'done',
+      usage: { promptTokens: 55, completionTokens: 13 },
+    });
+    // Second LLM call received the tool result message
+    expect(capturedInputs[1]?.messages.some((m) => m.role === 'tool' && m.content.includes('12:00'))).toBe(true);
+    // Local provider received personal profile context in system prompt
+    expect(capturedInputs[0]?.messages[0]?.content).toContain('Ingeniero y dueño del homelab');
+  });
+
+  it('surfaces L2 pending_approval without executing the action', async () => {
+    const { service, tools } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'tool_calls', calls: [{ id: 'c1', name: 'host.restart', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 10, completionTokens: 5 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'delta', text: 'Necesito tu aprobación en Aprobaciones.' },
+        { type: 'done', usage: { promptTokens: 20, completionTokens: 10 }, finishReason: 'stop' },
+      ],
+    ]);
+
+    tools.invoke.mockResolvedValueOnce({
+      invocationId: 'inv-2',
+      toolId: 'host.restart',
+      status: 'pending_approval',
+      approvalId: 'apr-1',
+      expiresAt: '2026-12-22T16:10:00Z',
+    });
+
+    const reply = await service.startReply(USER, CONV_ID, { content: 'Reiniciá ollama' }, new AbortController().signal);
+    const events = await collect(reply.events);
+
+    expect(events[1]).toMatchObject({
+      type: 'tool_result',
+      status: 'pending_approval',
+      approvalId: 'apr-1',
+    });
+  });
+
+  it('recovers gracefully when a tool throws ToolError', async () => {
+    const { service, tools } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'tool_calls', calls: [{ id: 'c1', name: 'unknown.tool', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 10, completionTokens: 5 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'delta', text: 'Esa herramienta no existe.' },
+        { type: 'done', usage: { promptTokens: 15, completionTokens: 6 }, finishReason: 'stop' },
+      ],
+    ]);
+
+    tools.invoke.mockRejectedValueOnce(new ToolError('tool_not_found', 'Unknown tool'));
+
+    const reply = await service.startReply(USER, CONV_ID, { content: 'Hacé algo' }, new AbortController().signal);
+    const events = await collect(reply.events);
+
+    expect(events[1]).toMatchObject({
+      type: 'tool_result',
+      status: 'failed',
+      errorCode: 'tool_not_found',
+    });
+    expect(events[2]).toEqual({ type: 'delta', text: 'Esa herramienta no existe.' });
+  });
+
+  it('never injects personal profile/memories or personal tools when using a cloud provider', async () => {
+    const { service, profile, capturedInputs } = makeDeps('cloud', [
+      [
+        { type: 'start', provider: 'openai', model: 'gpt-4o-mini', locality: 'cloud' },
+        { type: 'delta', text: 'Respuesta cloud.' },
+        { type: 'done', usage: { promptTokens: 10, completionTokens: 5 }, finishReason: 'stop' },
+      ],
+    ]);
+
+    const reply = await service.startReply(
+      USER,
+      CONV_ID,
+      { content: 'Hola', provider: 'openai' },
+      new AbortController().signal,
+    );
+    await collect(reply.events);
+
+    expect(profile.getPromptContext).not.toHaveBeenCalled();
+    expect(capturedInputs[0]?.messages[0]?.content).not.toContain('Ingeniero');
+    expect(capturedInputs[0]?.tools?.map((t) => t.name)).toEqual(['system.current_time']);
+  });
+});

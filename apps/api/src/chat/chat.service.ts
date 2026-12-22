@@ -1,9 +1,22 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { AiService, type AiStreamEvent } from '../ai/ai.service.js';
-import type { TokenUsage, FinishReason, ProviderLocality } from '../ai/llm.types.js';
+import { LlmRouter } from '../ai/llm-router.js';
+import type {
+  ChatMessage,
+  FinishReason,
+  LlmToolSpec,
+  ProviderLocality,
+  TokenUsage,
+  ToolCall,
+} from '../ai/llm.types.js';
 import type { AuthenticatedUser } from '../auth/auth.constants.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Conversation, Message } from '../generated/prisma/client.js';
+import { ProfileService } from '../profile/profile.service.js';
+import { PERSONAL_TOOL_PREFIXES } from '../tools/builtin/personal-tools.js';
+import { ToolError } from '../tools/tool-error.js';
+import { ToolRegistry } from '../tools/tool-registry.js';
+import { ToolsService } from '../tools/tools.service.js';
 import { HISTORY_MAX_MESSAGES, buildContext, titleFrom } from './chat-context.js';
 import type {
   ConversationDetailDto,
@@ -18,9 +31,23 @@ import type {
 
 const DETAIL_MAX_MESSAGES = 200;
 const PLACEHOLDER_TITLE = '';
+/** Maximum LLM ↔ tool round-trips per user message. */
+export const MAX_AGENT_STEPS = 5;
 
 export type ReplyEvent =
   | { type: 'delta'; text: string }
+  | { type: 'tool_call'; callId: string; toolId: string; arguments: Record<string, unknown> }
+  | {
+      type: 'tool_result';
+      callId: string;
+      toolId: string;
+      status: 'succeeded' | 'pending_approval' | 'failed';
+      invocationId?: string;
+      approvalId?: string;
+      expiresAt?: string;
+      errorCode?: string;
+      message?: string;
+    }
   | { type: 'done'; messageId: string; usage: TokenUsage; finishReason: FinishReason };
 
 export interface Reply {
@@ -58,6 +85,10 @@ export function toMessageDto(m: Message): MessageDto {
   };
 }
 
+function isPersonalTool(toolId: string): boolean {
+  return PERSONAL_TOOL_PREFIXES.some((prefix) => toolId.startsWith(prefix));
+}
+
 /**
  * Conversations belong to one user: every query filters by owner and answers 404 otherwise
  * (no existence leak). Messages are never edited or deleted; conversations are archived, not removed.
@@ -70,6 +101,10 @@ export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ai: AiService,
+    private readonly router: LlmRouter,
+    private readonly tools: ToolsService,
+    private readonly registry: ToolRegistry,
+    private readonly profile: ProfileService,
   ) {}
 
   async create(user: AuthenticatedUser, dto: CreateConversationDto): Promise<ConversationDto> {
@@ -143,26 +178,51 @@ export class ChatService {
     }
     this.generating.add(conversationId);
 
-    let stream: AsyncGenerator<AiStreamEvent> | undefined;
+    let activeStream: AsyncGenerator<AiStreamEvent> | undefined;
     try {
-      const history = await this.prisma.message.findMany({
-        where: { conversationId },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        take: HISTORY_MAX_MESSAGES,
-        select: { role: true, content: true },
+      // Select provider upfront so personal context & personal tools are strictly local-only (ADR-0007).
+      const selectedProvider = this.router.select({
+        providerId: dto.provider,
+        sensitivity: conversation.sensitivity,
       });
+      const isLocal = selectedProvider.locality === 'local';
 
-      stream = this.ai.streamChat({
+      const [history, personalContext] = await Promise.all([
+        this.prisma.message.findMany({
+          where: { conversationId },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: HISTORY_MAX_MESSAGES,
+          select: { role: true, content: true },
+        }),
+        isLocal ? this.profile.getPromptContext(user) : Promise.resolve(undefined),
+      ]);
+
+      const toolSpecs: LlmToolSpec[] = selectedProvider.capabilities.tools
+        ? this.registry
+            .availableTo(user.role)
+            .filter((t) => isLocal || !isPersonalTool(t.id))
+            .map((t) => ({ name: t.id, description: t.description, parameters: t.parameters }))
+        : [];
+
+      const workingMessages: ChatMessage[] = buildContext(
+        history.reverse(),
+        dto.content,
+        personalContext,
+        toolSpecs.length > 0,
+      );
+
+      activeStream = this.ai.streamChat({
         userId: user.id,
         conversationId,
         providerId: dto.provider,
         model: dto.model,
         temperature: dto.temperature,
-        messages: buildContext(history.reverse(), dto.content),
+        messages: workingMessages,
+        tools: toolSpecs.length > 0 ? toolSpecs : undefined,
         sensitivity: conversation.sensitivity,
         signal,
       });
-      const first = await stream.next();
+      const first = await activeStream.next();
       if (first.done || first.value.type !== 'start') {
         throw new Error('AI stream did not start with a start event');
       }
@@ -180,60 +240,191 @@ export class ChatService {
       });
 
       const { provider, model, locality } = first.value;
-      const started = stream;
+      const streamRef: { current: AsyncGenerator<AiStreamEvent> | undefined } = { current: activeStream };
       let disposed = false;
       const dispose = async () => {
         if (disposed) return;
         disposed = true;
         this.generating.delete(conversationId);
-        await started.return(undefined);
+        await streamRef.current?.return(undefined);
+        streamRef.current = undefined;
       };
       return {
         userMessage: toMessageDto(userMessage),
         start: { provider, model, locality },
-        events: this.relay(conversationId, stream, provider, model, dispose),
+        events: this.runAgentLoop({
+          user,
+          conversationId,
+          sensitivity: conversation.sensitivity,
+          dto,
+          provider,
+          model,
+          workingMessages,
+          toolSpecs,
+          streamRef,
+          signal,
+          dispose,
+        }),
         dispose,
       };
     } catch (error) {
       this.generating.delete(conversationId);
-      await stream?.return(undefined);
+      await activeStream?.return(undefined);
       throw error;
     }
   }
 
-  /** Forwards deltas, stores the assistant message on completion, always disposes. */
-  private async *relay(
-    conversationId: string,
-    stream: AsyncGenerator<AiStreamEvent>,
-    provider: string,
-    model: string,
-    dispose: () => Promise<void>,
-  ): AsyncGenerator<ReplyEvent> {
-    let text = '';
+  /**
+   * Executes the bounded LLM ↔ tool-calling loop, forwards deltas and tool events over SSE,
+   * stores the final assistant message on completion, and always disposes.
+   */
+  private async *runAgentLoop(ctx: {
+    user: AuthenticatedUser;
+    conversationId: string;
+    sensitivity: Conversation['sensitivity'];
+    dto: SendMessageDto;
+    provider: string;
+    model: string;
+    workingMessages: ChatMessage[];
+    toolSpecs: LlmToolSpec[];
+    streamRef: { current: AsyncGenerator<AiStreamEvent> | undefined };
+    signal: AbortSignal;
+    dispose: () => Promise<void>;
+  }): AsyncGenerator<ReplyEvent> {
+    const totalUsage: TokenUsage = { promptTokens: 0, completionTokens: 0 };
+    let accumulatedText = '';
+    let lastFinishReason: FinishReason = 'stop';
+
     try {
-      for await (const event of stream) {
-        if (event.type === 'delta') {
-          text += event.text;
-          yield event;
-        } else if (event.type === 'done') {
-          // Partial answers (error/cancel) are not stored: only complete replies.
+      for (let step = 0; step < MAX_AGENT_STEPS; step++) {
+        let stream = ctx.streamRef.current;
+        if (!stream) {
+          // On the final step, omit tools so the model must produce a final text answer.
+          const allowTools = step < MAX_AGENT_STEPS - 1 && ctx.toolSpecs.length > 0;
+          stream = this.ai.streamChat({
+            userId: ctx.user.id,
+            conversationId: ctx.conversationId,
+            providerId: ctx.provider,
+            model: ctx.model,
+            temperature: ctx.dto.temperature,
+            messages: ctx.workingMessages,
+            tools: allowTools ? ctx.toolSpecs : undefined,
+            sensitivity: ctx.sensitivity,
+            signal: ctx.signal,
+          });
+          ctx.streamRef.current = stream;
+        }
+
+        let stepText = '';
+        const stepCalls: ToolCall[] = [];
+
+        for await (const event of stream) {
+          if (event.type === 'start') continue;
+          if (event.type === 'delta') {
+            stepText += event.text;
+            accumulatedText += event.text;
+            yield event;
+          } else if (event.type === 'tool_calls') {
+            stepCalls.push(...event.calls);
+          } else if (event.type === 'done') {
+            totalUsage.promptTokens += event.usage.promptTokens;
+            totalUsage.completionTokens += event.usage.completionTokens;
+            lastFinishReason = event.finishReason;
+          }
+        }
+        ctx.streamRef.current = undefined;
+
+        if (stepCalls.length === 0 || step === MAX_AGENT_STEPS - 1) {
           const message = await this.prisma.message.create({
             data: {
-              conversationId,
+              conversationId: ctx.conversationId,
               role: 'assistant',
-              content: text,
-              provider,
-              model,
-              promptTokens: event.usage.promptTokens,
-              completionTokens: event.usage.completionTokens,
+              content: accumulatedText,
+              provider: ctx.provider,
+              model: ctx.model,
+              promptTokens: totalUsage.promptTokens,
+              completionTokens: totalUsage.completionTokens,
             },
           });
-          await this.prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
-          yield { type: 'done', messageId: message.id, usage: event.usage, finishReason: event.finishReason };
+          await this.prisma.conversation.update({
+            where: { id: ctx.conversationId },
+            data: { updatedAt: new Date() },
+          });
+          yield { type: 'done', messageId: message.id, usage: totalUsage, finishReason: lastFinishReason };
+          return;
+        }
+
+        // Record the model's tool calls and execute each through ToolsService (validated + audited).
+        ctx.workingMessages.push({ role: 'assistant', content: stepText, toolCalls: stepCalls });
+
+        for (const call of stepCalls) {
+          yield { type: 'tool_call', callId: call.id, toolId: call.name, arguments: call.arguments };
+          try {
+            const outcome = await this.tools.invoke({
+              toolId: call.name,
+              rawArguments: call.arguments,
+              user: ctx.user,
+              source: 'llm',
+              conversationId: ctx.conversationId,
+            });
+            if (outcome.status === 'succeeded') {
+              yield {
+                type: 'tool_result',
+                callId: call.id,
+                toolId: call.name,
+                status: 'succeeded',
+                invocationId: outcome.invocationId,
+              };
+              ctx.workingMessages.push({
+                role: 'tool',
+                toolCallId: call.id,
+                name: call.name,
+                content: JSON.stringify(outcome.result),
+              });
+            } else {
+              yield {
+                type: 'tool_result',
+                callId: call.id,
+                toolId: call.name,
+                status: 'pending_approval',
+                invocationId: outcome.invocationId,
+                approvalId: outcome.approvalId,
+                expiresAt: outcome.expiresAt,
+              };
+              ctx.workingMessages.push({
+                role: 'tool',
+                toolCallId: call.id,
+                name: call.name,
+                content: JSON.stringify({
+                  status: 'pending_approval',
+                  approvalId: outcome.approvalId,
+                  expiresAt: outcome.expiresAt,
+                  note: 'Esta acción requiere aprobación humana del administrador en la pantalla de Aprobaciones.',
+                }),
+              });
+            }
+          } catch (error) {
+            const errorCode = error instanceof ToolError ? error.code : 'execution_failed';
+            const message = error instanceof ToolError ? error.message : 'Tool execution failed';
+            yield {
+              type: 'tool_result',
+              callId: call.id,
+              toolId: call.name,
+              status: 'failed',
+              errorCode,
+              message,
+            };
+            ctx.workingMessages.push({
+              role: 'tool',
+              toolCallId: call.id,
+              name: call.name,
+              content: JSON.stringify({ error: errorCode, message }),
+            });
+          }
         }
       }
     } finally {
-      await dispose();
+      await ctx.dispose();
     }
   }
 

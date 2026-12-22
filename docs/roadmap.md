@@ -1,21 +1,20 @@
 # Roadmap
 
-> Estado actual: **Fase 0 no iniciada**. Existen la documentación de diseño, los ADR,
-> `infra/ansible` (validado solo de forma estática) e `infra/compose` (validado de forma estática
-> y con pruebas de arranque en desarrollo; ver [VALIDATION.md](../infra/compose/VALIDATION.md)).
-> Nada fue aplicado al servidor. `apps/api` está en desarrollo (ver tabla siguiente).
-> Cada fase tiene criterios de salida; no se avanza sin cumplirlos.
+> Estado actual (2026-12-22): **Fases 1, 2 (parcial), 3 y 4 base desplegadas en `jarvis`**
+> (ver [VALIDATION.md §4](../infra/compose/VALIDATION.md) y [llm-phase3.md](./benchmarks/llm-phase3.md)).
+> Quedan pendientes verificaciones de Fase 0 (**memtest86+** prioritario, SMART detallado y
+> estrés térmico). `apps/api` y `apps/web` ya incluyen ciclo agente con tool calling, perfil,
+> memoria personal y recordatorios (pendientes de desplegar en el servidor).
 >
-> Trabajo adelantado respecto de su fase (pendiente de verificar en el servidor real):
+> Estado por entregable:
 >
-> | Entregable | Fase | Pendiente |
+> | Entregable | Fase | Estado / Pendiente |
 > |---|---|---|
-> | Roles Ansible base/ssh/firewall/tailscale/docker/nvidia/monitoring | 1 | Aplicar al host; rol `caddy` aún no existe |
-> | Rol `storage` (verificación de montajes) | 2 | Aplicar al host; rol `backup` (restic) aún no existe |
-> | Stack `ai` (Ollama, Wyoming whisper/piper) | 3, 6 | Acceso a GPU, benchmark real |
-> | Stack `core` (PostgreSQL, `api`, docker-socket-proxy) | 4, 7 | Imagen `jarvis/api` (Fase 4) |
-> | Stacks `home`, `notify`, `media`, `cameras` | 6, 7, 9, 10 | Arranque en el host real con `/srv/*` |
-> | `apps/api` (NestJS + Prisma, [ADR-0023](./decisions/0023-orm-prisma.md)): MVP backend (incrementos 1–9) e imagen Docker (`jarvis/api` + `jarvis/api-migrate`) | 4–8 | Despliegue en el servidor, frontend, TOTP, ntfy, agente de host; ver [apps/api/README.md](../apps/api/README.md) |
+> | Fase 0 (memtest86+, SMART detallado, estrés térmico) | 0 | **Pendiente** (prioritario por segfault de gcc) |
+> | Host base + Ansible (`base/ssh/firewall/tailscale/docker/nvidia/caddy/storage/backup`) | 1–2 | Aplicado en `jarvis`; backups restic + restauración validados |
+> | Stack `ai` (`ollama`, `qwen2.5:7b` 60 tok/s) | 3 | Desplegado en GPU; pendiente comparar modelo ~9B con tools y 16k ctx |
+> | `apps/api` + `apps/web` (chat, ciclo agente, perfil/memoria, recordatorios, tools L0/L1) | 4–5 | Implementado y testeado en dev; pendiente desplegar actualización en `jarvis` |
+> | Stacks `home`, `ai` (`voice`), `notify`, `media`, `cameras` | 6–10 | Pendientes de despliegue en el host real con `/srv/*` |
 
 ## Resumen
 

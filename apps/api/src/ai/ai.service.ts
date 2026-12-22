@@ -9,6 +9,7 @@ import {
   type ChatMessage,
   type DataSensitivity,
   type LlmProvider,
+  type LlmToolSpec,
   type ProviderLocality,
   type TokenUsage,
 } from './llm.types.js';
@@ -22,6 +23,7 @@ export interface AiChatInput {
   providerId?: string;
   model?: string;
   messages: ChatMessage[];
+  tools?: LlmToolSpec[];
   sensitivity: DataSensitivity;
   temperature?: number;
   maxOutputTokens?: number;
@@ -84,6 +86,7 @@ export class AiService {
         {
           model,
           messages: input.messages,
+          tools: input.tools,
           temperature: input.temperature,
           maxOutputTokens: input.maxOutputTokens,
         },

@@ -7,6 +7,14 @@ import { CHAT_ERROR_MESSAGES } from './chatErrors';
 
 export type PendingReplyStatus = 'connecting' | 'streaming' | 'error' | 'cancelled';
 
+export interface ToolActivityItem {
+  callId: string;
+  toolId: string;
+  status: 'running' | 'succeeded' | 'pending_approval' | 'failed';
+  approvalId?: string;
+  message?: string;
+}
+
 /** The assistant reply being generated (or the last one that failed / was cancelled). */
 export interface PendingReply {
   content: string;
@@ -15,6 +23,7 @@ export interface PendingReply {
   provider?: string;
   model?: string;
   locality?: ProviderLocality;
+  toolActivity?: ToolActivityItem[];
 }
 
 export interface SendOptions {
@@ -88,6 +97,7 @@ export function useChatThread(conversationId: string | undefined) {
 
     let text = '';
     let started: Pick<PendingReply, 'provider' | 'model' | 'locality'> = {};
+    let toolActivity: ToolActivityItem[] = [];
     let settled = false;
     setOptimisticUser(content);
     setPending({ content: '', status: 'connecting' });
@@ -106,11 +116,31 @@ export function useChatThread(conversationId: string | undefined) {
                 break;
               case 'start':
                 started = event.data;
-                setPending({ content: text, status: 'streaming', ...started });
+                setPending({ content: text, status: 'streaming', toolActivity, ...started });
+                break;
+              case 'tool_call':
+                toolActivity = [
+                  ...toolActivity,
+                  { callId: event.data.callId, toolId: event.data.toolId, status: 'running' },
+                ];
+                setPending({ content: text, status: 'streaming', toolActivity, ...started });
+                break;
+              case 'tool_result':
+                toolActivity = toolActivity.map((item) =>
+                  item.callId === event.data.callId
+                    ? {
+                        ...item,
+                        status: event.data.status,
+                        approvalId: event.data.approvalId,
+                        message: event.data.message,
+                      }
+                    : item,
+                );
+                setPending({ content: text, status: 'streaming', toolActivity, ...started });
                 break;
               case 'delta':
                 text += event.data.text;
-                setPending({ content: text, status: 'streaming', ...started });
+                setPending({ content: text, status: 'streaming', toolActivity, ...started });
                 break;
               case 'done':
                 settled = true;
@@ -135,6 +165,7 @@ export function useChatThread(conversationId: string | undefined) {
                   content: text,
                   status: 'error',
                   error: CHAT_ERROR_MESSAGES.byCode?.[event.data.code] ?? event.data.message,
+                  toolActivity,
                   ...started,
                 });
                 break;

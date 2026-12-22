@@ -7,6 +7,7 @@ export * from './chat.interface';
 export * from './navigation.interface';
 export * from './notification.interface';
 export * from './pagination.interface';
+export * from './profile.interface';
 export * from './sse.interface';
 export * from './system.interface';
 export * from './theme.interface';

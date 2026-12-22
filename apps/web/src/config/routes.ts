@@ -5,6 +5,7 @@ export const ROUTES = {
   chatConversation: '/chat/:id',
   ai: '/ai',
   tools: '/tools',
+  profile: '/profile',
   approvals: '/approvals',
   audit: '/audit',
 } as const;

@@ -44,8 +44,8 @@ Se buscan dos capacidades automatizadas clave:
 ## Desventajas / riesgos
 - El stack *arr* + qBittorrent suma ~500–800 MB de RAM; mantener `mem_limit` estricto y
   pausar descargas pesadas durante Gaming Mode si compiten por I/O de disco.
-- Evaluar uso de VPN dedicada (ej. contenedor Gluetun) para qBittorrent antes de activar
-  descargas P2P.
+- **qBittorrent** queda en un profile Compose opcional (`downloads`), sin VPN paga/Gluetun
+  obligatoria por decisión del dueño; se activa solo cuando se requiera.
 
 ## Consecuencias
 - Se agrega el módulo/adaptador `media` en `jarvis-api` en Fase 9.
