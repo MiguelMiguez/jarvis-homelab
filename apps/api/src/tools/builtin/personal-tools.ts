@@ -295,4 +295,4 @@ export const PERSONAL_TOOLS = [
 ];
 
 /** Tool prefixes that access personal/home data and must NEVER be exposed to cloud LLMs (ADR-0007). */
-export const PERSONAL_TOOL_PREFIXES = ['memory.', 'reminder.', 'home.'] as const;
+export const PERSONAL_TOOL_PREFIXES = ['memory.', 'reminder.', 'home.', 'media.'] as const;

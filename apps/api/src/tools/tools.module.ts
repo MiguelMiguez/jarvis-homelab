@@ -10,6 +10,13 @@ import {
   HomeGetStateTool,
   HomeListEntitiesTool,
 } from './builtin/home-tools.js';
+import {
+  MEDIA_TOOLS,
+  MediaPlayOnTvTool,
+  MediaRequestTool,
+  MediaSearchTool,
+  MediaStatusTool,
+} from './builtin/media-tools.js';
 import { NotifySendTool } from './builtin/notify-tools.js';
 import {
   CurrentTimeTool,
@@ -40,6 +47,7 @@ import { ToolsService } from './tools.service.js';
     ...BUILTIN_TOOLS,
     ...PERSONAL_TOOLS,
     ...HOME_TOOLS,
+    ...MEDIA_TOOLS,
     WebSearchTool,
     NotifySendTool,
     {
@@ -60,6 +68,10 @@ import { ToolsService } from './tools.service.js';
         HomeGetStateTool,
         HomeCallServiceTool,
         HomeCalendarEventsTool,
+        MediaSearchTool,
+        MediaRequestTool,
+        MediaStatusTool,
+        MediaPlayOnTvTool,
         WebSearchTool,
         NotifySendTool,
       ],

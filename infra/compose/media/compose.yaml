@@ -1,5 +1,5 @@
-# Stack media: Jellyfin with NVENC/NVDEC (Phase 9, ADR-0018).
-# Profile: jellyfin. The *arr services of ADR-0018 are not part of this stack yet.
+# Stack media: Jellyfin (NVENC/NVDEC) + *arr (Radarr/Sonarr/Prowlarr) + optional qBittorrent (Phase 9, ADR-0018).
+# Profiles: jellyfin | arr (radarr, sonarr, prowlarr) | downloads (qbittorrent, optional, no paid VPN).
 # GPU access: same Compose device reservation as the ai stack; PENDING verification on the host.
 # Docs: infra/compose/README.md
 name: jarvis-media
@@ -48,6 +48,121 @@ services:
     networks: [default]
     logging: *logging
 
+  radarr:
+    # Pinned tag: verify exact release tag on lscr.io before first pull on host (ADR-0018).
+    image: lscr.io/linuxserver/radarr:${RADARR_TAG:-5.18.4}
+    profiles: [arr]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-America/Argentina/Buenos_Aires}
+    volumes:
+      - /srv/appdata/radarr:/config
+      - /srv/fast/downloads:/downloads
+      - /srv/data/media/movies:/movies
+    ports:
+      - "127.0.0.1:7878:7878"
+    mem_limit: ${RADARR_MEM_LIMIT:-512m}
+    cpus: ${RADARR_CPUS:-1}
+    healthcheck:
+      test: ["CMD", "curl", "-Lfs", "-o", "/dev/null", "http://127.0.0.1:7878/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks: [default]
+    logging: *logging
+
+  sonarr:
+    # Pinned tag: verify exact release tag on lscr.io before first pull on host (ADR-0018).
+    image: lscr.io/linuxserver/sonarr:${SONARR_TAG:-4.0.14}
+    profiles: [arr]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-America/Argentina/Buenos_Aires}
+    volumes:
+      - /srv/appdata/sonarr:/config
+      - /srv/fast/downloads:/downloads
+      - /srv/data/media/series:/tv
+    ports:
+      - "127.0.0.1:8989:8989"
+    mem_limit: ${SONARR_MEM_LIMIT:-512m}
+    cpus: ${SONARR_CPUS:-1}
+    healthcheck:
+      test: ["CMD", "curl", "-Lfs", "-o", "/dev/null", "http://127.0.0.1:8989/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks: [default]
+    logging: *logging
+
+  prowlarr:
+    # Pinned tag: verify exact release tag on lscr.io before first pull on host (ADR-0018).
+    image: lscr.io/linuxserver/prowlarr:${PROWLARR_TAG:-1.32.2}
+    profiles: [arr]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-America/Argentina/Buenos_Aires}
+    volumes:
+      - /srv/appdata/prowlarr:/config
+    ports:
+      - "127.0.0.1:9696:9696"
+    mem_limit: ${PROWLARR_MEM_LIMIT:-256m}
+    cpus: ${PROWLARR_CPUS:-1}
+    healthcheck:
+      test: ["CMD", "curl", "-Lfs", "-o", "/dev/null", "http://127.0.0.1:9696/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks: [default]
+    logging: *logging
+
+  qbittorrent:
+    # Optional profile (downloads) — no mandatory paid VPN per owner decision (ADR-0018).
+    # Pinned tag: verify exact release tag on lscr.io before first pull on host.
+    image: lscr.io/linuxserver/qbittorrent:${QBITTORRENT_TAG:-5.0.4}
+    profiles: [downloads]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-America/Argentina/Buenos_Aires}
+      WEBUI_PORT: "8085"
+    volumes:
+      - /srv/appdata/qbittorrent:/config
+      - /srv/fast/downloads:/downloads
+    ports:
+      - "127.0.0.1:8085:8085"
+    mem_limit: ${QBITTORRENT_MEM_LIMIT:-512m}
+    cpus: ${QBITTORRENT_CPUS:-1}
+    healthcheck:
+      test: ["CMD", "curl", "-Lfs", "-o", "/dev/null", "http://127.0.0.1:8085/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks: [default]
+    logging: *logging
+
 networks:
-  # Bridge with egress: metadata providers and loopback publishing.
+  # Bridge with egress: metadata providers, indexers, and loopback publishing.
   default: {}

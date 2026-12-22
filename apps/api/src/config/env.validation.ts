@@ -267,6 +267,39 @@ export class EnvironmentVariables {
   @Min(0)
   @Max(23)
   MORNING_BRIEFING_HOUR: number = 8;
+
+  // --- Media automation (Phase 9, ADR-0018) ---
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
+  RADARR_BASE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  RADARR_API_KEY?: string;
+
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
+  SONARR_BASE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  SONARR_API_KEY?: string;
+
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
+  JELLYFIN_BASE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  JELLYFIN_API_KEY?: string;
+
+  @Matches(/^media_player\.[a-z0-9_]+$/)
+  SAMSUNG_TV_ENTITY_ID: string = 'media_player.samsung_tv';
+
+  @IsOptional()
+  @IsString()
+  @MinLength(16)
+  MEDIA_WEBHOOK_SECRET?: string;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
