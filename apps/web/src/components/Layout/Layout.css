@@ -67,9 +67,11 @@
 .layout__content {
   flex: 1;
   width: 100%;
+  min-width: 0;
   max-width: var(--layout-content-max-width);
   margin: var(--spacing-0) auto;
-  padding: var(--layout-content-padding);
+  padding: var(--layout-content-padding) max(var(--layout-content-padding), var(--safe-area-right))
+    max(var(--layout-content-padding), var(--safe-area-bottom)) max(var(--layout-content-padding), var(--safe-area-left));
 }
 
 .layout__content:focus {

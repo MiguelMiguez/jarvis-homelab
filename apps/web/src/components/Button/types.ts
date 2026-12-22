@@ -13,4 +13,6 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   /** Shows a spinner, disables the button and sets aria-busy. */
   loading?: boolean;
   fullWidth?: boolean;
+  /** Single-line label with ellipsis when space is short (keeps max-width: 100%). */
+  truncate?: boolean;
 }

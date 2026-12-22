@@ -26,7 +26,8 @@ export const MessageList = ({ children, ariaLabel, scrollKey, busy = false, empt
     stickToBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < STICK_TO_BOTTOM_THRESHOLD;
   };
 
-  const isEmpty = Children.count(children) === 0;
+  // toArray drops null/booleans from conditional children (`{cond && …}`); count() would not.
+  const isEmpty = Children.toArray(children).length === 0;
 
   return (
     <div

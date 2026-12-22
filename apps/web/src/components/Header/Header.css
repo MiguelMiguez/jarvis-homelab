@@ -6,8 +6,9 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-md);
-  height: var(--layout-header-height);
-  padding: var(--spacing-0) var(--layout-content-padding);
+  height: calc(var(--layout-header-height) + var(--safe-area-top));
+  padding: var(--safe-area-top) max(var(--layout-content-padding), var(--safe-area-right)) var(--spacing-0)
+    max(var(--layout-content-padding), var(--safe-area-left));
   border-bottom: var(--border-width) solid var(--color-border);
   background-color: var(--color-bg-base);
   transition: background-color var(--transition-normal);

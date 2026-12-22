@@ -114,6 +114,12 @@
   --layout-auth-card-width: 25rem;
   --layout-viewport-height: 100dvh;
 
+  /* Device safe areas (notch, home indicator); 0 on regular screens. Requires viewport-fit=cover. */
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-right: env(safe-area-inset-right, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-left: env(safe-area-inset-left, 0px);
+
   /* Component dimensions */
   --modal-width-sm: 26rem;
   --modal-width-md: 36rem;
@@ -146,10 +152,23 @@
   --message-max-width: 48rem;
   --composer-max-height: 12rem;
   --chat-sidebar-width: 17rem;
-  --chat-sidebar-collapsed-height: 13rem;
   --chat-grid-columns: var(--chat-sidebar-width) minmax(0, 1fr);
-  --chat-grid-rows: minmax(0, 1fr);
-  --chat-panel-height: calc(var(--layout-viewport-height) - var(--layout-header-height) - 2 * var(--layout-content-padding));
+  /* Master/detail switches (overridden below --breakpoint-md). */
+  --chat-grid-rows-list: minmax(0, 1fr);
+  --chat-grid-rows-detail: minmax(0, 1fr);
+  --chat-sidebar-display-detail: block;
+  --chat-thread-display-list: flex;
+  --chat-back-display: none;
+  --chat-options-display: flex;
+  --chat-options-toggle-display: none;
+  --chat-action-full-display: inline-flex;
+  --chat-action-compact-display: none;
+  --chat-header-padding-inline: var(--spacing-lg);
+  --chat-panel-min-height: 20rem;
+  --chat-panel-height: calc(
+    var(--layout-viewport-height) - var(--layout-header-height) - var(--safe-area-top) - var(--layout-content-padding) -
+      max(var(--layout-content-padding), var(--safe-area-bottom))
+  );
   --chart-grid-min-column: 26rem;
   --chart-area-opacity: 0.22;
   --dashboard-section-min-column: 20rem;
@@ -305,8 +324,18 @@
     --sidebar-backdrop-display: block;
     --header-menu-display: inline-flex;
     --layout-content-padding: var(--spacing-lg);
+    /* Chat: master/detail — the list OR the thread, never both squeezed together. */
     --chat-grid-columns: minmax(0, 1fr);
-    --chat-grid-rows: var(--chat-sidebar-collapsed-height) minmax(0, 1fr);
+    --chat-grid-rows-list: minmax(0, 1fr) auto;
+    --chat-grid-rows-detail: minmax(0, 1fr);
+    --chat-sidebar-display-detail: none;
+    --chat-thread-display-list: none;
+    --chat-back-display: inline-flex;
+    --chat-options-display: none;
+    --chat-options-toggle-display: inline-flex;
+    --chat-action-full-display: none;
+    --chat-action-compact-display: inline-flex;
+    --chat-header-padding-inline: var(--spacing-md);
   }
 }
 

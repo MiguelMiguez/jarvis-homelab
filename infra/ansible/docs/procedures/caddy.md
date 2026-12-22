@@ -44,6 +44,23 @@ curl -sS https://jarvis.<tailnet>.ts.net/api/health
 curl -sSI https://jarvis.<tailnet>.ts.net/ | grep -iE 'content-security|strict-transport|permissions-policy|nosniff|referrer-policy'
 ```
 
-> Despliegue de `apps/web`: Caddy sirve `caddy_web_root` (`/var/www/jarvis`), pero hoy **no hay
-> tarea automatizada** que copie `apps/web/dist` ahí (solo la página placeholder). Hasta que exista,
-> el build se copia manualmente. Tras desplegarlo, revisar la consola del navegador por violaciones de CSP.
+## Despliegue de `apps/web`
+
+Este rol solo crea `caddy_web_root` (`/var/www/jarvis`, dueño `jarvis_admin_user`, grupo `caddy`,
+`0755`) y la página placeholder. El build se publica desde la notebook con el comando del monorepo
+(detalle completo en [apps/web/README.md](../../../../apps/web/README.md#despliegue)):
+
+```powershell
+pnpm deploy:web --dry-run       # build + validaciones locales y remotas (solo lectura)
+pnpm deploy:web                 # typecheck, lint, test, build, backup, publicación y verificación
+pnpm deploy:web:rollback        # restaura el backup más reciente
+```
+
+- Por SSH con clave como `jarvis_admin_user` (sin `sudo`): prueba `jarvis.<tailnet>.ts.net` y,
+  si no responde, la IP LAN. Requiere `rsync` en el servidor (rol `common`); localmente solo
+  `ssh`, `scp` y `tar`.
+- Backup previo del web root en `~/.cache/jarvis-deploy/backups/<timestamp>` del servidor (se
+  conservan 5). Publica primero los assets con hash e `index.html` al final; permisos `D755,F644`.
+- Verifica que `https://<caddy_ts_domain>/` sirva el nuevo bundle, que `/api/health` responda
+  (solo advierte si la API está caída) y que esté la cabecera CSP.
+- **Tras desplegar, abrir la app y revisar la consola del navegador por violaciones de CSP.**

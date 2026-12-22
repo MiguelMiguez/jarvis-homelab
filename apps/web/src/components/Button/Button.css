@@ -104,6 +104,17 @@
   width: 100%;
 }
 
+.button--truncate {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.button--truncate .button__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .button__icon {
   width: var(--icon-size-sm);
   height: var(--icon-size-sm);

@@ -40,12 +40,24 @@
       or sentinel mismatch. Run storage.yml first.
   when: not directories_tree_ok | bool
 
-- name: Ensure data subdirectories exist on {{ directories_tree.mount_point }}
-  ansible.builtin.file:
+- name: Stat data subdirectories on {{ directories_tree.mount_point }}
+  ansible.builtin.stat:
     path: "{{ directories_tree.mount_point }}/{{ item }}"
+  loop: "{{ directories_tree.subdirs }}"
+  register: directories_subdir_stats
+  when: directories_tree_ok | bool
+
+- name: Ensure missing data subdirectories exist on {{ directories_tree.mount_point }}
+  ansible.builtin.file:
+    path: "{{ directories_tree.mount_point }}/{{ item.item }}"
     state: directory
     owner: root
     group: root
     mode: "0755"
-  loop: "{{ directories_tree.subdirs }}"
-  when: directories_tree_ok | bool
+  loop: "{{ directories_subdir_stats.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - directories_tree_ok | bool
+    - item.stat is defined
+    - not item.stat.exists

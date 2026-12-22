@@ -27,14 +27,23 @@
     quiet: true
   when: directories_appdata_require_mount | bool
 
-- name: Ensure appdata service directories exist
-  ansible.builtin.file:
+- name: Stat appdata service directories
+  ansible.builtin.stat:
     path: "{{ directories_appdata_root }}/{{ item }}"
+  loop: "{{ directories_appdata_services }}"
+  register: directories_appdata_stats
+
+- name: Ensure missing appdata service directories exist
+  ansible.builtin.file:
+    path: "{{ directories_appdata_root }}/{{ item.item }}"
     state: directory
     owner: root
     group: root
     mode: "0755"
-  loop: "{{ directories_appdata_services }}"
+  loop: "{{ directories_appdata_stats.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not item.stat.exists
 
 - name: Create data directories only on verified disks
   ansible.builtin.include_tasks: storage_tree.yml

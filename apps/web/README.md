@@ -116,6 +116,64 @@ con `AbortController` (la API aborta la generación al cerrarse la conexión).
 `services/chat.service.ts › streamMessage()` lo usa con `ChatStreamEvents`
 (`user_message`, `start`, `delta`, `done` | `error`).
 
+## Despliegue
+
+Caddy sirve `dist/` desde `/var/www/jarvis` en el servidor (rol `caddy`, ver
+[procedimiento](../../infra/ansible/docs/procedures/caddy.md)). Se publica desde la raíz del
+monorepo con un solo comando (Windows → `scripts/deploy-web.ps1`; Linux/macOS/Git Bash/WSL →
+`scripts/deploy-web.sh`; mismo comportamiento y flags):
+
+```powershell
+npx pnpm@12.30.1 deploy:web --dry-run        # todo lo local + validación remota, sin cambiar nada
+npx pnpm@12.30.1 deploy:web                  # pide confirmación antes de publicar
+npx pnpm@12.30.1 deploy:web --skip-checks -y # solo build (sin typecheck/lint/test), sin preguntar
+npx pnpm@12.30.1 deploy:web:rollback         # restaura el backup más reciente
+npx pnpm@12.30.1 deploy:web --help
+```
+
+Qué hace:
+
+1. Avisa si `apps/web` tiene cambios sin commitear.
+2. `typecheck`, `lint`, `test` y `build` (aborta ante cualquier fallo; `--skip-checks` omite los
+   tres primeros, el build siempre corre).
+3. Verifica `dist/`: existe `index.html`, sin `<script>` inline ni handlers `on*=` (la CSP es
+   `script-src 'self'`) y sin `*.map`.
+4. Elige el primer host que acepte SSH con clave (`BatchMode`, timeout 5 s) y valida que el web
+   root sea absoluto, no sea `/` y que el usuario pueda escribirlo. Nunca usa `sudo`.
+5. Empaqueta `dist/` con `tar` (no requiere `rsync` local), lo sube con `scp` a un directorio
+   temporal en `~/.cache/jarvis-deploy/` y en el servidor: backup del web root actual en
+   `~/.cache/jarvis-deploy/backups/<timestamp>` (conserva 5), `rsync` de los assets, después
+   `index.html` (cambio casi atómico) y finalmente borra lo que ya no existe en el build. Los
+   temporales locales y remotos se limpian siempre.
+6. Verifica que `https://jarvis.tail698388.ts.net/` sirva el nuevo bundle (hash del entry),
+   `/api/health` (solo advierte si la API está caída) y las cabeceras CSP/HSTS/nosniff.
+
+**Después de cada deploy, abrir la app y revisar la consola del navegador por violaciones de CSP.**
+
+`--rollback` restaura el backup más reciente con el mismo mecanismo y lo **consume**: ejecutarlo
+de nuevo retrocede un deploy más. La versión revertida no se guarda (se reconstruye desde git).
+
+Configuración (flag o variable de entorno):
+
+| Flag | Variable | Default |
+|---|---|---|
+| `--hosts` | `JARVIS_DEPLOY_HOSTS` | `jarvis.tail698388.ts.net,192.168.0.200` |
+| `--user` | `JARVIS_DEPLOY_USER` | `mkz2` |
+| `--remote-dir` | `JARVIS_DEPLOY_REMOTE_DIR` | `/var/www/jarvis` |
+| `--port` | `JARVIS_DEPLOY_PORT` | `22` |
+| `--identity` | `JARVIS_DEPLOY_SSH_KEY` | la de `~/.ssh/config` / agente |
+| `--known-hosts` | `JARVIS_DEPLOY_KNOWN_HOSTS` | `~/.ssh/known_hosts` |
+| `--url` | `JARVIS_DEPLOY_URL` | `https://<primer host>` |
+| `--keep` | `JARVIS_DEPLOY_KEEP_BACKUPS` | `5` |
+
+Otros flags: `--skip-checks`, `--skip-verify`, `--dry-run`, `--rollback`, `-y/--yes`, `--help`.
+Códigos de salida: `2` uso, `3` checks/build, `4` host/validación remota, `5` transferencia/publicación,
+`6` verificación (el servidor no sirve el bundle esperado).
+
+Requisitos: haber entrado una vez por SSH a cada host (host key en `known_hosts`; con `BatchMode`
+no se pregunta). En WSL hace falta Node dentro de WSL; en Windows conviene PowerShell o Git Bash.
+Sin TTY (CI, pipes) exige `--yes`.
+
 ## Qué se verificó
 
 Los tests unitarios cubren el parser SSE, la normalización de errores (incluido el 403 de

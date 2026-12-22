@@ -1,13 +1,15 @@
-import { Lock, MessageSquarePlus, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, Lock, MessageSquarePlus, ShieldAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ConversationList, type ConversationListItem } from '../../components/ConversationList';
+import { IconButton } from '../../components/IconButton';
 import { StatusBadge } from '../../components/StatusBadge';
 import { useChatController } from '../../hooks/chat/useChatController';
 import { useVoiceIO } from '../../hooks/useVoiceIO';
 import { CONVERSATION_TITLE_MAX_LENGTH } from '../../interfaces';
+import { cx } from '../../utils/classNames';
 import { formatRelative } from '../../utils/format';
 import { SENSITIVITY_BADGE } from '../../utils/labels';
 import { ChatComposer } from './parts/ChatComposer';
@@ -40,7 +42,7 @@ export const ChatPage = () => {
   const pending = thread.pending;
 
   return (
-    <section className="chat-page" aria-label="Chat con JARVIS">
+    <section className={cx('chat-page', id ? 'chat-page--detail' : 'chat-page--list')} aria-label="Chat con JARVIS">
       <aside className="chat-page__sidebar">
         <ConversationList
           ariaLabel="Conversaciones"
@@ -66,6 +68,10 @@ export const ChatPage = () => {
 
       <div className="chat-page__main">
         <header className="chat-page__header">
+          {id && (
+            // Master/detail on small screens (shown via token); desktop keeps the list visible.
+            <IconButton icon={ArrowLeft} label="Volver a conversaciones" className="chat-page__back" onClick={chat.startNew} />
+          )}
           <div className="chat-page__heading">
             <h1 className="chat-page__title">{id ? current?.title || 'Conversación' : 'Nueva conversación'}</h1>
             <div className="chat-page__badges">
@@ -77,9 +83,26 @@ export const ChatPage = () => {
             </div>
           </div>
           {id && current?.sensitivity === 'standard' && (
-            <Button variant="outline" size="sm" icon={ShieldAlert} onClick={() => setConfirmSensitive(true)} disabled={busy}>
-              Marcar como sensible
-            </Button>
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                icon={ShieldAlert}
+                className="chat-page__action-full"
+                onClick={() => setConfirmSensitive(true)}
+                disabled={busy}
+              >
+                Marcar como sensible
+              </Button>
+              <IconButton
+                icon={ShieldAlert}
+                label="Marcar como sensible"
+                variant="subtle"
+                className="chat-page__action-compact"
+                onClick={() => setConfirmSensitive(true)}
+                disabled={busy}
+              />
+            </>
           )}
         </header>
 

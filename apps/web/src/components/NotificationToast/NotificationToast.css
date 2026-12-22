@@ -10,11 +10,11 @@
 }
 
 .toast-region--top-right {
-  top: var(--spacing-md);
+  top: calc(var(--spacing-md) + var(--safe-area-top));
 }
 
 .toast-region--bottom-right {
-  bottom: var(--spacing-md);
+  bottom: calc(var(--spacing-md) + var(--safe-area-bottom));
   flex-direction: column-reverse;
 }
 

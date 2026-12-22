@@ -11,6 +11,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "test:e2e": "pnpm -r test:e2e",
-    "test:int": "pnpm -r test:int"
+    "test:int": "pnpm -r test:int",
+    "deploy:web": "node scripts/deploy-web.mjs",
+    "deploy:web:rollback": "node scripts/deploy-web.mjs --rollback"
   }
 }

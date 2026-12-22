@@ -10,6 +10,7 @@ export const Button = ({
   iconPosition = 'start',
   loading = false,
   fullWidth = false,
+  truncate = false,
   disabled,
   type = 'button',
   className,
@@ -27,6 +28,7 @@ export const Button = ({
         `button--${variant}`,
         `button--${size}`,
         fullWidth && 'button--full-width',
+        truncate && 'button--truncate',
         loading && 'button--loading',
         className,
       )}
