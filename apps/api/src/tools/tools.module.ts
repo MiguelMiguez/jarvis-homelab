@@ -9,6 +9,7 @@ import {
   HomeCallServiceTool,
   HomeGetStateTool,
   HomeListEntitiesTool,
+  HomeRunScriptTool,
 } from './builtin/home-tools.js';
 import {
   MEDIA_TOOLS,
@@ -68,6 +69,7 @@ import { ToolsService } from './tools.service.js';
         HomeGetStateTool,
         HomeCallServiceTool,
         HomeCalendarEventsTool,
+        HomeRunScriptTool,
         MediaSearchTool,
         MediaRequestTool,
         MediaStatusTool,

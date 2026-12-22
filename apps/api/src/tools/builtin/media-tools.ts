@@ -33,6 +33,7 @@ export class MediaSearchTool implements ToolDefinition<MediaSearchArgs> {
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -76,6 +77,7 @@ export class MediaRequestTool implements ToolDefinition<MediaRequestArgs> {
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -109,6 +111,7 @@ export class MediaStatusTool implements ToolDefinition<NoArguments> {
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters = NO_PARAMETERS;
   readonly argsType = NoArguments;
 
@@ -136,6 +139,7 @@ export class MediaPlayOnTvTool implements ToolDefinition<MediaPlayOnTvArgs> {
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {

@@ -90,6 +90,7 @@ Verificado en Docker Desktop (2026-12-21): ver [infra/compose/README.md › core
 | Prefijo | `/api` |
 | Versionado | Por URI, versión por defecto `1` → `/api/v1/...`. Excepción: `GET /api/health` (sin versión, contrato del healthcheck del contenedor) |
 | Validación | `ValidationPipe` global: `whitelist`, `forbidNonWhitelisted`, `transform`. Toda entrada se describe con DTOs de `class-validator` |
+| Tamaño del cuerpo | JSON hasta **100 kB** en todas las rutas (`413` si se excede). Única excepción: `POST /api/v1/voice/transcribe` acepta hasta **4 MB** (audio en base64). Ver [configure-app.ts](./src/bootstrap/configure-app.ts). El `413` lo responde Express antes de Nest (cuerpo no JSON) |
 | Errores | Respuestas de Nest sin detalles internos (los 5xx no exponen mensajes) |
 | OpenAPI | UI en `/api/docs`, JSON en `/api/docs/openapi.json`. Activo fuera de producción; en producción solo con `SWAGGER_ENABLED=true` |
 | Cabeceras | `X-Powered-By` deshabilitado |
@@ -128,6 +129,7 @@ Plantilla local: [.env.example](./.env.example). En contenedores las define
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | En Compose: `http://ollama:11434` |
 | `OLLAMA_DEFAULT_MODEL` | `qwen2.5:7b` | **Supuesto** hasta el benchmark de la Fase 3 |
 | `OLLAMA_MAX_CONCURRENCY` | `1` | Generaciones simultáneas (una GPU) |
+| `OLLAMA_NUM_CTX` | `16384` | Ventana de contexto (tokens, 2048–65536) que se pide a Ollama. Mantenerla ≤ `OLLAMA_CONTEXT_LENGTH` del stack `ai` |
 | `CLOUD_ENABLED` | `false` | Habilita el proveedor cloud compatible con OpenAI |
 | `CLOUD_PROVIDER_ID` | `openai` | Id visible (`openai`, `gemini`, …). `ollama` está reservado |
 | `CLOUD_BASE_URL` | — | Obligatoria si está habilitado. `https` salvo loopback. Ej.: `https://api.openai.com/v1` |
@@ -139,6 +141,15 @@ Plantilla local: [.env.example](./.env.example). En contenedores las define
 | `DOCKER_PROXY_URL` | — | `docker-socket-proxy` (solo lectura). En Compose: `http://docker-socket-proxy:2375` (perfil `panel`). Sin valor: contenedores "no configurado" |
 | `SYSTEM_DISK_PATHS` | `/` | Rutas absolutas separadas por coma, medidas con `statfs`. `/` = el disco de `/var/lib/docker` |
 | `BACKUP_STATUS_PATH` | `/var/lib/jarvis/backup-status.json` | JSON que escribe el host tras cada backup exitoso (rol Ansible `backup`). Ruta absoluta sin `.`/`..`; solo configuración, nunca desde un pedido. En Compose: montaje `:ro` de `/var/lib/jarvis` |
+| `SEARXNG_BASE_URL` | — | SearXNG local (ADR-0024). Sin valor: `web.search` responde "no configurado". En Compose: `http://searxng:8080` (opcional, perfil `search` del stack `ai`) |
+| `HA_BASE_URL` / `HA_TOKEN` | — | API REST de Home Assistant y token de larga duración. Hacen falta los dos; sin ellos las herramientas `home.*` fallan con "no configurado". En Compose la URL es fija: `http://host.docker.internal:8123` |
+| `NTFY_BASE_URL` | — | Servidor ntfy. Sin valor: no se envía ninguna notificación. En Compose: `http://ntfy:8080` (fija) |
+| `NTFY_TOPIC` | `jarvis` | Tópico **único y compartido**, del admin (ver [Automatizaciones](#automationmodule-srcautomation)) |
+| `NTFY_TOKEN` | — | Token de publicación de ntfy (opcional) |
+| `WYOMING_STT_HOST` / `WYOMING_STT_PORT` | — / `10300` | faster-whisper (Wyoming). Sin host: transcripción deshabilitada. En Compose: `whisper` |
+| `WYOMING_TTS_HOST` / `WYOMING_TTS_PORT` | — / `10200` | Piper (Wyoming). Sin host: síntesis deshabilitada. En Compose: `piper` |
+| `AUTOMATION_ENABLED` | `true` | Trabajos en segundo plano (recordatorios, salud, resumen matutino). Nunca corren con `NODE_ENV=test` |
+| `MORNING_BRIEFING_HOUR` | `8` | Hora local (0–23) del resumen matutino, en la zona horaria del perfil del primer admin |
 
 Los módulos leen la configuración solo a través de `AppConfigService` (tipado), nunca de
 `process.env`. Excepción: `prisma.config.ts` (CLI de Prisma) arma la URL con las mismas variables.
@@ -149,7 +160,7 @@ Los módulos leen la configuración solo a través de `AppConfigService` (tipado
 |---|---|---|
 | `AppConfigModule` | ✅ Incremento 1 | Carga y validación de variables de entorno; `AppConfigService` tipado (global) |
 | `SystemModule` | ✅ Incremento 9 | Liveness, readiness y estado del servidor de solo lectura |
-| `IntegrationModule` | 🟡 Parcial | Cliente Docker de solo lectura vía `docker-socket-proxy`. Home Assistant y agente de host: fases 6 y 8 |
+| `IntegrationModule` | 🟡 Parcial | Clientes de solo lectura de Docker; SearXNG, Home Assistant y ntfy (Wave 2, pendiente de despliegue). Agente de host: Fase 8 |
 | `DatabaseModule` | ✅ Incremento 2 | `PrismaService`, esquema y migraciones |
 | `AuditModule` | ✅ Incremento 3 | Auditoría append-only: escritura, consulta y `GET /api/v1/audit` (admin) |
 | `AuthModule` | ✅ Incremento 4 | Sesiones, roles, CSRF, límites de login, step-up, alta del primer admin |
@@ -157,7 +168,10 @@ Los módulos leen la configuración solo a través de `AppConfigService` (tipado
 | `ChatModule` | ✅ Incremento 6 | Conversaciones propias, sensibilidad de un solo sentido, mensajes con respuesta SSE |
 | `ToolsModule` | ✅ Incremento 7 | Lista permitida estática de herramientas tipadas, validación, niveles de riesgo, registro de resultados |
 | `ApprovalModule` | ✅ Incremento 8 | Aprobación humana de acciones L2: confirmación firmada, step-up, un solo uso, vencimiento |
-| `AgentModule`, `SettingsModule`, `NotificationModule` | ⏳ Posteriores | Ver arquitectura |
+| `ProfileModule` | 🟡 En desarrollo | Perfil personal, recuerdos y recordatorios por usuario (`/api/v1/profile*`), contexto personal solo para modelos locales |
+| `VoiceModule` | 🟡 En desarrollo | STT/TTS locales vía Wyoming (`/api/v1/voice/*`). Pendiente de verificar contra whisper/piper reales |
+| `AutomationModule` | 🟡 En desarrollo | Trabajos proactivos por ntfy: recordatorios vencidos, alertas del homelab, resumen matutino |
+| `AgentModule`, `SettingsModule` | ⏳ Posteriores | Ver arquitectura |
 
 ### AppConfigModule (`src/config`)
 
@@ -272,10 +286,10 @@ streamChat ─► límite por usuario ─► LlmRouter (proveedor + sensibilidad
 |---|---|
 | Contrato | [llm.types.ts](./src/ai/llm.types.ts): `LlmProvider` (`id`, `locality`, `capabilities`, `defaultModel`, `maxConcurrency`, `chat()` → `AsyncIterable<ChatChunk>`, `listModels()`, `cost()`). Fragmentos: `delta` (texto) y `done` (tokens + motivo de fin) |
 | Ollama | [ollama.provider.ts](./src/ai/providers/ollama.provider.ts): `POST /api/chat` con streaming NDJSON; `GET /api/tags` para modelos |
-| Cloud | [cloud-llm.provider.ts](./src/ai/providers/cloud-llm.provider.ts): base abstracta (precio, presupuesto, limpieza de secretos). [openai-compatible.provider.ts](./src/ai/providers/openai-compatible.provider.ts): Chat Completions con SSE (OpenAI, Gemini vía su endpoint compatible, OpenRouter…). **Apagado por defecto**: si `CLOUD_ENABLED=false` ni se instancia. Otro protocolo (p. ej. Anthropic nativo) = otra subclase de `CloudLlmProvider` |
+| Cloud | [cloud-llm.provider.ts](./src/ai/providers/cloud-llm.provider.ts): base abstracta (precio, presupuesto, limpieza de secretos). [openai-compatible.provider.ts](./src/ai/providers/openai-compatible.provider.ts): Chat Completions con SSE (OpenAI, Gemini vía su endpoint compatible, OpenRouter…). Los ids de herramienta se envían con el punto codificado como `-` (`system.current_time` → `system-current_time`, porque esas APIs exigen `^[a-zA-Z0-9_-]{1,64}$`) y se decodifican al recibir `tool_calls`; la conversión es biyectiva porque los ids nunca contienen `-`. **Apagado por defecto**: si `CLOUD_ENABLED=false` ni se instancia. Otro protocolo (p. ej. Anthropic nativo) = otra subclase de `CloudLlmProvider` |
 | Router | [llm-router.ts](./src/ai/llm-router.ts): proveedor pedido o `AI_DEFAULT_PROVIDER` (local). Contexto `sensitive` + proveedor cloud → **rechazo** `sensitive_data_blocked` (no se redirige en silencio). **Sin fallback automático** entre proveedores |
 | Timeouts | [stream-utils.ts](./src/ai/stream-utils.ts) `guardedStream`: primer fragmento, inactividad y total; cancela la petición HTTP al proveedor si vence un plazo, si el cliente cancela o si el consumidor deja de leer |
-| Límites | Por usuario: `AI_USER_REQUESTS_PER_MINUTE`. Por proveedor: semáforo (`OLLAMA_MAX_CONCURRENCY=1`) con espera máxima `AI_QUEUE_TIMEOUT_MS` → `busy`. Cloud: si lo gastado en el mes (UTC) ≥ `CLOUD_MONTHLY_BUDGET_USD` → `budget_exceeded` **antes** de llamar (un pedido en curso puede pasarse por su propio costo; acotarlo con `maxOutputTokens`) |
+| Límites | Por usuario: `AI_USER_REQUESTS_PER_MINUTE` (en el bucle de herramientas del chat solo cuenta la primera llamada de cada mensaje; las siguientes van con `continuation: true` y saltean **solo** este límite). Por proveedor: semáforo (`OLLAMA_MAX_CONCURRENCY=1`) con espera máxima `AI_QUEUE_TIMEOUT_MS` → `busy`. Cloud: si lo gastado en el mes (UTC) ≥ `CLOUD_MONTHLY_BUDGET_USD` → `budget_exceeded` **antes** de llamar (un pedido en curso puede pasarse por su propio costo; acotarlo con `maxOutputTokens`) |
 | Métricas | Tabla `llm_usage`: un registro por pedido que llegó al proveedor (usuario, conversación, proveedor, modelo, tokens, costo, latencia total y al primer token, resultado, código de error). Si guardar la métrica falla, la respuesta sigue |
 | Errores | `LlmError` con `code` estable → HTTP vía [llm-exception.filter.ts](./src/ai/llm-exception.filter.ts): `provider_not_available`/`bad_request` 400, `sensitive_data_blocked` 403, `model_not_found` 404, `rate_limited`/`budget_exceeded` 429, `busy`/`unavailable` 503, `timeout` 504, `auth`/`provider_error` 502. Los mensajes nunca incluyen la API key: los errores 401/403 del proveedor no devuelven el cuerpo (puede repetir la clave) y el resto se limpia de tokens tipo clave |
 
@@ -352,7 +366,8 @@ Cada herramienta es una clase que implementa `ToolDefinition` ([tool.types.ts](.
 | `riskLevel` | `L0` lectura, `L1` acción benigna, `L2` operativa. `L3` no existe (ni en el tipo ni en la base) |
 | `requiredRoles` | Roles que pueden invocarla |
 | `timeoutMs` | Por defecto 10 s; `execute` recibe un `AbortSignal` |
-| `execute(args, ctx)` | Ejecutor. `ctx` = usuario, id de invocación, señal |
+| `personal` | `true` si lee o escribe datos personales del usuario (perfil, recuerdos, recordatorios, estado y control del hogar: todas las `home.*`). **Nunca se ofrece a un modelo cloud**: `ChatService` filtra por este flag, no por prefijo del id |
+| `execute(args, ctx)` | Ejecutor. `ctx` = usuario, id de invocación, señal y origen (`user` desde la UI/API, `llm` desde el modelo) |
 
 **Invariantes verificados al arrancar** ([tool-registry.ts](./src/tools/tool-registry.ts)); si alguno
 falla, la API no arranca: id válido y único; `read` ⇒ `L0`; `write` ⇒ `L1`/`L2`; `L2` ⇒ solo `admin`;
@@ -388,6 +403,39 @@ que ve el modelo y lo que acepta el validador no pueden divergir).
 | `system.api_health` | Estado de la API, base de datos y tiempo activo |
 | `ai.list_providers` | Proveedores de IA habilitados y modelo por defecto (sin claves ni URLs) |
 | `ai.my_usage` | `{ month? }` → uso de IA del propio usuario (pedidos, tokens, costo) |
+| `homelab.status` | Estado del servidor (mismo contenido que `GET /system/status`) |
+
+**Herramientas personales y de Wave 2** (pendientes de verificar contra servicios reales; `personal` = solo modelos locales):
+
+| Id | Riesgo | Roles | Personal | Qué hace |
+|---|---|---|---|---|
+| `system.current_time` | L0 | admin, member | ✅ | Fecha/hora en la zona del perfil |
+| `memory.recall` / `memory.remember` / `memory.forget` | L0 / L1 / L1 | admin, member | ✅ | Recuerdos del propio usuario |
+| `reminder.list` / `reminder.create` / `reminder.complete` | L0 / L1 / L1 | admin, member | ✅ | Recordatorios del propio usuario |
+| `web.search` | L0 | admin, member | — | Búsqueda en SearXNG local (máx. 5 resultados, fragmentos recortados) |
+| `home.list_entities` / `home.get_state` / `home.calendar_events` | L0 | admin, member | ✅ | Lectura de Home Assistant |
+| `home.call_service` | L1 | admin, member | ✅ | Un servicio permitido sobre **una** entidad (ver abajo) |
+| `home.run_script` | **L2** | admin | ✅ | Ejecuta un `script.*` de Home Assistant **solo tras aprobación humana**; sin variables |
+| `notify.send` | L1 | **admin** | — | Push al tópico ntfy compartido (del admin) |
+
+**`home.call_service` (L1)** — validado en el DTO y de nuevo en `HomeAssistantClient.callService`
+(defensa en profundidad), con `forbidden` si el cliente recibe algo fuera de la política:
+
+| Dominio | Servicios permitidos |
+|---|---|
+| `light`, `switch` | `turn_on`, `turn_off`, `toggle` |
+| `fan` | `turn_on`, `turn_off`, `toggle`, `set_percentage` |
+| `climate` | `set_temperature`, `set_hvac_mode`, `turn_on`, `turn_off` |
+| `media_player` | `turn_on`, `turn_off`, `volume_set`, `volume_mute`, `select_source`, `media_play`, `media_pause`, `media_stop` |
+| `scene` | `turn_on` |
+
+- `entityId` es **obligatorio** y debe empezar con `<dominio>.` (no hay llamadas a todo un dominio).
+- `data`: objeto plano de hasta 10 claves `^[a-z_]{1,32}$` con valores string/number/boolean; se
+  rechazan las claves de destino `entity_id`, `device_id`, `area_id`, `floor_id`, `label_id`
+  (sin distinguir mayúsculas) y `__proto__`/`constructor`/`prototype` a cualquier profundidad.
+- **Los scripts no se exponen en L1**: un script puede hacer cualquier cosa (abrir cerraduras,
+  desarmar alarmas). Solo existe `home.run_script` (L2, admin, aprobación + re-autenticación).
+  `lock`, `alarm_control_panel`, `shell_command`, `homeassistant`, etc. no son alcanzables.
 
 **Agregar una herramienta:** crear la clase (`@Injectable`, implementa `ToolDefinition`), su DTO y
 su schema; registrarla en `providers` y en el `inject` de `TOOL_DEFINITIONS` en
@@ -488,7 +536,61 @@ Clientes de servicios del homelab detrás de interfaces. Hoy: `DockerReadClient`
 [docker-socket-proxy.client.ts](./src/integrations/docker/docker-socket-proxy.client.ts): solo `GET`,
 timeout 3 s, máximo 200 contenedores. La API **no** monta `docker.sock`; el proxy corre con
 `CONTAINERS=1`, `INFO=1`, `POST=0` (verificado: `POST /containers/:id/restart` y `GET /images/json`
-responden `403`). Próximos: Home Assistant (Fase 6) y agente de host (Fase 8).
+responden `403`). Además (Wave 2, pendiente de despliegue y verificación en el host):
+[searxng.client.ts](./src/integrations/search/searxng.client.ts),
+[ha.client.ts](./src/integrations/home-assistant/ha.client.ts) (lista permitida por dominio y
+servicio, nunca registra `HA_TOKEN`) y [ntfy.client.ts](./src/integrations/notify/ntfy.client.ts).
+Próximo: agente de host (Fase 8).
+
+### ProfileModule (`src/profile`)
+
+Datos personales por usuario (ADR-0007): solo se inyectan en prompts de modelos **locales**.
+Cada usuario ve y modifica únicamente lo suyo; los cambios se auditan con `metadata.via`
+(`user` desde la UI/API, `assistant` desde una herramienta).
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/api/v1/profile` | Perfil (`timezone`, `locale`, `bio`, `routines`, `preferences`); valores por defecto si no existe |
+| `PUT` | `/api/v1/profile` | Actualiza (zona IANA y locale BCP 47 validados; textos ≤ 4000) |
+| `GET` | `/api/v1/profile/memories` | Recuerdos (`category?`, `q?`) |
+| `POST` | `/api/v1/profile/memories` | `{ content (≤ 500), category? }` → máx. 200 por usuario |
+| `DELETE` | `/api/v1/profile/memories/:id` | `204` |
+| `GET` | `/api/v1/profile/reminders` | Recordatorios (`status?`) |
+| `POST` | `/api/v1/profile/reminders` | `{ title (≤ 200), notes? (≤ 1000), dueAt (ISO 8601) }` → máx. 100 pendientes |
+| `PATCH` | `/api/v1/profile/reminders/:id` | `{ title?, notes?, dueAt?, status? }`. Cambiar `dueAt` o reabrir (`pending`) vuelve a habilitar su notificación (`notified_at = NULL`) |
+
+### VoiceModule (`src/voice`)
+
+STT/TTS 100 % locales vía protocolo Wyoming (TCP) contra faster-whisper y Piper (stack `ai`,
+perfil `voice`). Pendiente de verificar contra los contenedores reales.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/api/v1/voice/status` | `{ sttConfigured, ttsConfigured }` (según `WYOMING_*_HOST`) |
+| `POST` | `/api/v1/voice/transcribe` | `{ audioBase64 (WAV PCM 16 bit), language? }` → `{ text }`. **Único endpoint con cuerpo JSON de hasta 4 MB** |
+| `POST` | `/api/v1/voice/synthesize` | `{ text (1–1000) }` → `{ audioBase64, mimeType: "audio/wav" }` |
+
+Límite: 10 pedidos por minuto, por usuario y por endpoint (`transcribe` y `synthesize` por
+separado) → `429 { code: "rate_limited" }` ([voice-rate-limit.guard.ts](./src/voice/voice-rate-limit.guard.ts)).
+Contador en memoria (una sola instancia de la API, como el resto de los límites).
+
+### AutomationModule (`src/automation`)
+
+Trabajos en segundo plano ([automation.service.ts](./src/automation/automation.service.ts)),
+solo lectura + notificaciones (nunca ejecutan acciones L2/L3). Desactivables con
+`AUTOMATION_ENABLED=false`; requieren `NTFY_BASE_URL`. Primera pasada 30 s después de arrancar.
+
+| Trabajo | Frecuencia | Qué hace |
+|---|---|---|
+| Recordatorios vencidos | 1 min | Recordatorios `pending` con `due_at <= ahora` y `notified_at IS NULL` (lotes de 20, más antiguos primero). Tras un envío exitoso guarda `notified_at` (con guarda `notified_at IS NULL` y mismo `due_at`): cada recordatorio se notifica una vez, también tras reiniciar, y los viejos ya notificados no bloquean a los nuevos |
+| Salud del homelab | 15 min | Advertencias de `GET /system/status`; avisa solo las nuevas (deduplicación en memoria: tras reiniciar se reenvían las activas) |
+| Resumen matutino | 15 min (envía una vez por día) | A la hora `MORNING_BRIEFING_HOUR` en la zona del perfil del **primer admin** (por fecha de alta; sin perfil → `America/Argentina/Buenos_Aires`): recordatorios pendientes de admins, eventos de las **próximas 24 h** del primer calendario de Home Assistant y alertas del servidor. La marca "ya enviado hoy" es en memoria |
+
+**Limitación (multiusuario):** ntfy usa un **único tópico** (`NTFY_TOPIC`) que pertenece al admin.
+Por eso solo se notifican recordatorios de usuarios `admin` no deshabilitados, el resumen
+matutino solo incluye datos de admins y `notify.send` es solo para `admin`. Los recordatorios de
+`member` existen y se ven en la UI y en el chat, pero no llegan por push. Pendiente: tópicos (o
+tokens) por usuario.
 
 ## Tests
 
@@ -529,6 +631,12 @@ responden `403`). Próximos: Home Assistant (Fase 6) y agente de host (Fase 8).
 | `test/audit.int-spec.ts` | Integración | Evento saneado con `requestId`; `UPDATE`/`DELETE`/`TRUNCATE` (SQL y Prisma) rechazados sin cambiar la fila; paginación sin huecos ni duplicados; filtros |
 | `test/persistence.int-spec.ts` | Integración | Sin drift entre esquema y migraciones; conversación + mensajes (cascade); usernames únicos; no se borra un usuario con historial; **`L3` no representable en la base**; una aprobación por invocación; auditoría sin FK |
 | `test/readiness.int-spec.ts` | Integración | `/api/health/ready` → `200` con PostgreSQL real |
+| `test/body-limit.e2e-spec.ts` | E2E | Cuerpo JSON > 100 kB → `413` en rutas comunes (incluida `/voice/synthesize`); `/voice/transcribe` acepta 1 MB (llega al guard de sesión, `401`) y rechaza > 4 MB |
+| `src/voice/voice-rate-limit.guard.spec.ts` | Unit | 10 pedidos/min por usuario y endpoint, luego `429 rate_limited`; contadores separados |
+| `src/tools/builtin/wave2-tools.spec.ts` | Unit | Invariantes de las herramientas Wave 2; todas las `home.*` son `personal`; `home.call_service` rechaza dominio `script`, servicios fuera de la lista, `entityId` faltante o de otro dominio, claves de destino/anidadas/inválidas en `data` (DTO y cliente, sin llamar a HA); `home.run_script` L2 solo admin; SearXNG y ntfy |
+| `src/chat/chat.service.spec.ts` | Unit | Bucle de herramientas; contexto y herramientas personales (incluidas todas las `home.*` reales) nunca van a un proveedor cloud |
+| `src/automation/automation.service.spec.ts` | Unit | Recordatorio notificado una vez con `notifiedAt` persistido (también con otra instancia); sin inanición con 25 vencidos ya notificados; reintento si falla el envío; solo admins; resumen en la zona del perfil del admin y sin datos de members |
+| `src/profile/profile.service.spec.ts` | Unit | Locale, límites con bloqueo por usuario, origen auditado; `notifiedAt` se limpia al cambiar `dueAt` o reabrir |
 
 **Integración:** [postgres.global-setup.ts](./test/support/postgres.global-setup.ts) levanta un
 contenedor `postgres:17.12-trixie` (misma imagen que Compose) con datos en `tmpfs`, puerto

@@ -107,12 +107,13 @@ services:
       CLOUD_INPUT_USD_PER_MTOK: ${CLOUD_INPUT_USD_PER_MTOK:-0}
       CLOUD_OUTPUT_USD_PER_MTOK: ${CLOUD_OUTPUT_USD_PER_MTOK:-0}
       CLOUD_MONTHLY_BUDGET_USD: ${CLOUD_MONTHLY_BUDGET_USD:-5}
+      # Local private web search (ADR-0024). Opt-in: searxng runs under the optional "search"
+      # profile of the ai stack. Set to http://searxng:8080 once that profile is up.
       SEARXNG_BASE_URL: ${SEARXNG_BASE_URL:-}
-      WHISPER_URL: tcp://whisper:10300
-      PIPER_URL: tcp://piper:10200
-      WYOMING_STT_HOST: ${WYOMING_STT_HOST:-}
+      # Wyoming voice (ai stack, profile "voice"): reached by service name over jarvis-ai.
+      WYOMING_STT_HOST: ${WYOMING_STT_HOST:-whisper}
       WYOMING_STT_PORT: ${WYOMING_STT_PORT:-10300}
-      WYOMING_TTS_HOST: ${WYOMING_TTS_HOST:-}
+      WYOMING_TTS_HOST: ${WYOMING_TTS_HOST:-piper}
       WYOMING_TTS_PORT: ${WYOMING_TTS_PORT:-10200}
       NTFY_BASE_URL: http://ntfy:8080
       NTFY_TOPIC: ${NTFY_TOPIC:-jarvis}

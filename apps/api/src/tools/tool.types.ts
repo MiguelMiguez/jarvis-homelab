@@ -1,6 +1,6 @@
 import type { ClassConstructor } from 'class-transformer';
 import type { AuthenticatedUser } from '../auth/auth.constants.js';
-import type { RiskLevel, UserRole } from '../generated/prisma/client.js';
+import type { RiskLevel, ToolInvocationSource, UserRole } from '../generated/prisma/client.js';
 
 /**
  * Read tools only observe (L0). Write tools change something (L1 benign, L2 operational).
@@ -21,6 +21,8 @@ export interface ToolContext {
   invocationId: string;
   /** Aborted on timeout: executors must pass it to any I/O they perform. */
   signal: AbortSignal;
+  /** Who requested the invocation (UI/API or a model). Undefined is treated as `llm` by personal tools. */
+  source?: ToolInvocationSource;
 }
 
 export interface ToolDefinition<TArgs extends object = object, TResult = unknown> {
@@ -36,6 +38,11 @@ export interface ToolDefinition<TArgs extends object = object, TResult = unknown
   readonly argsType: ClassConstructor<TArgs>;
   /** Default 10 s. */
   readonly timeoutMs?: number;
+  /**
+   * Reads or writes the user's personal data (profile, memories, reminders, later home state).
+   * Personal tools are never offered to cloud LLMs (ADR-0007); ChatService filters on this flag.
+   */
+  readonly personal?: boolean;
   execute(args: TArgs, context: ToolContext): Promise<TResult>;
 }
 

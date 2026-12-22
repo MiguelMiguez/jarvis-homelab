@@ -80,3 +80,25 @@
   align-items: flex-end;
   gap: var(--spacing-sm);
 }
+
+.composer .composer__settings-toggle {
+  display: var(--composer-settings-toggle-display);
+}
+
+/* Always visible on desktop; a disclosure on small screens. */
+.composer__settings {
+  display: var(--composer-settings-display);
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+  width: 100%;
+}
+
+.composer__settings--open {
+  display: flex;
+}
+
+.composer__setting {
+  flex: 1;
+  min-width: var(--filter-field-min-width);
+}

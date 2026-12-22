@@ -5,8 +5,9 @@ import { Loader } from '../../../components/Loader';
 import { MessageBubble, type MessageBubbleStatus } from '../../../components/MessageBubble';
 import { MessageList } from '../../../components/MessageList';
 import type { PendingReply } from '../../../hooks/chat/useChatThread';
-import type { ChatMessage, MessageRole } from '../../../interfaces';
+import type { ChatMessage, MessageRole, MessageSpeechControls } from '../../../interfaces';
 import { formatNumber, formatTime } from '../../../utils/format';
+import { speakMessageActions } from './voiceActions';
 
 const ROLE_META: Record<MessageRole, { author: string; icon: LucideIcon }> = {
   user: { author: 'Vos', icon: User },
@@ -63,10 +64,12 @@ interface ChatThreadProps {
   error: string | null;
   onRetry: () => void;
   isNew: boolean;
+  /** Read-aloud (TTS) for stored assistant messages; omitted → no speak action. */
+  speech?: MessageSpeechControls;
 }
 
 /** Thread rendering: stored messages + optimistic user message + streaming reply. */
-export const ChatThread = ({ messages, pending, optimisticUser, loading, error, onRetry, isNew }: ChatThreadProps) => {
+export const ChatThread = ({ messages, pending, optimisticUser, loading, error, onRetry, isNew, speech }: ChatThreadProps) => {
   if (loading) return <Loader label="Cargando conversación…" />;
   if (error) return <ErrorState message={error} onRetry={onRetry} />;
 
@@ -99,6 +102,7 @@ export const ChatThread = ({ messages, pending, optimisticUser, loading, error, 
             timestamp={formatTime(message.createdAt)}
             dateTime={message.createdAt}
             meta={messageMeta(message)}
+            actions={message.role === 'assistant' ? speakMessageActions(speech, message.id, message.content) : undefined}
           />
         );
       })}

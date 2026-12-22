@@ -28,7 +28,8 @@ export class NotifySendTool implements ToolDefinition<NotifySendArgs> {
   readonly description = 'Envía una notificación push al celular del usuario a través de ntfy.';
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
-  readonly requiredRoles = ['admin', 'member'] as const;
+  /** Admin-only: the ntfy topic is shared and belongs to the admin (no per-user topics yet). */
+  readonly requiredRoles = ['admin'] as const;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {

@@ -13,7 +13,6 @@ import type { AuthenticatedUser } from '../auth/auth.constants.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Conversation, Message } from '../generated/prisma/client.js';
 import { ProfileService } from '../profile/profile.service.js';
-import { PERSONAL_TOOL_PREFIXES } from '../tools/builtin/personal-tools.js';
 import { ToolError } from '../tools/tool-error.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
 import { ToolsService } from '../tools/tools.service.js';
@@ -33,6 +32,15 @@ const DETAIL_MAX_MESSAGES = 200;
 const PLACEHOLDER_TITLE = '';
 /** Maximum LLM ↔ tool round-trips per user message. */
 export const MAX_AGENT_STEPS = 5;
+/** Max characters of one tool result fed back to the model (several must fit a ~16k-token context). */
+export const MAX_TOOL_MESSAGE_CHARS = 8_000;
+export const TOOL_MESSAGE_TRUNCATION_MARKER = '…[truncado]';
+
+/** Bounds a tool message for the model context (the full result stays in ToolInvocation). */
+export function capToolContent(content: string): string {
+  if (content.length <= MAX_TOOL_MESSAGE_CHARS) return content;
+  return content.slice(0, MAX_TOOL_MESSAGE_CHARS - TOOL_MESSAGE_TRUNCATION_MARKER.length) + TOOL_MESSAGE_TRUNCATION_MARKER;
+}
 
 export type ReplyEvent =
   | { type: 'delta'; text: string }
@@ -83,10 +91,6 @@ export function toMessageDto(m: Message): MessageDto {
     completionTokens: m.completionTokens,
     createdAt: m.createdAt.toISOString(),
   };
-}
-
-function isPersonalTool(toolId: string): boolean {
-  return PERSONAL_TOOL_PREFIXES.some((prefix) => toolId.startsWith(prefix));
 }
 
 /**
@@ -197,19 +201,20 @@ export class ChatService {
         isLocal ? this.profile.getPromptContext(user) : Promise.resolve(undefined),
       ]);
 
-      const toolSpecs: LlmToolSpec[] = selectedProvider.capabilities.tools
-        ? this.registry
-            .availableTo(user.role)
-            .filter((t) => isLocal || !isPersonalTool(t.id))
-            .map((t) => ({ name: t.id, description: t.description, parameters: t.parameters }))
+      // Personal tools (explicit `personal` flag) are local-only, like the personal context.
+      const offeredTools = selectedProvider.capabilities.tools
+        ? this.registry.availableTo(user.role).filter((t) => isLocal || !t.personal)
         : [];
+      const toolSpecs: LlmToolSpec[] = offeredTools.map((t) => ({
+        name: t.id,
+        description: t.description,
+        parameters: t.parameters,
+      }));
 
-      const workingMessages: ChatMessage[] = buildContext(
-        history.reverse(),
-        dto.content,
-        personalContext,
-        toolSpecs.length > 0,
-      );
+      const workingMessages: ChatMessage[] = buildContext(history.reverse(), dto.content, personalContext, {
+        hasTools: offeredTools.length > 0,
+        hasPersonalTools: offeredTools.some((t) => t.personal === true),
+      });
 
       activeStream = this.ai.streamChat({
         userId: user.id,
@@ -311,6 +316,8 @@ export class ChatService {
             tools: allowTools ? ctx.toolSpecs : undefined,
             sensitivity: ctx.sensitivity,
             signal: ctx.signal,
+            // Same user message: only the first call (in startReply) counts against the user rate limit.
+            continuation: true,
           });
           ctx.streamRef.current = stream;
         }
@@ -379,7 +386,7 @@ export class ChatService {
                 role: 'tool',
                 toolCallId: call.id,
                 name: call.name,
-                content: JSON.stringify(outcome.result),
+                content: capToolContent(JSON.stringify(outcome.result ?? null)),
               });
             } else {
               yield {

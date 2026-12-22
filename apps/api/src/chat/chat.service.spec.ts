@@ -2,9 +2,11 @@ import { vi } from 'vitest';
 import type { AiChatInput, AiStreamEvent } from '../ai/ai.service.js';
 import type { LlmProvider } from '../ai/llm.types.js';
 import type { AuthenticatedUser } from '../auth/auth.constants.js';
+import { HomeAssistantClient } from '../integrations/home-assistant/ha.client.js';
+import { HOME_TOOLS } from '../tools/builtin/home-tools.js';
 import { ToolError } from '../tools/tool-error.js';
 import { NoArguments, NO_PARAMETERS, type ToolDefinition } from '../tools/tool.types.js';
-import { ChatService, type ReplyEvent } from './chat.service.js';
+import { ChatService, MAX_TOOL_MESSAGE_CHARS, TOOL_MESSAGE_TRUNCATION_MARKER, type ReplyEvent } from './chat.service.js';
 
 const USER: AuthenticatedUser = {
   id: '01950000-0000-7000-8000-000000000001',
@@ -28,7 +30,7 @@ function fakeProvider(locality: 'local' | 'cloud', id = locality === 'local' ? '
   };
 }
 
-function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][]) {
+function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][], extraTools: ToolDefinition[] = []) {
   const provider = fakeProvider(locality);
   let callIndex = 0;
   const capturedInputs: AiChatInput[] = [];
@@ -85,7 +87,18 @@ function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][]) {
 
   const fakeTools: ToolDefinition[] = [
     {
+      id: 'system.api_health',
+      description: 'Estado de la API',
+      category: 'read',
+      riskLevel: 'L0',
+      requiredRoles: ['admin', 'member'],
+      parameters: NO_PARAMETERS,
+      argsType: NoArguments,
+      execute: async () => ({ status: 'ok' }),
+    },
+    {
       id: 'system.current_time',
+      personal: true,
       description: 'Hora actual',
       category: 'read',
       riskLevel: 'L0',
@@ -96,6 +109,7 @@ function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][]) {
     },
     {
       id: 'memory.remember',
+      personal: true,
       description: 'Guardar recuerdo',
       category: 'write',
       riskLevel: 'L1',
@@ -107,7 +121,7 @@ function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][]) {
   ];
 
   const registry = {
-    availableTo: vi.fn(() => fakeTools),
+    availableTo: vi.fn(() => [...fakeTools, ...extraTools]),
   };
 
   const profile = {
@@ -183,6 +197,66 @@ describe('ChatService agent tool-calling loop', () => {
     expect(capturedInputs[1]?.messages.some((m) => m.role === 'tool' && m.content.includes('12:00'))).toBe(true);
     // Local provider received personal profile context in system prompt
     expect(capturedInputs[0]?.messages[0]?.content).toContain('Ingeniero y dueño del homelab');
+    expect(capturedInputs[0]?.messages[0]?.content).toContain('recuerdos y recordatorios');
+    expect(capturedInputs[0]?.tools?.map((t) => t.name)).toEqual([
+      'system.api_health',
+      'system.current_time',
+      'memory.remember',
+    ]);
+  });
+
+  it('counts only the first LLM call of a reply against the user rate limit', async () => {
+    const { service, tools, capturedInputs } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'tool_calls', calls: [{ id: 'c1', name: 'system.api_health', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'tool_calls', calls: [{ id: 'c2', name: 'system.api_health', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'delta', text: 'Todo bien.' },
+        { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'stop' },
+      ],
+    ]);
+    tools.invoke.mockResolvedValue({ invocationId: 'inv', toolId: 'system.api_health', status: 'succeeded', result: {} });
+
+    const reply = await service.startReply(USER, CONV_ID, { content: 'Estado' }, new AbortController().signal);
+    await collect(reply.events);
+
+    expect(capturedInputs.map((i) => i.continuation)).toEqual([undefined, true, true]);
+  });
+
+  it('caps oversized tool results before feeding them back to the model', async () => {
+    const { service, tools, capturedInputs } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'tool_calls', calls: [{ id: 'c1', name: 'system.api_health', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'delta', text: 'ok' },
+        { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'stop' },
+      ],
+    ]);
+    tools.invoke.mockResolvedValueOnce({
+      invocationId: 'inv',
+      toolId: 'system.api_health',
+      status: 'succeeded',
+      result: { blob: 'x'.repeat(30_000) },
+    });
+
+    const reply = await service.startReply(USER, CONV_ID, { content: 'Estado' }, new AbortController().signal);
+    await collect(reply.events);
+
+    const toolMessage = capturedInputs[1]?.messages.find((m) => m.role === 'tool');
+    expect(toolMessage?.content).toHaveLength(MAX_TOOL_MESSAGE_CHARS);
+    expect(toolMessage?.content.endsWith(TOOL_MESSAGE_TRUNCATION_MARKER)).toBe(true);
   });
 
   it('surfaces L2 pending_approval without executing the action', async () => {
@@ -263,6 +337,32 @@ describe('ChatService agent tool-calling loop', () => {
 
     expect(profile.getPromptContext).not.toHaveBeenCalled();
     expect(capturedInputs[0]?.messages[0]?.content).not.toContain('Ingeniero');
-    expect(capturedInputs[0]?.tools?.map((t) => t.name)).toEqual(['system.current_time']);
+    // Tools flagged `personal` (including system.current_time, which reads the profile) stay local.
+    expect(capturedInputs[0]?.tools?.map((t) => t.name)).toEqual(['system.api_health']);
+    // The prompt only advertises the tools actually offered.
+    expect(capturedInputs[0]?.messages[0]?.content).toContain('herramientas');
+    expect(capturedInputs[0]?.messages[0]?.content).not.toMatch(/recuerdos|recordatorios|fecha\/hora/);
+  });
+
+  it('offers every home.* tool to local providers only (home state is personal data)', async () => {
+    const ha = new HomeAssistantClient({ homeAssistant: null } as never);
+    const homeTools: ToolDefinition[] = HOME_TOOLS.map((Tool) => new Tool(ha) as unknown as ToolDefinition);
+    expect(homeTools.length).toBeGreaterThan(0);
+    expect(homeTools.every((t) => t.id.startsWith('home.') && t.personal === true)).toBe(true);
+
+    const stream: AiStreamEvent[] = [
+      { type: 'start', provider: 'x', model: 'm', locality: 'cloud' },
+      { type: 'delta', text: 'ok' },
+      { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'stop' },
+    ];
+    const cloud = makeDeps('cloud', [stream], homeTools);
+    await collect((await cloud.service.startReply(USER, CONV_ID, { content: 'Hola', provider: 'openai' }, new AbortController().signal)).events);
+    const cloudNames = cloud.capturedInputs[0]?.tools?.map((t) => t.name) ?? [];
+    expect(cloudNames.some((n) => n.startsWith('home.'))).toBe(false);
+
+    const local = makeDeps('local', [stream], homeTools);
+    await collect((await local.service.startReply(USER, CONV_ID, { content: 'Hola' }, new AbortController().signal)).events);
+    const localNames = local.capturedInputs[0]?.tools?.map((t) => t.name) ?? [];
+    expect(localNames).toEqual(expect.arrayContaining(homeTools.map((t) => t.id)));
   });
 });

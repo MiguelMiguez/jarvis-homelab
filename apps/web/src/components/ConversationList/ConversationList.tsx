@@ -70,7 +70,7 @@ export const ConversationList = ({
   hasMore = false,
   loadingMore = false,
   onLoadMore,
-  header,
+  primaryAction,
   className,
 }: ConversationListProps) => {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -106,7 +106,12 @@ export const ConversationList = ({
                     <span className="conversation-list__title">{item.title || untitledLabel}</span>
                     {item.subtitle && <span className="conversation-list__subtitle">{item.subtitle}</span>}
                   </button>
-                  {item.badge && <span className="conversation-list__badge">{item.badge}</span>}
+                  {item.badge && (
+                    <span className="conversation-list__badge">
+                      <item.badge.icon aria-hidden="true" />
+                      <span className="sr-only">{item.badge.label}</span>
+                    </span>
+                  )}
                   {onRename && (
                     <IconButton
                       icon={Pencil}
@@ -127,7 +132,13 @@ export const ConversationList = ({
 
   return (
     <nav className={cx('conversation-list', className)} aria-label={ariaLabel}>
-      {header && <div className="conversation-list__header">{header}</div>}
+      {primaryAction && (
+        <div className="conversation-list__header">
+          <Button icon={primaryAction.icon} fullWidth onClick={primaryAction.onClick} disabled={primaryAction.disabled}>
+            {primaryAction.label}
+          </Button>
+        </div>
+      )}
       <div className="conversation-list__body">
         {renderBody()}
         {hasMore && onLoadMore && items.length > 0 && (
