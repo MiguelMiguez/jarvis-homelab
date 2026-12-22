@@ -165,4 +165,32 @@ describe('ProfileService', () => {
       ]);
     });
   });
+
+  describe('reminder notification reset', () => {
+    const DUE = new Date('2026-12-23T12:00:00Z');
+    type UpdateArgs = { data: Record<string, unknown> };
+
+    async function updateWith(existingStatus: string, dto: Record<string, unknown>) {
+      const { service, prisma } = setup();
+      prisma.reminder.findFirst.mockResolvedValueOnce({
+        id: 'r1',
+        status: existingStatus,
+        completedAt: null,
+        dueAt: DUE,
+      } as never);
+      await service.updateReminder(USER, 'r1', dto as never);
+      return (prisma.reminder.update.mock.calls[0] as unknown as [UpdateArgs])[0].data;
+    }
+
+    it('clears notifiedAt when dueAt changes or the reminder is reopened', async () => {
+      expect(await updateWith('pending', { dueAt: '2026-12-24T12:00:00Z' })).toMatchObject({ notifiedAt: null });
+      expect(await updateWith('completed', { status: 'pending' })).toMatchObject({ notifiedAt: null });
+    });
+
+    it('keeps notifiedAt when nothing relevant changes', async () => {
+      expect(await updateWith('pending', { title: 'Otro título' })).not.toHaveProperty('notifiedAt');
+      expect(await updateWith('pending', { dueAt: DUE.toISOString() })).not.toHaveProperty('notifiedAt');
+      expect(await updateWith('pending', { status: 'completed' })).not.toHaveProperty('notifiedAt');
+    });
+  });
 });

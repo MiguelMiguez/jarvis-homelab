@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+import type { IconButtonAction } from '../IconButton';
 
 export type MessageBubbleSender = 'user' | 'assistant' | 'system' | 'tool';
 export type MessageBubbleStatus = 'complete' | 'streaming' | 'pending' | 'error' | 'cancelled';
@@ -21,7 +22,7 @@ export interface MessageBubbleProps {
   /** Text shown for pending/error/cancelled states. */
   statusText?: string;
   avatarIcon?: LucideIcon;
-  /** Trailing actions (copy, speak...). */
-  actions?: ReactNode;
+  /** Trailing icon actions (speak, copy...), rendered as small ghost IconButtons. */
+  actions?: readonly IconButtonAction[];
   className?: string;
 }

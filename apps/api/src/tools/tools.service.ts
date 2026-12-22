@@ -18,6 +18,18 @@ import {
 export const TOOL_CALLS_PER_MINUTE = 30;
 const FORBIDDEN_ARGUMENT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+/** Paths of prototype-related keys anywhere in a JSON value (arguments are small; depth is bounded). */
+export function forbiddenKeyPaths(value: unknown, prefix = '', depth = 0): string[] {
+  if (depth > 8 || value === null || typeof value !== 'object') return [];
+  const out: string[] = [];
+  for (const key of Object.keys(value)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (FORBIDDEN_ARGUMENT_KEYS.has(key)) out.push(path);
+    else out.push(...forbiddenKeyPaths((value as Record<string, unknown>)[key], path, depth + 1));
+  }
+  return out;
+}
+
 export interface InvokeRequest {
   toolId: string;
   rawArguments: unknown;
@@ -260,8 +272,8 @@ export class ToolsService {
     if (typeof value !== 'object' || Array.isArray(value)) {
       throw new ToolError('invalid_arguments', 'Arguments must be a JSON object');
     }
-    // class-transformer silently skips these keys; reject them explicitly like any extra property.
-    const forbidden = Object.keys(value).filter((key) => FORBIDDEN_ARGUMENT_KEYS.has(key));
+    // class-transformer silently skips (or crashes on) these keys, also when nested: reject them explicitly.
+    const forbidden = forbiddenKeyPaths(value);
     if (forbidden.length > 0) {
       throw new ToolError('invalid_arguments', 'Invalid tool arguments', forbidden.map((k) => `${k}: property not allowed`));
     }

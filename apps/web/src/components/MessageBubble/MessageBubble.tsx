@@ -1,5 +1,6 @@
 import { AlertCircle, Ban } from 'lucide-react';
 import { cx } from '../../utils/classNames';
+import { IconButton } from '../IconButton';
 import type { MessageBubbleProps } from './types';
 import './MessageBubble.css';
 
@@ -18,6 +19,7 @@ export const MessageBubble = ({
   className,
 }: MessageBubbleProps) => {
   const streaming = status === 'streaming' || status === 'pending';
+  const hasActions = actions !== undefined && actions.length > 0;
   return (
     <article
       className={cx('message-bubble', `message-bubble--${sender}`, `message-bubble--${status}`, className)}
@@ -49,10 +51,16 @@ export const MessageBubble = ({
             {statusText}
           </output>
         )}
-        {(meta || actions) && (
+        {(meta || hasActions) && (
           <footer className="message-bubble__footer">
             {meta && <div className="message-bubble__meta">{meta}</div>}
-            {actions && <div className="message-bubble__actions">{actions}</div>}
+            {hasActions && (
+              <div className="message-bubble__actions">
+                {actions.map(({ id, ...action }) => (
+                  <IconButton key={id} size="sm" {...action} />
+                ))}
+              </div>
+            )}
           </footer>
         )}
       </div>

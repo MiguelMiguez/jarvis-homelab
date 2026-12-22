@@ -44,5 +44,19 @@ pida información actualizada o externa.
 - Los motores upstream pueden aplicar rate-limits ocasionales a SearXNG.
 
 ## Consecuencias
-- Pendiente de implementación en Ola 2: agregar servicio `searxng` en `infra/compose/ai/compose.yaml`
-  (profile `search`), variable opcional `SEARXNG_BASE_URL` en `apps/api` y tool `web.search`.
+- Implementado en desarrollo (Ola 2), **pendiente de despliegue y verificación en el host**:
+  - Herramienta `web.search` (L0, `admin`/`member`, no `personal`) en
+    `apps/api/src/tools/builtin/web-tools.ts` y cliente `SearxngClient`
+    (`apps/api/src/integrations/search/searxng.client.ts`): máximo 5 resultados, snippets
+    recortados. Cubierto por tests unitarios con respuestas simuladas.
+  - Variable opcional `SEARXNG_BASE_URL` en `apps/api` (sin valor: `web.search` no configurada).
+    En Compose queda opt-in: `http://searxng:8080` cuando el stack `ai` corre con el perfil `search`.
+  - Servicio `searxng` en `infra/compose/ai/compose.yaml` (perfil `search`, red `jarvis-ai`,
+    `127.0.0.1:8888`) con tag fijado `2026.12.22-3d7dbb6a3`, verificado en Docker Hub el
+    2026-12-22. En Docker Desktop (no en el host) se comprobó con ese tag y las mismas opciones de
+    seguridad: el healthcheck `wget .../healthz` responde y `format=json` devuelve resultados,
+    **siempre que `settings.yml` exista antes del primer arranque** (sin `DAC_OVERRIDE` el
+    entrypoint no puede crearlo). Plantilla: `infra/compose/ai/searxng-settings.yml.example`.
+- Pendiente de verificar en el host: arranque con `/srv/appdata/searxng`, consultas reales desde
+  `jarvis-api` por la red `jarvis-ai` y rate-limits de los motores upstream. Algunos motores
+  (wikipedia, wikidata, openstreetmap) piden `general.contact_url` y no se cargan sin él.

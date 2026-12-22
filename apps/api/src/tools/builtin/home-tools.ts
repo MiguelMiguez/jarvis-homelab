@@ -1,8 +1,27 @@
 import { Injectable } from '@nestjs/common';
-import { IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
 import {
+  IsIn,
+  IsInt,
+  IsObject,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  Min,
+  ValidateBy,
+  type ValidationArguments,
+} from 'class-validator';
+import {
+  HA_DATA_KEY_PATTERN,
+  HA_DATA_MAX_KEYS,
+  HA_SCRIPT_ENTITY_PATTERN,
+  HA_SERVICE_ALLOWLIST,
   HA_WRITABLE_DOMAINS,
+  haDataViolations,
+  haEntityViolation,
+  haServiceViolation,
   HomeAssistantClient,
+  type HaServiceData,
   type HaWritableDomain,
 } from '../../integrations/home-assistant/ha.client.js';
 import type { ToolContext, ToolDefinition, ToolParametersSchema } from '../tool.types.js';
@@ -27,6 +46,7 @@ export class HomeListEntitiesTool implements ToolDefinition<HomeListEntitiesArgs
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -62,6 +82,7 @@ export class HomeGetStateTool implements ToolDefinition<HomeGetStateArgs> {
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -83,33 +104,79 @@ export class HomeGetStateTool implements ToolDefinition<HomeGetStateArgs> {
   }
 }
 
+/** `service` must be allowlisted for the sibling `domain` (HA_SERVICE_ALLOWLIST). */
+function IsAllowedHaService(): PropertyDecorator {
+  return ValidateBy({
+    name: 'isAllowedHaService',
+    validator: {
+      validate: (value: unknown, args?: ValidationArguments) =>
+        typeof value === 'string' &&
+        haServiceViolation(String((args?.object as { domain?: unknown } | undefined)?.domain), value) === null,
+      defaultMessage: () => 'service is not allowed for this domain',
+    },
+  });
+}
+
+/** `entityId` must belong to the sibling `domain` (`<domain>.<object_id>`): no domain-wide calls. */
+function IsEntityOfDomain(): PropertyDecorator {
+  return ValidateBy({
+    name: 'isEntityOfDomain',
+    validator: {
+      validate: (value: unknown, args?: ValidationArguments) =>
+        haEntityViolation(String((args?.object as { domain?: unknown } | undefined)?.domain), value) === null,
+      defaultMessage: () => 'entityId must start with "<domain>."',
+    },
+  });
+}
+
+/** Flat primitive map, ≤10 snake_case keys, no targeting keys (entity_id, device_id, area_id, ...). */
+function IsSafeHaServiceData(): PropertyDecorator {
+  return ValidateBy({
+    name: 'isSafeHaServiceData',
+    validator: {
+      validate: (value: unknown) => haDataViolations(value).length === 0,
+      defaultMessage: () =>
+        `data must be a flat object of at most ${HA_DATA_MAX_KEYS} snake_case keys with string/number/boolean values and no targeting keys (entity_id, device_id, area_id, floor_id, label_id)`,
+    },
+  });
+}
+
 export class HomeCallServiceArgs {
   @IsIn(HA_WRITABLE_DOMAINS)
   domain!: HaWritableDomain;
 
   @IsString()
   @Matches(SERVICE_PATTERN)
+  @IsAllowedHaService()
   service!: string;
 
-  @IsOptional()
   @IsString()
   @Matches(ENTITY_PATTERN)
-  entityId?: string;
+  @IsEntityOfDomain()
+  entityId!: string;
 
   @IsOptional()
   @IsObject()
-  data?: Record<string, unknown>;
+  @IsSafeHaServiceData()
+  data?: HaServiceData;
 }
 
-/** L1: invoke an allowlisted Home Assistant service (lights, switches, climate, TV media_player, scenes). */
+const SERVICE_SUMMARY = Object.entries(HA_SERVICE_ALLOWLIST)
+  .map(([domain, services]) => `${domain}: ${services.join('/')}`)
+  .join('; ');
+
+/** L1: invoke an allowlisted service on one Home Assistant entity (lights, switches, fans, climate, TV, scenes). */
 @Injectable()
 export class HomeCallServiceTool implements ToolDefinition<HomeCallServiceArgs> {
   readonly id = 'home.call_service';
   readonly description =
-    'Controla dispositivos de la casa en Home Assistant (dominios permitidos: light, switch, fan, climate, media_player, scene, script).';
+    `Controla un dispositivo de la casa en Home Assistant. Servicios permitidos por dominio: ${SERVICE_SUMMARY}. ` +
+    'entityId es obligatorio y debe pertenecer al dominio (ej. light.escritorio). ' +
+    'data solo admite valores simples y nunca entity_id/device_id/area_id. Los scripts no se ejecutan con esta herramienta.';
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -121,19 +188,23 @@ export class HomeCallServiceTool implements ToolDefinition<HomeCallServiceArgs> 
       service: {
         type: 'string',
         pattern: '^[a-z][a-z0-9_]{0,63}$',
-        description: 'Servicio a ejecutar (ej. turn_on, turn_off, toggle, select_source, set_temperature).',
+        description: `Servicio permitido para el dominio (${SERVICE_SUMMARY}).`,
       },
       entityId: {
         type: 'string',
         pattern: '^[a-z][a-z0-9_]*\\.[a-z0-9_]+$',
-        description: 'Entidad objetivo (ej. light.escritorio, media_player.tv_samsung).',
+        description: 'Entidad objetivo, con el mismo dominio (ej. light.escritorio, media_player.tv_samsung).',
       },
       data: {
         type: 'object',
-        description: 'Parámetros adicionales del servicio (ej. { "temperature": 22 } o { "source": "HDMI1" }).',
+        maxProperties: HA_DATA_MAX_KEYS,
+        propertyNames: { pattern: HA_DATA_KEY_PATTERN.source },
+        additionalProperties: { type: ['string', 'number', 'boolean'] },
+        description:
+          'Parámetros adicionales simples del servicio (ej. { "temperature": 22 } o { "source": "HDMI1" }). Sin entity_id/device_id/area_id.',
       },
     },
-    required: ['domain', 'service'],
+    required: ['domain', 'service', 'entityId'],
     additionalProperties: false,
   };
   readonly argsType = HomeCallServiceArgs;
@@ -142,6 +213,46 @@ export class HomeCallServiceTool implements ToolDefinition<HomeCallServiceArgs> 
 
   execute(args: HomeCallServiceArgs, context: ToolContext) {
     return this.ha.callService(args.domain, args.service, args.entityId, args.data, context.signal);
+  }
+}
+
+export class HomeRunScriptArgs {
+  @IsString()
+  @Matches(HA_SCRIPT_ENTITY_PATTERN)
+  entityId!: string;
+}
+
+/**
+ * L2: run one Home Assistant script. Scripts can do anything (unlock doors, disarm alarms), so the
+ * request waits for human approval (approval flow + re-authentication) and accepts no variables.
+ */
+@Injectable()
+export class HomeRunScriptTool implements ToolDefinition<HomeRunScriptArgs> {
+  readonly id = 'home.run_script';
+  readonly description =
+    'Solicita ejecutar un script de Home Assistant (script.*). Requiere aprobación humana antes de ejecutarse; no acepta parámetros.';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L2' as const;
+  readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      entityId: {
+        type: 'string',
+        pattern: '^script\\.[a-z0-9_]+$',
+        description: 'Entidad de script en Home Assistant (ej. script.modo_cine).',
+      },
+    },
+    required: ['entityId'],
+    additionalProperties: false,
+  };
+  readonly argsType = HomeRunScriptArgs;
+
+  constructor(private readonly ha: HomeAssistantClient) {}
+
+  execute(args: HomeRunScriptArgs, context: ToolContext) {
+    return this.ha.runScript(args.entityId, context.signal);
   }
 }
 
@@ -165,6 +276,7 @@ export class HomeCalendarEventsTool implements ToolDefinition<HomeCalendarEvents
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -201,4 +313,5 @@ export const HOME_TOOLS = [
   HomeGetStateTool,
   HomeCallServiceTool,
   HomeCalendarEventsTool,
+  HomeRunScriptTool,
 ];

@@ -376,10 +376,13 @@ model Reminder {
   status      ReminderStatus @default(pending)
   createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   completedAt DateTime?      @map("completed_at") @db.Timestamptz(3)
+  /// When the due notification was pushed (ntfy). Null = not notified yet; reset when dueAt changes or it reopens.
+  notifiedAt  DateTime?      @map("notified_at") @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, status, dueAt])
+  @@index([status, notifiedAt, dueAt])
   @@map("reminders")
 }
 

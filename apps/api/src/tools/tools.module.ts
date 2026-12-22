@@ -9,6 +9,7 @@ import {
   HomeCallServiceTool,
   HomeGetStateTool,
   HomeListEntitiesTool,
+  HomeRunScriptTool,
 } from './builtin/home-tools.js';
 import { NotifySendTool } from './builtin/notify-tools.js';
 import {
@@ -60,6 +61,7 @@ import { ToolsService } from './tools.service.js';
         HomeGetStateTool,
         HomeCallServiceTool,
         HomeCalendarEventsTool,
+        HomeRunScriptTool,
         WebSearchTool,
         NotifySendTool,
       ],

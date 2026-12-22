@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { ApiOkResponse, ApiOperation, ApiPayloadTooLargeResponse, ApiTags, ApiTooManyRequestsResponse } from '@nestjs/swagger';
 import { ApiAuth } from '../auth/auth.decorators.js';
 import {
   SynthesizeRequestDto,
@@ -8,6 +8,7 @@ import {
   TranscribeResponseDto,
   VoiceStatusDto,
 } from './dto/voice.dto.js';
+import { VoiceRateLimitGuard } from './voice-rate-limit.guard.js';
 import { extractPcmFromWav } from './wav-utils.js';
 import { WyomingClient } from './wyoming.client.js';
 
@@ -27,6 +28,9 @@ export class VoiceController {
   @Post('transcribe')
   @ApiOperation({ summary: 'Transcribe 16-bit PCM WAV audio locally via Wyoming faster-whisper' })
   @ApiOkResponse({ type: TranscribeResponseDto })
+  @ApiPayloadTooLargeResponse({ description: 'JSON body over 4 MB' })
+  @ApiTooManyRequestsResponse({ description: 'rate_limited (per user)' })
+  @UseGuards(VoiceRateLimitGuard)
   async transcribe(@Body() body: TranscribeRequestDto): Promise<TranscribeResponseDto> {
     const wav = Buffer.from(body.audioBase64, 'base64');
     const pcm = extractPcmFromWav(wav);
@@ -37,6 +41,8 @@ export class VoiceController {
   @Post('synthesize')
   @ApiOperation({ summary: 'Synthesize speech locally via Wyoming Piper (returns base64 WAV)' })
   @ApiOkResponse({ type: SynthesizeResponseDto })
+  @ApiTooManyRequestsResponse({ description: 'rate_limited (per user)' })
+  @UseGuards(VoiceRateLimitGuard)
   async synthesize(@Body() body: SynthesizeRequestDto): Promise<SynthesizeResponseDto> {
     const wav = await this.wyoming.synthesize(body.text);
     return { audioBase64: wav.toString('base64'), mimeType: 'audio/wav' };

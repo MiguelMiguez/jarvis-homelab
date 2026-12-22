@@ -1,13 +1,25 @@
 import type { LucideIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+
+/** Small trailing marker: icon shown, label for screen readers (e.g. a lock for sensitive items). */
+export interface ConversationListBadge {
+  icon: LucideIcon;
+  label: string;
+}
+
+/** Full-width button above the list (e.g. "new conversation"). */
+export interface ConversationListAction {
+  label: string;
+  icon?: LucideIcon;
+  onClick: () => void;
+  disabled?: boolean;
+}
 
 export interface ConversationListItem {
   id: string;
   title: string;
   /** Secondary line (relative date...). */
   subtitle?: string;
-  /** Small trailing marker (e.g. a lock icon for sensitive items). */
-  badge?: ReactNode;
+  badge?: ConversationListBadge;
 }
 
 export interface ConversationListProps {
@@ -29,7 +41,7 @@ export interface ConversationListProps {
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
-  /** Top slot (new conversation button, filters). */
-  header?: ReactNode;
+  /** Primary button above the list. */
+  primaryAction?: ConversationListAction;
   className?: string;
 }

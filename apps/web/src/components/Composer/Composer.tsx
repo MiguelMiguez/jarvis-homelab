@@ -2,6 +2,7 @@ import { SendHorizontal, Square } from 'lucide-react';
 import { useId, type FormEvent, type KeyboardEvent } from 'react';
 import { cx } from '../../utils/classNames';
 import { IconButton } from '../IconButton';
+import { ComposerSettings } from './ComposerSettings';
 import type { ComposerProps } from './types';
 import './Composer.css';
 
@@ -21,8 +22,8 @@ export const Composer = ({
   maxLength,
   submitLabel = 'Enviar',
   cancelLabel = 'Detener respuesta',
-  leading,
-  footer,
+  leadingActions,
+  settings,
   hint = 'Enter para enviar · Shift+Enter para nueva línea',
   className,
 }: ComposerProps) => {
@@ -46,7 +47,13 @@ export const Composer = ({
   return (
     <form className={cx('composer', disabled && 'composer--disabled', className)} onSubmit={handleSubmit}>
       <div className="composer__box">
-        {leading && <div className="composer__leading">{leading}</div>}
+        {leadingActions && leadingActions.length > 0 && (
+          <div className="composer__leading">
+            {leadingActions.map(({ id, ...action }) => (
+              <IconButton key={id} {...action} />
+            ))}
+          </div>
+        )}
         <label htmlFor={inputId} className="sr-only">
           {label}
         </label>
@@ -78,7 +85,7 @@ export const Composer = ({
           </p>
         )}
       </div>
-      {footer && <div className="composer__footer">{footer}</div>}
+      {settings && <ComposerSettings settings={settings} />}
     </form>
   );
 };

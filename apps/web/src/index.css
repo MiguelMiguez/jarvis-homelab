@@ -154,21 +154,21 @@
   --form-field-width-md: 14rem;
   --message-max-width: 48rem;
   --composer-max-height: 12rem;
-  --chat-sidebar-width: 17rem;
-  --chat-grid-columns: var(--chat-sidebar-width) minmax(0, 1fr);
+  --split-view-sidebar-width: 17rem;
+  --split-view-columns: var(--split-view-sidebar-width) minmax(0, 1fr);
   /* Master/detail switches (overridden below --breakpoint-md). */
-  --chat-grid-rows-list: minmax(0, 1fr);
-  --chat-grid-rows-detail: minmax(0, 1fr);
-  --chat-sidebar-display-detail: block;
-  --chat-thread-display-list: flex;
-  --chat-back-display: none;
-  --chat-options-display: flex;
-  --chat-options-toggle-display: none;
-  --chat-action-full-display: inline-flex;
-  --chat-action-compact-display: none;
-  --chat-header-padding-inline: var(--spacing-lg);
-  --chat-panel-min-height: 20rem;
-  --chat-panel-height: calc(
+  --split-view-rows-master: minmax(0, 1fr);
+  --split-view-rows-detail: minmax(0, 1fr);
+  --split-view-sidebar-display-detail: block;
+  --split-view-content-display-master: flex;
+  --composer-settings-display: flex;
+  --composer-settings-toggle-display: none;
+  /* Elements shown only on wide screens / only below --breakpoint-md (Button vs IconButton...). */
+  --display-wide-only: inline-flex;
+  --display-compact-only: none;
+  --panel-padding-inline: var(--spacing-lg);
+  --split-view-min-height: 20rem;
+  --split-view-height: calc(
     var(--layout-viewport-height) - var(--layout-header-height) - var(--safe-area-top) - var(--layout-content-padding) -
       max(var(--layout-content-padding), var(--safe-area-bottom))
   );
@@ -327,18 +327,17 @@
     --sidebar-backdrop-display: block;
     --header-menu-display: inline-flex;
     --layout-content-padding: var(--spacing-lg);
-    /* Chat: master/detail — the list OR the thread, never both squeezed together. */
-    --chat-grid-columns: minmax(0, 1fr);
-    --chat-grid-rows-list: minmax(0, 1fr) auto;
-    --chat-grid-rows-detail: minmax(0, 1fr);
-    --chat-sidebar-display-detail: none;
-    --chat-thread-display-list: none;
-    --chat-back-display: inline-flex;
-    --chat-options-display: none;
-    --chat-options-toggle-display: inline-flex;
-    --chat-action-full-display: none;
-    --chat-action-compact-display: inline-flex;
-    --chat-header-padding-inline: var(--spacing-md);
+    /* Split views: master/detail — the list OR the detail, never both squeezed together. */
+    --split-view-columns: minmax(0, 1fr);
+    --split-view-rows-master: minmax(0, 1fr) auto;
+    --split-view-rows-detail: minmax(0, 1fr);
+    --split-view-sidebar-display-detail: none;
+    --split-view-content-display-master: none;
+    --composer-settings-display: none;
+    --composer-settings-toggle-display: inline-flex;
+    --display-wide-only: none;
+    --display-compact-only: inline-flex;
+    --panel-padding-inline: var(--spacing-md);
   }
 }
 
