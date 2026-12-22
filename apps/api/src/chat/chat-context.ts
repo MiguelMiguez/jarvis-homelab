@@ -1,6 +1,7 @@
 import type { ChatMessage } from '../ai/llm.types.js';
 import type { MessageRole } from '../generated/prisma/client.js';
 import type { PersonalPromptContext } from '../profile/profile.service.js';
+import { formatLocalDateTime } from '../profile/locale.js';
 
 /**
  * Persona only. It is NOT a security control (security-model.md): permissions, tools and
@@ -21,22 +22,34 @@ export interface StoredMessage {
   content: string;
 }
 
-export function buildSystemPrompt(personal?: PersonalPromptContext, hasTools = false): string {
+/** Which tool sentence the system prompt gets; derived from the tools actually sent to the model. */
+export interface PromptToolInfo {
+  hasTools: boolean;
+  /** Memory/reminder (personal) tools are included: only ever true for local providers. */
+  hasPersonalTools: boolean;
+}
+
+const NO_TOOLS: PromptToolInfo = { hasTools: false, hasPersonalTools: false };
+
+export function buildSystemPrompt(personal?: PersonalPromptContext, tools: PromptToolInfo = NO_TOOLS): string {
   const sections: string[] = [SYSTEM_PROMPT];
 
-  if (hasTools) {
+  if (tools.hasPersonalTools) {
     sections.push(
       'Tenés herramientas disponibles para consultar el estado del servidor, la fecha/hora actual, recuerdos y recordatorios del usuario. Usalas cuando necesites datos reales o cuando el usuario te pida recordar o agendar algo. Si una acción requiere aprobación humana (L2), indicáselo claramente.',
+    );
+  } else if (tools.hasTools) {
+    sections.push(
+      'Tenés herramientas disponibles para consultar el estado del servidor. Usalas cuando necesites datos reales. Si una acción requiere aprobación humana (L2), indicáselo claramente.',
     );
   }
 
   if (personal) {
     const lines: string[] = [];
-    const nowFormatted = new Intl.DateTimeFormat(personal.locale, {
-      timeZone: personal.timezone,
+    const nowFormatted = formatLocalDateTime(new Date(), personal.locale, personal.timezone, {
       dateStyle: 'full',
       timeStyle: 'short',
-    }).format(new Date());
+    });
 
     lines.push(`Usuario: ${personal.displayName} | Zona horaria: ${personal.timezone} | Fecha/hora local: ${nowFormatted}`);
     if (personal.bio.trim()) lines.push(`Sobre el usuario:\n${personal.bio.trim()}`);
@@ -67,7 +80,7 @@ export function buildContext(
   history: StoredMessage[],
   newUserMessage: string,
   personal?: PersonalPromptContext,
-  hasTools = false,
+  tools: PromptToolInfo = NO_TOOLS,
 ): ChatMessage[] {
   const relevant = history
     .filter((m): m is StoredMessage & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant')
@@ -83,7 +96,7 @@ export function buildContext(
   }
 
   return [
-    { role: 'system', content: buildSystemPrompt(personal, hasTools) },
+    { role: 'system', content: buildSystemPrompt(personal, tools) },
     ...kept,
     { role: 'user', content: newUserMessage },
   ];

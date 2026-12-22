@@ -1,0 +1,53 @@
+.dynamic-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+.dynamic-form--inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+.dynamic-form__fields {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+.dynamic-form--inline .dynamic-form__fields {
+  align-items: flex-end;
+  gap: var(--spacing-sm) var(--spacing-md);
+}
+
+.dynamic-form__field {
+  min-width: 0;
+}
+
+.dynamic-form__field--sm {
+  flex: 0 1 var(--form-field-width-sm);
+}
+
+.dynamic-form__field--md {
+  flex: 0 1 var(--form-field-width-md);
+}
+
+.dynamic-form__field--fill {
+  flex: 1 1 var(--form-field-min-width);
+}
+
+.dynamic-form__field--full {
+  flex: 1 1 100%;
+}
+
+.dynamic-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+}

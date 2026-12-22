@@ -218,7 +218,12 @@ export class ToolsService {
     try {
       const instance = plainToInstance(tool.argsType, args);
       const result = await Promise.race([
-        tool.execute(instance, { user: request.user, invocationId: invocation.id, signal: controller.signal }),
+        tool.execute(instance, {
+          user: request.user,
+          invocationId: invocation.id,
+          signal: controller.signal,
+          source: request.source,
+        }),
         timeout,
       ]);
       const serialized = JSON.stringify(result ?? null);

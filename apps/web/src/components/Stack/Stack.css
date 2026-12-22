@@ -1,0 +1,24 @@
+.stack {
+  --stack-gap: var(--spacing-md);
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--stack-gap);
+  min-width: 0;
+}
+
+.stack--gap-xs {
+  --stack-gap: var(--spacing-xs);
+}
+
+.stack--gap-sm {
+  --stack-gap: var(--spacing-sm);
+}
+
+.stack--gap-lg {
+  --stack-gap: var(--spacing-lg);
+}
+
+.stack--gap-xl {
+  --stack-gap: var(--spacing-xl);
+}
