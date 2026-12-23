@@ -5,7 +5,7 @@
 ## Alcance
 
 Prepara `/opt/jarvis/compose/<stack>/` con `compose.yaml` y `.env` (desde Vault) y crea las redes
-Docker compartidas `jarvis-ai` y `jarvis-notify` (`--internal`) si faltan. Levantar
+Docker compartidas `jarvis-ai`, `jarvis-notify` y `jarvis-media` (`--internal`) si faltan. Levantar
 cada stack es manual y por fase ([ADR-0016](../../../../docs/decisions/0016-ansible-host-config-secrets.md)).
 Los stacks disponibles están en [`infra/compose/`](../../../compose/README.md). Ningún stack se
 despliega por defecto: `deploy_stacks: []` hasta habilitarlos por fase. `compose.dev.yaml` nunca se copia.

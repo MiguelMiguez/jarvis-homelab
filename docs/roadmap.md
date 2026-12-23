@@ -15,6 +15,7 @@
 > | Stack `ai` (`ollama`, `qwen2.5:7b` 60 tok/s) | 3 | Desplegado en GPU; pendiente comparar modelo ~9B con tools y 16k ctx |
 > | `apps/api` + `apps/web` (chat, ciclo agente, perfil/memoria, recordatorios, tools L0/L1) | 4–5 | Implementado y testeado en dev; pendiente desplegar actualización en `jarvis` |
 > | Wave 2 en `apps/api`: `web.search` + SearXNG ([ADR-0024](./decisions/0024-local-web-search-searxng.md)), herramientas `home.*` (allowlist por dominio/servicio; scripts solo L2 con aprobación), voz por Wyoming (`/voice/*`), ntfy (`notify.send` solo admin) y jobs de automatización (recordatorios persistidos, alertas, resumen matutino) | 6–7 | Implementado y testeado en dev (unit/e2e, servicios simulados); **pendiente de despliegue y verificación** contra HA, whisper/piper, ntfy y SearXNG reales. Notificaciones solo para admins (tópico ntfy único) |
+> | Wave 3 multimedia ([ADR-0018](./decisions/0018-media-automation-and-calendar.md)): tools `media.*` personales (`search`, `request`, `status`, `play_on_tv`), webhook Radarr/Sonarr → ntfy (`POST /api/v1/webhooks/media`), compose *arr (`radarr`, `sonarr`, `prowlarr`, `qbittorrent` opcional) y red `jarvis-media` | 9 | Implementado y testeado en dev (unit, servicios simulados); **pendiente de despliegue y verificación** contra Radarr/Sonarr/Jellyfin reales y el TV Samsung. ADR-0018 sigue en *Propuesta* |
 > | Stacks `home`, `ai` (`voice`), `notify`, `media`, `cameras` | 6–10 | Pendientes de despliegue en el host real con `/srv/*` |
 
 ## Resumen
@@ -87,6 +88,8 @@
 
 ## Fase 9 — Multimedia
 - Jellyfin (NVENC), Samba con usuarios propios; excepción LAN documentada.
+- Estado: automatización *arr + tools `media.*` + webhook → ntfy implementados en dev (Wave 3),
+  pendientes de despliegue y verificación en el host.
 
 ## Fase 10 — Cámaras
 - Elegir cámaras con RTSP/ONVIF y uso local sin nube; Frigate con detector en GPU y NVDEC.

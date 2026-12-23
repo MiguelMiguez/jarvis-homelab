@@ -14,7 +14,7 @@
     # Only these services may use the host network (Home Assistant discovery).
     deploy_host_network_allowlist: [homeassistant]
     # Internal networks shared across stacks; declared "external" in the compose files.
-    deploy_shared_networks: [jarvis-ai, jarvis-notify]
+    deploy_shared_networks: [jarvis-ai, jarvis-notify, jarvis-media]
 
   roles:
     - role: directories

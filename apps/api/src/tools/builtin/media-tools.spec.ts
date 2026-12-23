@@ -68,7 +68,65 @@ describe('Media tools & MediaClient', () => {
     ]);
 
     const queue = await client.getQueueStatus(new AbortController().signal);
-    expect(queue[0]).toMatchObject({ source: 'radarr', title: 'The Matrix (1999)', progressPercent: 75 });
+    expect(queue.items[0]).toMatchObject({ source: 'radarr', title: 'The Matrix (1999)', progressPercent: 75 });
+    expect(queue.unavailable).toEqual([]);
+  });
+
+  function jsonResponse(body: unknown, status = 200) {
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  }
+
+  it('requestMovie refuses to add a movie that is already in the Radarr library (no POST)', async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.includes('/api/v3/movie/lookup/tmdb')) return jsonResponse({ id: 7, tmdbId: 603, title: 'The Matrix' });
+      if (url.includes('/api/v3/qualityprofile')) return jsonResponse([{ id: 1 }]);
+      if (url.includes('/api/v3/rootfolder')) return jsonResponse([{ path: '/movies' }]);
+      return jsonResponse({}, 201);
+    });
+    const client = new MediaClient(fakeConfig as never, fetchMock as never);
+
+    await expect(client.requestMovie(603, new AbortController().signal)).rejects.toThrow(/ya está en la biblioteca de Radarr/);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
+  it('requestSeries refuses to add a series that is already in the Sonarr library (no POST)', async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.includes('/api/v3/series/lookup')) return jsonResponse([{ id: 3, tvdbId: 81189, title: 'Breaking Bad' }]);
+      if (url.includes('/api/v3/qualityprofile')) return jsonResponse([{ id: 1 }]);
+      if (url.includes('/api/v3/rootfolder')) return jsonResponse([{ path: '/tv' }]);
+      return jsonResponse({}, 201);
+    });
+    const client = new MediaClient(fakeConfig as never, fetchMock as never);
+
+    await expect(client.requestSeries(81189, new AbortController().signal)).rejects.toThrow(/ya está en la biblioteca de Sonarr/);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
+  it('requestMovie maps a Radarr HTTP 400 on add to a clear message', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse([{ errorMessage: 'This movie has already been added' }], 400);
+      if (url.includes('/api/v3/movie/lookup/tmdb')) return jsonResponse({ tmdbId: 603, title: 'The Matrix' });
+      if (url.includes('/api/v3/qualityprofile')) return jsonResponse([{ id: 1 }]);
+      return jsonResponse([{ path: '/movies' }]);
+    });
+    const client = new MediaClient(fakeConfig as never, fetchMock as never);
+
+    await expect(client.requestMovie(603, new AbortController().signal)).rejects.toThrow(/ya existe o los datos son inválidos/);
+  });
+
+  it('media.status returns partial results and flags the service that failed', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.startsWith('http://127.0.0.1:7878')) throw new TypeError('fetch failed');
+      return jsonResponse({ records: [{ title: 'Dark S01E01', status: 'downloading', size: 100, sizeleft: 50 }] });
+    });
+    const tool = new MediaStatusTool(new MediaClient(fakeConfig as never, fetchMock as never));
+
+    const res = await tool.execute({}, { user: USER, invocationId: 'inv-2', signal: new AbortController().signal });
+    expect(res.activeCount).toBe(1);
+    expect(res.queue).toEqual([
+      { source: 'sonarr', title: 'Dark S01E01', status: 'downloading', progressPercent: 50, timeleft: null },
+    ]);
+    expect(res.unavailable).toEqual([{ source: 'radarr', reason: expect.stringContaining('No se pudo conectar') }]);
   });
 
   it('media.play_on_tv turns on the Samsung TV and selects Jellyfin by default', async () => {

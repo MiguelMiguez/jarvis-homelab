@@ -45,7 +45,8 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    networks: [default]
+    # jarvis-media: the api queries Jellyfin (library search). default keeps egress + loopback port.
+    networks: [default, jarvis-media]
     logging: *logging
 
   radarr:
@@ -74,7 +75,8 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    networks: [default]
+    # jarvis-media: api <-> radarr (media tools + webhook to http://api:3000). default: indexers, qbittorrent.
+    networks: [default, jarvis-media]
     logging: *logging
 
   sonarr:
@@ -103,7 +105,8 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    networks: [default]
+    # jarvis-media: api <-> sonarr (media tools + webhook to http://api:3000). default: indexers, qbittorrent.
+    networks: [default, jarvis-media]
     logging: *logging
 
   prowlarr:
@@ -165,4 +168,8 @@ services:
 
 networks:
   # Bridge with egress: metadata providers, indexers, and loopback publishing.
+  # Also how radarr/sonarr reach prowlarr and qbittorrent (http://qbittorrent:8085).
   default: {}
+  # Shared with core (jarvis-api). Created once, --internal (see README "Redes compartidas").
+  jarvis-media:
+    external: true

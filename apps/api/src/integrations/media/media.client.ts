@@ -19,6 +19,21 @@ export interface MediaQueueItem {
   timeleft: string | null;
 }
 
+export interface MediaQueueUnavailable {
+  source: 'radarr' | 'sonarr';
+  reason: string;
+}
+
+export interface MediaQueueStatus {
+  items: MediaQueueItem[];
+  /** Configured services whose queue could not be read (partial result). */
+  unavailable: MediaQueueUnavailable[];
+}
+
+/** Radarr/Sonarr answer 400 to an add when the item already exists or the payload is invalid. */
+const ADD_REJECTED_MESSAGE =
+  'El servicio *arr rechazó el pedido (HTTP 400): el título ya existe o los datos son inválidos.';
+
 export interface JellyfinItem {
   id: string;
   name: string;
@@ -153,6 +168,9 @@ export class MediaClient {
     if (!profiles[0] || !roots[0]) {
       throw new ToolError('execution_failed', 'Radarr no tiene quality profile o root folder configurado.');
     }
+    if (lookup.id && lookup.id > 0) {
+      throw new ToolError('execution_failed', `"${lookup.title}" ya está en la biblioteca de Radarr; no se agregó de nuevo.`);
+    }
 
     await this.arrJson<unknown>(
       radarr,
@@ -169,6 +187,7 @@ export class MediaClient {
         }),
       },
       signal,
+      ADD_REJECTED_MESSAGE,
     );
     return { added: true, title: lookup.title, tmdbId: lookup.tmdbId };
   }
@@ -187,6 +206,9 @@ export class MediaClient {
     if (!profiles[0] || !roots[0]) {
       throw new ToolError('execution_failed', 'Sonarr no tiene quality profile o root folder configurado.');
     }
+    if (series.id && series.id > 0) {
+      throw new ToolError('execution_failed', `"${series.title}" ya está en la biblioteca de Sonarr; no se agregó de nuevo.`);
+    }
 
     await this.arrJson<unknown>(
       sonarr,
@@ -204,23 +226,43 @@ export class MediaClient {
         }),
       },
       signal,
+      ADD_REJECTED_MESSAGE,
     );
     return { added: true, title: series.title, tvdbId: series.tvdbId };
   }
 
-  async getQueueStatus(signal: AbortSignal): Promise<MediaQueueItem[]> {
-    const items: MediaQueueItem[] = [];
+  /**
+   * Queue of Radarr and Sonarr. One failing (or unconfigured) service does not fail the whole
+   * status: its queue is omitted and the service is listed in `unavailable`.
+   */
+  async getQueueStatus(signal: AbortSignal): Promise<MediaQueueStatus> {
     const { radarr, sonarr } = this.config.media;
+    const sources: { source: MediaQueueItem['source']; svc: { baseUrl: string; apiKey: string } | null }[] = [
+      { source: 'radarr', svc: radarr },
+      { source: 'sonarr', svc: sonarr },
+    ];
+    const configured = sources.filter(
+      (s): s is { source: MediaQueueItem['source']; svc: { baseUrl: string; apiKey: string } } => s.svc !== null,
+    );
 
-    if (radarr) {
-      const q = await this.arrJson<RawArrQueueResponse>(radarr, '/api/v3/queue?pageSize=20', { method: 'GET' }, signal);
-      items.push(...mapQueue('radarr', q));
-    }
-    if (sonarr) {
-      const q = await this.arrJson<RawArrQueueResponse>(sonarr, '/api/v3/queue?pageSize=20', { method: 'GET' }, signal);
-      items.push(...mapQueue('sonarr', q));
-    }
-    return items;
+    const results = await Promise.allSettled(
+      configured.map(async ({ source, svc }) =>
+        mapQueue(source, await this.arrJson<RawArrQueueResponse>(svc, '/api/v3/queue?pageSize=20', { method: 'GET' }, signal)),
+      ),
+    );
+
+    const items: MediaQueueItem[] = [];
+    const unavailable: MediaQueueUnavailable[] = [];
+    results.forEach((result, i) => {
+      const source = configured[i]!.source;
+      if (result.status === 'fulfilled') {
+        items.push(...result.value);
+      } else {
+        const reason = result.reason instanceof ToolError ? result.reason.message : 'Error desconocido';
+        unavailable.push({ source, reason });
+      }
+    });
+    return { items, unavailable };
   }
 
   private requireService(svc: { baseUrl: string; apiKey: string } | null, name: string) {
@@ -235,6 +277,7 @@ export class MediaClient {
     path: string,
     init: RequestInit,
     signal: AbortSignal,
+    badRequestMessage?: string,
   ): Promise<T> {
     const base = svc.baseUrl.replace(/\/+$/, '');
     let res: Response;
@@ -253,6 +296,9 @@ export class MediaClient {
     }
     if (res.status === 401 || res.status === 403) {
       throw new ToolError('execution_failed', 'API key rechazada por el servicio *arr.');
+    }
+    if (res.status === 400 && badRequestMessage) {
+      throw new ToolError('execution_failed', badRequestMessage);
     }
     if (!res.ok) {
       throw new ToolError('execution_failed', `Servicio *arr respondió HTTP ${res.status}`);

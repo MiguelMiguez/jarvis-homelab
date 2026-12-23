@@ -107,7 +107,8 @@ export class MediaRequestTool implements ToolDefinition<MediaRequestArgs> {
 @Injectable()
 export class MediaStatusTool implements ToolDefinition<NoArguments> {
   readonly id = 'media.status';
-  readonly description = 'Muestra el estado y progreso de las descargas activas en Radarr y Sonarr.';
+  readonly description =
+    'Muestra el estado y progreso de las descargas activas en Radarr y Sonarr (si uno no responde, devuelve el resto e indica cuál falló en "unavailable").';
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -118,8 +119,8 @@ export class MediaStatusTool implements ToolDefinition<NoArguments> {
   constructor(private readonly media: MediaClient) {}
 
   async execute(_args: NoArguments, context: ToolContext) {
-    const queue = await this.media.getQueueStatus(context.signal);
-    return { activeCount: queue.length, queue };
+    const { items, unavailable } = await this.media.getQueueStatus(context.signal);
+    return { activeCount: items.length, queue: items, unavailable };
   }
 }
 

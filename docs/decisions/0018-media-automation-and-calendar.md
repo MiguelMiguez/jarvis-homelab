@@ -50,3 +50,14 @@ Se buscan dos capacidades automatizadas clave:
 ## Consecuencias
 - Se agrega el módulo/adaptador `media` en `jarvis-api` en Fase 9.
 - `docs/architecture/network-architecture.md` incluye reglas LAN en UFW para el TV Samsung Tizen.
+
+## Estado de implementación
+- **Wave 3 (parte multimedia, 2026-12-23):** implementada en el repo y probada solo en desarrollo
+  (tests unitarios con servicios simulados): tools `media.search`, `media.request`, `media.status`,
+  `media.play_on_tv` (personales), webhook `POST /api/v1/webhooks/media` → aviso por `ntfy`,
+  servicios `radarr`, `sonarr`, `prowlarr` y `qbittorrent` (profile opcional `downloads`) en el stack
+  `media` y red compartida `jarvis-media` (`--internal`) entre la `api` y jellyfin/radarr/sonarr.
+- **Pendiente de verificación en el host:** tags de imagen, permisos `PUID/PGID` y directorios,
+  conectividad `api` ↔ *arr por `jarvis-media`, webhook real desde Radarr/Sonarr y encendido del TV.
+- El **Estado** de este ADR sigue en *Propuesta*: aceptarlo es decisión del dueño tras la verificación.
+- La parte de Google Calendar (sección 1) no forma parte de Wave 3.
