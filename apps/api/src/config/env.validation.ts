@@ -270,7 +270,8 @@ export class EnvironmentVariables {
 
   // --- Media automation (Phase 9, ADR-0018) ---
   @IsOptional()
-  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
+  // disallow_auth: credentials in the URL would end up in logs/errors; API keys go in headers.
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true, disallow_auth: true })
   RADARR_BASE_URL?: string;
 
   @IsOptional()
@@ -278,7 +279,7 @@ export class EnvironmentVariables {
   RADARR_API_KEY?: string;
 
   @IsOptional()
-  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true, disallow_auth: true })
   SONARR_BASE_URL?: string;
 
   @IsOptional()
@@ -286,7 +287,7 @@ export class EnvironmentVariables {
   SONARR_API_KEY?: string;
 
   @IsOptional()
-  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true, disallow_auth: true })
   JELLYFIN_BASE_URL?: string;
 
   @IsOptional()
@@ -296,9 +297,10 @@ export class EnvironmentVariables {
   @Matches(/^media_player\.[a-z0-9_]+$/)
   SAMSUNG_TV_ENTITY_ID: string = 'media_player.samsung_tv';
 
+  // At least 32 non-whitespace characters (e.g. openssl rand -hex 32).
   @IsOptional()
   @IsString()
-  @MinLength(16)
+  @Matches(/^\S{32,}$/)
   MEDIA_WEBHOOK_SECRET?: string;
 }
 

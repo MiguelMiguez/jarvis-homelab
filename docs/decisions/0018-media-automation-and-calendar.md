@@ -24,7 +24,8 @@ Se buscan dos capacidades automatizadas clave:
 - Rutas: descargas en curso en `/srv/fast/downloads` (SSD 120 GB); biblioteca final en
   `/srv/data/media/{movies,series}` (HDD 1 TB).
 - Flujo conversacional en `jarvis-api`:
-  1. Tool `media.request` (nivel L1) consulta/agrega el título en Radarr/Sonarr vía API.
+  1. Tool `media.request` (nivel L1; elevado a **L2 admin** por seguridad, ver *Estado de
+     implementación*) consulta/agrega el título en Radarr/Sonarr vía API.
   2. Webhook de Radarr/Sonarr al completar descarga → notifica por `ntfy` y, si el usuario
      lo pidió, dispara el servicio de Home Assistant para encender el TV **Samsung Tizen**
      y abrir Jellyfin (o iniciar reproducción).
@@ -61,3 +62,9 @@ Se buscan dos capacidades automatizadas clave:
   conectividad `api` ↔ *arr por `jarvis-media`, webhook real desde Radarr/Sonarr y encendido del TV.
 - El **Estado** de este ADR sigue en *Propuesta*: aceptarlo es decisión del dueño tras la verificación.
 - La parte de Google Calendar (sección 1) no forma parte de Wave 3.
+- **Endurecimiento de seguridad (2026-12-23):** `media.request` se elevó de L1 a **L2, solo `admin`**
+  (aprobación humana + re-autenticación, como `home.run_script`), porque dispara descargas en el host.
+  El webhook se autentica con un guard antes de validar el cuerpo (secreto de ≥ 32 caracteres
+  comparado por digest SHA-256, límite de 30 pedidos/min por IP, auditoría `media.webhook`) y Caddy
+  no lo expone (`404` en `/api/v1/webhooks/*`). El stack `media` separa la salida a Internet en dos
+  bridges: `jellyfin` (solo Jellyfin) y `arr` (radarr, sonarr, prowlarr, qbittorrent).

@@ -23,6 +23,11 @@ https://{{ caddy_ts_domain }} {
 		Permissions-Policy "microphone=(self), camera=(), geolocation=()"
 	}
 
+	# Radarr/Sonarr webhooks are only for in-network callers (http://api:3000 on jarvis-media).
+	handle /api/v1/webhooks/* {
+		respond 404
+	}
+
 	handle /api/* {
 		reverse_proxy {{ caddy_api_upstream }} {
 			# Flush immediately for SSE chat streaming.

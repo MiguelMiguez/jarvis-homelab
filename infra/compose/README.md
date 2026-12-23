@@ -99,7 +99,9 @@ flowchart LR
   API -- jarvis-ai internal --- OLL & WH & PI
   API -- jarvis-notify internal --- NT
   API -- jarvis-media internal --- JF & RA & SO
-  RA & SO -- media_default --- PR & QB
+  RA & SO -- media_arr --- PR & QB
+  JF -- media_jellyfin --> NET((Internet))
+  RA & SO & PR & QB -- media_arr --> NET
   HA -- 127.0.0.1:11434/10300/10200 --> OLL & WH & PI
   API -- host.docker.internal:8123 --> HA
   CADDY -- 127.0.0.1 --> API & NT & HA & JF
@@ -112,7 +114,9 @@ flowchart LR
 | `jarvis-<stack>_default` | bridge | servicios que publican en loopback o descargan (modelos, metadatos) | Docker no publica puertos de contenedores conectados solo a redes `internal` |
 | `jarvis-ai` | **externa**, internal | api, ollama, whisper, piper | Comunicación entre stacks |
 | `jarvis-notify` | **externa**, internal | api, ntfy | Comunicación entre stacks |
-| `jarvis-media` | **externa**, internal | api, jellyfin, radarr, sonarr | Tools `media.*` (api → servicios) y webhook (radarr/sonarr → `http://api:3000`). prowlarr y qbittorrent quedan solo en `jarvis-media_default`, donde radarr/sonarr los alcanzan |
+| `jarvis-media` | **externa**, internal | api, jellyfin, radarr, sonarr | Tools `media.*` (api → servicios) y webhook (radarr/sonarr → `http://api:3000`). prowlarr y qbittorrent **no** están acá |
+| `jarvis-media_jellyfin` | bridge | jellyfin | Salida a Internet (metadatos) y puerto en loopback. Aísla Jellyfin (expuesto en la LAN vía Caddy) de las *arr y del cliente torrent |
+| `jarvis-media_arr` | bridge | radarr, sonarr, prowlarr, qbittorrent | Salida a Internet (indexadores, trackers) y puertos en loopback. radarr/sonarr llegan a `http://prowlarr:9696` y `http://qbittorrent:8085` por esta red; la `api` y jellyfin no la ven |
 
 ### Redes compartidas (una sola vez por host)
 
@@ -394,32 +398,48 @@ Diferencias de `compose.dev.yaml` con producción:
   network-architecture (vía Caddy). El rol `directories` todavía **no** crea
   `/srv/appdata/{radarr,sonarr,prowlarr,qbittorrent}`, `/srv/fast/downloads` ni
   `/srv/data/media/{movies,series}`: crearlos con dueño `PUID:PGID` antes del primer arranque.
-- **Redes:** jellyfin, radarr y sonarr se unen a `jarvis-media` (internal) para hablar con la `api`;
-  todos conservan `jarvis-media_default` para salida a Internet y el puerto en loopback. radarr/sonarr
-  llegan a prowlarr y qbittorrent por `jarvis-media_default` (`http://prowlarr:9696`,
-  `http://qbittorrent:8085`).
+- **Redes:** jellyfin, radarr y sonarr se unen a `jarvis-media` (internal) para hablar con la `api`.
+  La salida a Internet y los puertos en loopback van por dos bridges separados: `jarvis-media_jellyfin`
+  (solo jellyfin) y `jarvis-media_arr` (radarr, sonarr, prowlarr, qbittorrent). prowlarr y
+  qbittorrent están **solo** en `arr`: la `api` y jellyfin no los alcanzan. En Radarr/Sonarr, el
+  cliente de descargas es `http://qbittorrent:8085` y Prowlarr es `http://prowlarr:9696` (por `arr`);
+  en Prowlarr, las apps Radarr/Sonarr son `http://radarr:7878` y `http://sonarr:8989`.
 - **Iniciar / detener:** `--profile jellyfin --profile arr up -d` (agregar `--profile downloads` solo
   cuando haga falta) / `--profile jellyfin --profile arr --profile downloads stop`.
 - **Conectar la API (`core`):** en el `.env` de `core`, `RADARR_BASE_URL=http://radarr:7878`,
   `SONARR_BASE_URL=http://sonarr:8989`, `JELLYFIN_BASE_URL=http://jellyfin:8096` y sus API keys
   (Radarr/Sonarr: *Settings → General*; Jellyfin: *Dashboard → API Keys*). Sin URL **y** key, la tool
   correspondiente responde "no está configurado".
-- **Webhook Radarr/Sonarr → JARVIS:** definir `MEDIA_WEBHOOK_SECRET` (mín. 16 caracteres,
-  `openssl rand -hex 32`) en el `.env` de `core`. En Radarr y Sonarr: *Settings → Connect → + →
+- **Webhook Radarr/Sonarr → JARVIS:** definir `MEDIA_WEBHOOK_SECRET` (mín. 32 caracteres sin
+  espacios, `openssl rand -hex 32`) en el `.env` de `core`. En Radarr y Sonarr: *Settings → Connect → + →
   Webhook*:
-  - URL: `http://api:3000/api/v1/webhooks/media`, método `POST`.
+  - URL: `http://api:3000/api/v1/webhooks/media`, método `POST`. Solo se alcanza dentro de
+    `jarvis-media`: Caddy responde `404` a `/api/v1/webhooks/*`.
   - Headers: `X-Media-Webhook-Secret: <MEDIA_WEBHOOK_SECRET>` y `x-jarvis-csrf: 1`.
   - Eventos: **On Import** y **On Upgrade** (ambos llegan como `eventType: Download`; `isUpgrade`
     los distingue). El resto de eventos (incluido *Test*) se aceptan sin notificar.
-  - Sin secreto configurado la API responde `503`; con secreto incorrecto, `401`. Al importar, la API
-    envía un aviso por ntfy.
+  - La autenticación corre antes de validar el cuerpo. Sin secreto configurado la API responde `503`;
+    con secreto ausente o incorrecto, `401`; más de 30 pedidos por minuto desde la misma IP, `429`.
+    Cada llamada (aceptada o rechazada) queda en la auditoría como `media.webhook` (sin el secreto).
+    Al importar, la API envía un aviso por ntfy.
+- **`media.request` es L2:** agregar una película o serie dispara descargas, así que la tool es solo
+  `admin` y espera aprobación humana (pantalla Aprobaciones + re-autenticación), como `home.run_script`.
+- **Hardening (checklist, primer arranque y tras cada actualización):**
+  - [ ] Radarr y Sonarr: *Settings → General → Authentication Required* = **Enabled** (no
+    "Disabled for Local Addresses": dentro de las redes Docker todo es "local").
+  - [ ] Prowlarr: igual que Radarr/Sonarr.
+  - [ ] qBittorrent (*Options → Web UI*): desactivar **Bypass authentication for clients on localhost**
+    y **Bypass authentication for clients in whitelisted IP subnets**; cambiar la contraseña inicial.
+  - [ ] qBittorrent (*Options → Connection*): desactivar **UPnP / NAT-PMP** (no abrir puertos en el router).
+  - [ ] qBittorrent (*Options → BitTorrent*): limitar el seeding (ratio y/o tiempo) y que al alcanzarlo
+    pause o elimine el torrent.
 - **Hardlinks:** las descargas están en el SSD (`/srv/fast/downloads`) y la biblioteca en el HDD
   (`/srv/data/media`): son **filesystems distintos**, así que Radarr/Sonarr no pueden hacer hardlink y
   cada importación es una **copia** (I/O extra en el HDD y espacio duplicado hasta que qBittorrent
   borra el torrent terminado). Aceptado por el tamaño del SSD (120 GB); limitar el seeding.
 - **Actualizar:** §9.2. Jellyfin y las *arr migran su base de datos al subir de versión: respaldar
-  `/srv/appdata/<servicio>` antes. Los tags *arr se fijan con `RADARR_TAG`, `SONARR_TAG`,
-  `PROWLARR_TAG` y `QBITTORRENT_TAG`.
+  `/srv/appdata/<servicio>` antes. Los tags de imagen están fijados literalmente en
+  `media/compose.yaml` (igual que Jellyfin): cambiarlos ahí tras verificar que existen.
 - **Recuperar datos:** restaurar `/srv/appdata/<servicio>` desde restic (como en `home`). La
   multimedia y las descargas no tienen backup (re-obtenibles) y la caché se regenera.
 

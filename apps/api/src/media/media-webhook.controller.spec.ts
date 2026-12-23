@@ -1,11 +1,17 @@
 import {
   type ArgumentMetadata,
   BadRequestException,
+  type ExecutionContext,
+  HttpException,
   ServiceUnavailableException,
   UnauthorizedException,
   ValidationPipe,
 } from '@nestjs/common';
 import { vi } from 'vitest';
+import {
+  MEDIA_WEBHOOK_REQUESTS_PER_MINUTE,
+  MediaWebhookSecretGuard,
+} from './media-webhook-secret.guard.js';
 import {
   MEDIA_TITLE_MAX_LENGTH,
   MEDIA_WEBHOOK_VALIDATION_PIPE,
@@ -13,36 +19,103 @@ import {
   MediaWebhookPayloadDto,
 } from './media-webhook.controller.js';
 
-describe('MediaWebhookController', () => {
-  const SECRET = 'super-secret-media-webhook-key';
+describe('MediaWebhookSecretGuard', () => {
+  const SECRET = 'a'.repeat(16) + 'super-secret-media-webhook-key';
 
-  function makeController(secret: string | null = SECRET) {
+  function makeGuard(secret: string | null = SECRET) {
     const config = { media: { webhookSecret: secret } };
-    const ntfy = { sendBestEffort: vi.fn(async () => true) };
-    return { controller: new MediaWebhookController(config as never, ntfy as never), ntfy };
+    const audit = { record: vi.fn(async () => ({})) };
+    return { guard: new MediaWebhookSecretGuard(config as never, audit as never), audit };
+  }
+
+  function contextFor(headers: Record<string, string | string[]> = {}, ip = '172.20.0.5'): ExecutionContext {
+    return {
+      switchToHttp: () => ({ getRequest: () => ({ ip, headers }) }),
+    } as unknown as ExecutionContext;
   }
 
   it('fails closed with 503 when MEDIA_WEBHOOK_SECRET is not configured', async () => {
-    const { controller } = makeController(null);
-    await expect(controller.handleMediaEvent(SECRET, { eventType: 'Download' })).rejects.toBeInstanceOf(
+    const { guard, audit } = makeGuard(null);
+    await expect(guard.canActivate(contextFor({ 'x-media-webhook-secret': SECRET }))).rejects.toBeInstanceOf(
       ServiceUnavailableException,
+    );
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'media.webhook', outcome: 'denied', metadata: { reason: 'not_configured' } }),
     );
   });
 
-  it('rejects missing or invalid secret with 401', async () => {
-    const { controller, ntfy } = makeController();
-    await expect(controller.handleMediaEvent('wrong-secret', { eventType: 'Download' })).rejects.toBeInstanceOf(
+  it('rejects a missing or wrong secret with 401 and audits the denial without the secret', async () => {
+    const { guard, audit } = makeGuard();
+    await expect(guard.canActivate(contextFor())).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(guard.canActivate(contextFor({ 'x-media-webhook-secret': 'wrong-secret' }))).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
-    expect(ntfy.sendBestEffort).not.toHaveBeenCalled();
+    // Same length, different content.
+    await expect(
+      guard.canActivate(contextFor({ 'x-media-webhook-secret': SECRET.replace(/.$/, '!') })),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(audit.record).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ actor: { type: 'system' }, outcome: 'denied', metadata: { reason: 'missing_secret' } }),
+    );
+    expect(audit.record).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ outcome: 'denied', metadata: { reason: 'invalid_secret' }, ipAddress: '172.20.0.5' }),
+    );
+    expect(JSON.stringify(audit.record.mock.calls)).not.toContain('wrong-secret');
+  });
+
+  it('lets the request through with the right secret (no audit: the controller records the outcome)', async () => {
+    const { guard, audit } = makeGuard();
+    await expect(guard.canActivate(contextFor({ 'x-media-webhook-secret': SECRET }))).resolves.toBe(true);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it(`allows ${MEDIA_WEBHOOK_REQUESTS_PER_MINUTE} requests per IP per minute, then answers 429 rate_limited`, async () => {
+    const { guard, audit } = makeGuard();
+    const ok = contextFor({ 'x-media-webhook-secret': SECRET });
+    for (let i = 0; i < MEDIA_WEBHOOK_REQUESTS_PER_MINUTE; i++) {
+      await expect(guard.canActivate(ok)).resolves.toBe(true);
+    }
+
+    for (let i = 0; i < 3; i++) {
+      const error = await guard.canActivate(ok).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(429);
+      expect((error as HttpException).getResponse()).toMatchObject({ code: 'rate_limited' });
+    }
+    // One audit row per IP and window, not one per rejected request.
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ metadata: { reason: 'rate_limited' } }));
+
+    // Budget is per source IP.
+    await expect(guard.canActivate(contextFor({ 'x-media-webhook-secret': SECRET }, '172.20.0.6'))).resolves.toBe(true);
+  });
+});
+
+describe('MediaWebhookController', () => {
+  function makeController() {
+    const ntfy = { sendBestEffort: vi.fn(async () => true) };
+    const audit = { record: vi.fn(async () => ({})) };
+    return { controller: new MediaWebhookController(ntfy as never, audit as never), ntfy, audit };
+  }
+
+  it('protects the route with MediaWebhookSecretGuard (auth runs before the body validation pipe)', () => {
+    // '__guards__' is GUARDS_METADATA, the key @UseGuards writes.
+    const guards = Reflect.getMetadata('__guards__', MediaWebhookController.prototype.handleMediaEvent) as unknown[];
+    expect(guards).toContain(MediaWebhookSecretGuard);
   });
 
   it('sends ntfy push notification when Radarr/Sonarr reports a Download event', async () => {
-    const { controller, ntfy } = makeController();
-    const res = await controller.handleMediaEvent(SECRET, {
-      eventType: 'Download',
-      movie: { title: 'Interstellar', year: 2014 },
-    });
+    const { controller, ntfy, audit } = makeController();
+    const res = await controller.handleMediaEvent(
+      {
+        eventType: 'Download',
+        movie: { title: 'Interstellar', year: 2014 },
+      },
+      '172.20.0.5',
+    );
 
     expect(res).toEqual({ accepted: true, notified: true });
     expect(ntfy.sendBestEffort).toHaveBeenCalledWith(
@@ -50,18 +123,28 @@ describe('MediaWebhookController', () => {
         title: 'Listo en Jellyfin: Interstellar (2014)',
       }),
     );
+    expect(audit.record).toHaveBeenCalledWith({
+      actor: { type: 'system' },
+      action: 'media.webhook',
+      outcome: 'success',
+      metadata: { eventType: 'Download', notified: true },
+      ipAddress: '172.20.0.5',
+    });
   });
 
   it('accepts non-download events without sending a notification', async () => {
-    const { controller, ntfy } = makeController();
-    const res = await controller.handleMediaEvent(SECRET, { eventType: 'Test' });
+    const { controller, ntfy, audit } = makeController();
+    const res = await controller.handleMediaEvent({ eventType: 'Test' });
     expect(res).toEqual({ accepted: true, notified: false });
     expect(ntfy.sendBestEffort).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'success', metadata: { eventType: 'Test', notified: false } }),
+    );
   });
 
   it('mentions the quality upgrade when a Download event has isUpgrade=true', async () => {
     const { controller, ntfy } = makeController();
-    await controller.handleMediaEvent(SECRET, {
+    await controller.handleMediaEvent({
       eventType: 'Download',
       isUpgrade: true,
       series: { title: 'Dark' },
@@ -123,7 +206,7 @@ describe('MediaWebhookController', () => {
       });
 
       const { controller, ntfy } = makeController();
-      await expect(controller.handleMediaEvent(SECRET, body)).resolves.toEqual({ accepted: true, notified: true });
+      await expect(controller.handleMediaEvent(body)).resolves.toEqual({ accepted: true, notified: true });
       expect(ntfy.sendBestEffort).toHaveBeenCalledWith(
         expect.objectContaining({ title: 'Listo en Jellyfin: Interstellar (2014)' }),
       );

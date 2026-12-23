@@ -50,6 +50,35 @@
         - item.rc is defined
         - item.rc != 0
 
+    # A pre-existing network created without --internal would silently give the api (and every
+    # other member) direct egress: fail instead of deploying on top of it.
+    - name: Read the Internal flag of shared Docker networks (read-only)
+      ansible.builtin.command: docker network inspect -f '{{ "{{" }}.Internal{{ "}}" }}' {{ item }}
+      register: deploy_network_internal
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      loop: "{{ deploy_shared_networks }}"
+      when: deploy_stacks | default([]) | length > 0
+
+    - name: Assert shared Docker networks are internal
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+          - item.stdout | trim == 'true'
+        fail_msg: >-
+          Shared network "{{ item.item }}" is missing or not internal (Internal={{ item.stdout | default('') | trim }}).
+          Recreate it with "docker network rm {{ item.item }}" and "docker network create --internal {{ item.item }}"
+          after stopping the stacks that use it.
+        quiet: true
+      loop: "{{ deploy_network_internal.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item | default('') }}"
+      when:
+        - item.rc is defined
+        # In check mode a missing network is not created yet; the real run creates it with --internal.
+        - not (ansible_check_mode and item.rc != 0)
+
     - name: Copy and check stacks
       ansible.builtin.include_tasks: tasks/copy_stack.yml
       loop: "{{ deploy_stacks | default([]) }}"

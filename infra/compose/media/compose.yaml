@@ -45,13 +45,14 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    # jarvis-media: the api queries Jellyfin (library search). default keeps egress + loopback port.
-    networks: [default, jarvis-media]
+    # jarvis-media: the api queries Jellyfin (library search). jellyfin: own bridge for egress
+    # (metadata) + loopback port, isolated from the *arr/downloads containers.
+    networks: [jellyfin, jarvis-media]
     logging: *logging
 
   radarr:
     # Pinned tag: verify exact release tag on lscr.io before first pull on host (ADR-0018).
-    image: lscr.io/linuxserver/radarr:${RADARR_TAG:-5.18.4}
+    image: lscr.io/linuxserver/radarr:5.18.4
     profiles: [arr]
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
@@ -75,13 +76,13 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    # jarvis-media: api <-> radarr (media tools + webhook to http://api:3000). default: indexers, qbittorrent.
-    networks: [default, jarvis-media]
+    # jarvis-media: api <-> radarr (media tools + webhook to http://api:3000). arr: indexers, prowlarr, qbittorrent.
+    networks: [arr, jarvis-media]
     logging: *logging
 
   sonarr:
     # Pinned tag: verify exact release tag on lscr.io before first pull on host (ADR-0018).
-    image: lscr.io/linuxserver/sonarr:${SONARR_TAG:-4.0.14}
+    image: lscr.io/linuxserver/sonarr:4.0.14
     profiles: [arr]
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
@@ -105,13 +106,13 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    # jarvis-media: api <-> sonarr (media tools + webhook to http://api:3000). default: indexers, qbittorrent.
-    networks: [default, jarvis-media]
+    # jarvis-media: api <-> sonarr (media tools + webhook to http://api:3000). arr: indexers, prowlarr, qbittorrent.
+    networks: [arr, jarvis-media]
     logging: *logging
 
   prowlarr:
     # Pinned tag: verify exact release tag on lscr.io before first pull on host (ADR-0018).
-    image: lscr.io/linuxserver/prowlarr:${PROWLARR_TAG:-1.32.2}
+    image: lscr.io/linuxserver/prowlarr:1.32.2
     profiles: [arr]
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
@@ -133,13 +134,14 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    networks: [default]
+    # Only on arr: never reachable from the api or jellyfin.
+    networks: [arr]
     logging: *logging
 
   qbittorrent:
     # Optional profile (downloads) — no mandatory paid VPN per owner decision (ADR-0018).
     # Pinned tag: verify exact release tag on lscr.io before first pull on host.
-    image: lscr.io/linuxserver/qbittorrent:${QBITTORRENT_TAG:-5.0.4}
+    image: lscr.io/linuxserver/qbittorrent:5.0.4
     profiles: [downloads]
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
@@ -163,13 +165,16 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    networks: [default]
+    # Only on arr: never reachable from the api or jellyfin.
+    networks: [arr]
     logging: *logging
 
 networks:
-  # Bridge with egress: metadata providers, indexers, and loopback publishing.
-  # Also how radarr/sonarr reach prowlarr and qbittorrent (http://qbittorrent:8085).
-  default: {}
+  # Bridge with egress for Jellyfin only (metadata providers + loopback publishing).
+  jellyfin: {}
+  # Bridge with egress for the *arr/downloads side (indexers, trackers + loopback publishing).
+  # radarr/sonarr reach prowlarr (http://prowlarr:9696) and qbittorrent (http://qbittorrent:8085) here.
+  arr: {}
   # Shared with core (jarvis-api). Created once, --internal (see README "Redes compartidas").
   jarvis-media:
     external: true

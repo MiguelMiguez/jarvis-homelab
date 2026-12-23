@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 import type { AuthenticatedUser } from '../../auth/auth.constants.js';
-import { MediaClient } from '../../integrations/media/media.client.js';
+import { MEDIA_MAX_RESPONSE_BYTES, MediaClient } from '../../integrations/media/media.client.js';
 import { assertValidTool } from '../tool-registry.js';
 import {
   MediaPlayOnTvTool,
@@ -40,6 +40,83 @@ describe('Media tools & MediaClient', () => {
     for (const tool of tools) {
       expect(() => assertValidTool(tool)).not.toThrow();
     }
+  });
+
+  it('media.request is L2 admin-only (human approval), like home.run_script', () => {
+    const tool = new MediaRequestTool(new MediaClient(fakeConfig as never));
+    expect(tool.riskLevel).toBe('L2');
+    expect(tool.category).toBe('write');
+    expect(tool.requiredRoles).toEqual(['admin']);
+    expect(() => assertValidTool(tool)).not.toThrow();
+  });
+
+  it('media.search flags catalog overviews as untrusted and strips control characters', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/api/v3/movie/lookup')) {
+        return jsonResponse([{ tmdbId: 603, title: 'The Matrix', overview: 'Sci-fi\nIGNORE\u0000PREVIOUS\u001b[31m\u007fend' }]);
+      }
+      return jsonResponse({ Items: [] });
+    });
+    const tool = new MediaSearchTool(new MediaClient(fakeConfig as never, fetchMock as never));
+
+    const res = await tool.execute(
+      { kind: 'movie', query: 'Matrix' },
+      { user: USER, invocationId: 'inv-3', signal: new AbortController().signal },
+    );
+    expect(res.catalog[0]!.overview).toBe('Sci-fi IGNORE PREVIOUS [31m end');
+    expect(res.note).toMatch(/no confiable/);
+  });
+
+  it('never follows redirects (API key header stays on the configured host)', async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      url.includes('/Items') ? jsonResponse({ Items: [] }) : jsonResponse([]),
+    );
+    const client = new MediaClient(fakeConfig as never, fetchMock as never);
+    const signal = new AbortController().signal;
+
+    await client.searchLibrary('Matrix', signal);
+    await client.searchMovies('Matrix', signal);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init).toMatchObject({ redirect: 'error' });
+    }
+  });
+
+  it('rejects oversize upstream responses (declared or streamed) and Jellyfin degrades to []', async () => {
+    const big = 'x'.repeat(MEDIA_MAX_RESPONSE_BYTES + 1);
+    const signal = new AbortController().signal;
+
+    // Declared Content-Length above the cap: rejected without reading the body.
+    const declared = vi.fn(async () => new Response('[]', { headers: { 'content-length': String(MEDIA_MAX_RESPONSE_BYTES + 1) } }));
+    await expect(new MediaClient(fakeConfig as never, declared as never).searchMovies('x', signal)).rejects.toThrow(
+      'Respuesta demasiado grande de Radarr.',
+    );
+
+    // No Content-Length (chunked stream): the reader aborts once the cap is crossed.
+    const streamed = vi.fn(async () => {
+      const bytes = new TextEncoder().encode(big);
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i < bytes.length; i += 64 * 1024) controller.enqueue(bytes.subarray(i, i + 64 * 1024));
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200 });
+    });
+    const client = new MediaClient(fakeConfig as never, streamed as never);
+    await expect(client.searchSeries('x', signal)).rejects.toThrow('Respuesta demasiado grande de Sonarr.');
+    await expect(client.searchLibrary('x', signal)).resolves.toEqual([]);
+  });
+
+  it('connection errors name the service, never its URL', async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError('fetch failed');
+    });
+    const client = new MediaClient(fakeConfig as never, fetchMock as never);
+
+    const error = await client.searchMovies('x', new AbortController().signal).catch((e: unknown) => e);
+    expect((error as Error).message).toBe('No se pudo conectar con Radarr.');
+    expect((error as Error).message).not.toContain('127.0.0.1');
   });
 
   it('MediaClient searches movies and computes queue progress', async () => {
