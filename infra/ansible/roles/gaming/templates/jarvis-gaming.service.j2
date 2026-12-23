@@ -43,6 +43,12 @@ SuccessExitStatus=143
 CPUWeight={{ gaming_cpu_weight }}
 IOWeight={{ gaming_io_weight }}
 Nice={{ gaming_nice }}
+# Bound the session's capability set: keeps PAM/logind from passing ambient capabilities (e.g.
+# CAP_WAKE_ALARM) that make Steam's bwrap abort ("Unexpected capabilities but not setuid").
+# CAP_SYS_ADMIN is kept in the bounding set only when Sunshine is enabled (for its KMS file cap);
+# the "+" root helpers (prepare/restore) are unaffected by CapabilityBoundingSet.
+CapabilityBoundingSet={{ 'CAP_SYS_ADMIN' if (gaming_enable_sunshine | bool) else '' }}
+AmbientCapabilities=
 
 [Install]
 WantedBy=multi-user.target
