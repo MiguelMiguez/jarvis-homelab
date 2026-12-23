@@ -107,6 +107,10 @@ export const Table = <T extends TableRowModel>({
   const columnVisibilityModel = getColumnVisibilityModel(columns, { sm: belowSm, md: belowMd });
   const serverMode = paginationMode === 'server';
   const unknownTotal = serverMode && rowCount === undefined;
+  // Without a footer there is no pagination UI: show up to the MUI DataGrid Community cap (100)
+  // instead of truncating lists like the Tools catalog to pageSizeOptions[0] (10).
+  const effectivePageSizeOptions = hideFooter && !pageSizeOptions.includes(100) ? [...pageSizeOptions, 100] : pageSizeOptions;
+  const initialPageSize = hideFooter ? 100 : (effectivePageSizeOptions[0] ?? 25);
 
   return (
     <div
@@ -130,8 +134,8 @@ export const Table = <T extends TableRowModel>({
         paginationMeta={unknownTotal ? { hasNextPage: hasNextPage ?? false } : undefined}
         paginationModel={paginationModel}
         onPaginationModelChange={onPaginationModelChange}
-        pageSizeOptions={pageSizeOptions}
-        initialState={paginationModel ? undefined : { pagination: { paginationModel: { page: 0, pageSize: pageSizeOptions[0] ?? 25 } } }}
+        pageSizeOptions={effectivePageSizeOptions}
+        initialState={paginationModel ? undefined : { pagination: { paginationModel: { page: 0, pageSize: initialPageSize } } }}
         onRowClick={onRowClick ? (params) => onRowClick(params.row) : undefined}
         onCellKeyDown={
           onRowClick
