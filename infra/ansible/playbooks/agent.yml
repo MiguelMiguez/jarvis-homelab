@@ -1,0 +1,6 @@
+---
+- name: Configure JARVIS host agent (Phase 8, ADR-0010)
+  hosts: jarvis_servers
+  become: true
+  roles:
+    - agent

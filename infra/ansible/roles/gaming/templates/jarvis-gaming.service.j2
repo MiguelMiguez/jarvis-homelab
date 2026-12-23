@@ -1,0 +1,15 @@
+[Unit]
+Description=JARVIS Gaming Mode (Gamescope + Steam Big Picture + PCSX2 on HDMI)
+After=sound.target bluetooth.service
+
+[Service]
+Type=simple
+User={{ gaming_user }}
+SupplementaryGroups=video render input audio
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+ExecStart=/usr/local/libexec/jarvis-gaming-start
+Restart=no
+
+# Never enabled at boot: server stays headless 24/7 and enters Gaming Mode only on demand (ADR-0017).
+[Install]
+WantedBy=multi-user.target

@@ -4,6 +4,15 @@ import { IntegrationModule } from '../integrations/integration.module.js';
 import { ProfileModule } from '../profile/profile.module.js';
 import { SystemModule } from '../system/system.module.js';
 import {
+  ADMIN_TOOLS,
+  GamingStartTool,
+  GamingStopTool,
+  HostAptListUpgradesTool,
+  HostBackupCheckTool,
+  HostBackupRunTool,
+  HostRestartServiceTool,
+} from './builtin/admin-tools.js';
+import {
   HOME_TOOLS,
   HomeCalendarEventsTool,
   HomeCallServiceTool,
@@ -49,6 +58,7 @@ import { ToolsService } from './tools.service.js';
     ...PERSONAL_TOOLS,
     ...HOME_TOOLS,
     ...MEDIA_TOOLS,
+    ...ADMIN_TOOLS,
     WebSearchTool,
     NotifySendTool,
     {
@@ -74,6 +84,12 @@ import { ToolsService } from './tools.service.js';
         MediaRequestTool,
         MediaStatusTool,
         MediaPlayOnTvTool,
+        HostRestartServiceTool,
+        HostBackupRunTool,
+        HostBackupCheckTool,
+        HostAptListUpgradesTool,
+        GamingStartTool,
+        GamingStopTool,
         WebSearchTool,
         NotifySendTool,
       ],

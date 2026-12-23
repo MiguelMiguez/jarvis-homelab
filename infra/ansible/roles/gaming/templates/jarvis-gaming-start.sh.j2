@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Launched on demand by jarvis-gaming.service (ADR-0017).
+# 1) Unloads active Ollama models to free the RTX 2060 12 GB VRAM.
+# 2) Optionally starts Sunshine in background (0 % NVENC overhead when no Moonlight client is connected).
+# 3) Starts Gamescope + Steam Big Picture (with PCSX2 registered as external app) on direct HDMI.
+set -euo pipefail
+
+OLLAMA_URL="{{ gaming_ollama_url }}"
+
+# Ask Ollama to unload any loaded models immediately (keep_alive: 0).
+if command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  LOADED_MODELS="$(curl -fsS --max-time 3 "${OLLAMA_URL}/api/ps" 2>/dev/null | jq -r '.models[]?.name' || true)"
+  for model in ${LOADED_MODELS}; do
+    curl -fsS --max-time 5 "${OLLAMA_URL}/api/generate" \
+      -d "{\"model\":\"${model}\",\"keep_alive\":0}" >/dev/null 2>&1 || true
+  done
+fi
+
+{% if gaming_enable_sunshine | bool %}
+if command -v sunshine >/dev/null 2>&1; then
+  sunshine &
+  SUNSHINE_PID=$!
+  trap 'kill "${SUNSHINE_PID}" 2>/dev/null || true' EXIT
+fi
+{% endif %}
+
+exec /usr/bin/gamescope \
+  -w {{ gaming_render_width }} \
+  -h {{ gaming_render_height }} \
+  -W {{ gaming_output_width }} \
+  -H {{ gaming_output_height }} \
+  -r {{ gaming_refresh_rate }} \
+  -f \
+  --steam \
+  -- /usr/games/steam -gamepadui

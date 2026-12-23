@@ -1,0 +1,8 @@
+---
+# Role agent: host-side closed-catalog executor (Phase 8, ADR-0010).
+agent_user: jarvis-agent
+agent_group: jarvis-agent
+agent_install_dir: /opt/jarvis/repo/apps/agent
+agent_socket_path: /run/jarvis-agent/agent.sock
+agent_node_bin: /usr/bin/node
+agent_allow_docker_group: true

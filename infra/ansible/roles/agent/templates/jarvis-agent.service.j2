@@ -1,0 +1,24 @@
+[Unit]
+Description=JARVIS Host Agent (closed-catalog L2 action executor)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ agent_user }}
+Group={{ agent_group }}
+WorkingDirectory={{ agent_install_dir }}
+Environment=JARVIS_AGENT_SOCKET={{ agent_socket_path }}
+ExecStart={{ agent_node_bin }} {{ agent_install_dir }}/dist/main.js
+RuntimeDirectory=jarvis-agent
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/jarvis-agent
+
+[Install]
+WantedBy=multi-user.target

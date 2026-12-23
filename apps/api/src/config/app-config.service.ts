@@ -161,6 +161,14 @@ export class AppConfigService {
       webhookSecret: this.config.get('MEDIA_WEBHOOK_SECRET', { infer: true }) ?? null,
     };
   }
+
+  get hostAgentSocketPath(): string | null {
+    return this.config.get('HOST_AGENT_SOCKET_PATH', { infer: true }) ?? null;
+  }
+
+  get gamingTvHdmiSource(): string {
+    return this.config.get('GAMING_TV_HDMI_SOURCE', { infer: true });
+  }
 }
 
 export interface StreamTimeouts {
