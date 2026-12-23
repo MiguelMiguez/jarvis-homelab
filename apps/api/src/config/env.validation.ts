@@ -10,6 +10,7 @@ import {
   IsUrl,
   Matches,
   Max,
+  MaxLength,
   Min,
   MinLength,
   validateSync,
@@ -300,6 +301,18 @@ export class EnvironmentVariables {
   @IsString()
   @MinLength(16)
   MEDIA_WEBHOOK_SECRET?: string;
+
+  // --- Host agent & Gaming Mode (Phase 8 & 9, ADR-0010, ADR-0017) ---
+  @IsOptional()
+  @Matches(/^(\/(?!\.\.?(\/|$))[^/]+)+$/, {
+    message: 'HOST_AGENT_SOCKET_PATH must be an absolute path without . or .. segments',
+  })
+  HOST_AGENT_SOCKET_PATH?: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  GAMING_TV_HDMI_SOURCE: string = 'HDMI1';
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

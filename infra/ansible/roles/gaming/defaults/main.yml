@@ -1,0 +1,14 @@
+---
+# Role gaming: headless on-demand Gaming Mode (Phase 9, ADR-0017).
+# Gamescope + Steam Big Picture + PCSX2 (Flatpak) + DualSense (bluez) + optional Sunshine/Moonlight.
+gaming_user: "{{ jarvis_admin_user | default('jarvis') }}"
+gaming_render_width: 1920
+gaming_render_height: 1080
+gaming_output_width: 3840
+gaming_output_height: 2160
+gaming_refresh_rate: 60
+gaming_data_mount: /srv/data
+gaming_ollama_url: http://127.0.0.1:11434
+gaming_install_pcsx2_flatpak: true
+gaming_install_steam: true
+gaming_enable_sunshine: false

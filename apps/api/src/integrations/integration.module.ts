@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AppConfigService } from '../config/app-config.service.js';
+import { HostAgentClient } from './agent/host-agent.client.js';
 import { DOCKER_READ_CLIENT, type DockerReadClient } from './docker/docker-read-client.js';
 import { DockerSocketProxyClient } from './docker/docker-socket-proxy.client.js';
 import { HomeAssistantClient } from './home-assistant/ha.client.js';
@@ -9,7 +10,8 @@ import { SearxngClient } from './search/searxng.client.js';
 
 /**
  * IntegrationModule: clients for homelab services, each behind a dedicated adapter.
- * Includes read-only Docker, SearXNG (ADR-0024), Home Assistant (ADR-0009), ntfy (ADR-0012), and Media (ADR-0018).
+ * Includes read-only Docker, SearXNG (ADR-0024), Home Assistant (ADR-0009), ntfy (ADR-0012),
+ * Media (ADR-0018), and Host Agent (ADR-0010).
  */
 @Module({
   providers: [
@@ -39,7 +41,8 @@ import { SearxngClient } from './search/searxng.client.js';
       inject: [AppConfigService],
       useFactory: (config: AppConfigService) => new MediaClient(config),
     },
+    HostAgentClient,
   ],
-  exports: [DOCKER_READ_CLIENT, SearxngClient, HomeAssistantClient, NtfyClient, MediaClient],
+  exports: [DOCKER_READ_CLIENT, SearxngClient, HomeAssistantClient, NtfyClient, MediaClient, HostAgentClient],
 })
 export class IntegrationModule {}
