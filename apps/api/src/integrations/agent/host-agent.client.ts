@@ -13,7 +13,11 @@ export interface HostAgentExecutionResult {
   durationMs: number;
 }
 
-const DEFAULT_TIMEOUT_MS = 35_000;
+/**
+ * Longest agent action is restart:<id> (systemctl waits for jarvis-restart@<id>.service: unit
+ * TimeoutStartSec=60 s, agent timeout 65 s): wait a bit longer than the agent itself.
+ */
+export const HOST_AGENT_TIMEOUT_MS = 70_000;
 /** The agent caps stdout/stderr at 8 KiB each; anything larger than this is not a valid answer. */
 export const HOST_AGENT_MAX_RESPONSE_BYTES = 64 * 1024;
 /** stderr excerpt surfaced in ToolError details on a failed action. */
@@ -157,7 +161,7 @@ export class HostAgentClient {
       }
       signal?.addEventListener('abort', onAbort, { once: true });
 
-      timer = setTimeout(onAbort, DEFAULT_TIMEOUT_MS);
+      timer = setTimeout(onAbort, HOST_AGENT_TIMEOUT_MS);
 
       req.end(body);
     });

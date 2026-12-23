@@ -1,0 +1,14 @@
+// Managed by Ansible (role gaming). ADR-0017, ADR-0010 security review (L3).
+// The kiosk account runs Steam/Proton/PCSX2 (third-party code) in the active seat session, which polkit
+// would otherwise trust for "active local session" actions: power off, reboot, suspend, inhibitors,
+// seat/session management (login1) and mounting or formatting disks (udisks2). Deny them outright.
+// Sorted before 50-*.rules so no later rule can grant them.
+polkit.addRule(function (action, subject) {
+  if (subject.user !== {{ gaming_user | to_json }}) {
+    return polkit.Result.NOT_HANDLED;
+  }
+  if (action.id.indexOf('org.freedesktop.login1.') === 0 || action.id.indexOf('org.freedesktop.udisks2.') === 0) {
+    return polkit.Result.NO;
+  }
+  return polkit.Result.NOT_HANDLED;
+});

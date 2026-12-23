@@ -31,3 +31,8 @@ vault_backup_restic_password: ''
 #     notify:
 #       NTFY_BASE_URL: "https://jarvis.<tailnet>.ts.net:8444"
 vault_deploy_stack_env: {}
+
+# Sunshine web UI credentials (gaming.yml, only when gaming_enable_sunshine is true).
+# Provisioned with `sunshine --creds` as jarvis-gaming. Password >= 16 chars, never CHANGEME.
+vault_sunshine_user: ''
+vault_sunshine_password: ''

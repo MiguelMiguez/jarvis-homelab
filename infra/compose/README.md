@@ -231,7 +231,9 @@ CPU y el disco deteniendo **solo los contenedores que estaban corriendo** de est
 `whisper` y `piper` (`ai`), `frigate` (`cameras`), `jellyfin` y `qbittorrent` (`media`), con
 `docker stop` desde `jarvis-gaming-prepare` (antes descarga los modelos de Ollama con `keep_alive: 0`).
 Al salir, `jarvis-gaming-restore` arranca exactamente esos (y al boot si hubo un corte de luz).
-Siguen activos `core`, `home`, `notify`, `searxng` y radarr/sonarr/prowlarr. Detalle:
+Siguen activos `core`, `home`, `notify`, `searxng` y radarr/sonarr/prowlarr. Como Frigate se detiene,
+`gaming.start` avisa por ntfy que las cámaras quedan en pausa y `gaming.stop` que se restauran. La
+sesión corre como la cuenta dedicada `jarvis-gaming` (sin acceso a Docker). Detalle:
 [gaming.md](../ansible/docs/procedures/gaming.md#qué-se-detiene-y-qué-se-restaura).
 
 ## 9. Operación
@@ -329,7 +331,10 @@ Diferencias de `compose.dev.yaml` con producción:
   puede desplegar antes que el agente). Se monta el directorio y no el socket porque el agente lo
   recrea en cada arranque; `RuntimeDirectoryPreserve=yes` mantiene el mismo inodo entre reinicios.
   Sin el agente instalado, las tools `host.*` / `gaming.*` fallan con "No se pudo conectar al socket"
-  y el resto de la API sigue igual. Ver
+  y el resto de la API sigue igual. El agente no está en el grupo `docker`: `host.restart_service`
+  reinicia los contenedores de la lista cerrada `agent_restartable_containers` (rol `agent`) a través
+  de la unidad root endurecida `jarvis-restart@<id>.service` (revisión de seguridad de ADR-0010), y
+  tarda hasta ~65 s en responder. Ver
   [procedimiento agent.yml](../ansible/docs/procedures/agent.md). Validado solo con `docker compose config`.
 - **Iniciar:** `--profile db` (solo Postgres, paso 1 del plan) → `--profile migrate run --rm migrate`
   → `--profile app` (Postgres + API) → `--profile panel` (Fase 7).

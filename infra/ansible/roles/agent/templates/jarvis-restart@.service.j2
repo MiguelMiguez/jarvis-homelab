@@ -1,0 +1,30 @@
+# Managed by Ansible (role agent). ADR-0010 (security review, M1).
+# Restarts one allowlisted container: `systemctl start jarvis-restart@<id>.service` (polkit lets
+# jarvis-agent use verb "start" on exactly these instances). Runs as root with an EMPTY capability
+# set: /var/run/docker.sock is root:docker 0660 and root is its owner, so connecting needs no
+# CAP_DAC_OVERRIDE. Only AF_UNIX sockets, private network namespace, read-only file system.
+[Unit]
+Description=JARVIS restart of allowlisted container %i
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart={{ agent_restart_helper }} %i
+TimeoutStartSec=60
+# The docker CLI needs no configuration: keep it away from /root (ProtectHome) and /tmp.
+Environment=DOCKER_CONFIG=/nonexistent
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+SystemCallArchitectures=native

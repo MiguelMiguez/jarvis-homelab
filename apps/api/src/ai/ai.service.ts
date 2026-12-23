@@ -36,6 +36,14 @@ export interface AiChatInput {
    * never set it from request input.
    */
   continuation?: boolean;
+  /**
+   * The caller already resolved the route (ChatService, once per user message) and built the
+   * context for that provider: never move to another provider. A pinned local provider holds while
+   * Gaming Mode is active; anything else is used as given (no Gaming Mode reroute). Prevents a
+   * conversation that carries local-only personal context from switching to cloud mid-flight
+   * (ADR-0010 security review, H2). Internal use only; never set it from request input.
+   */
+  pinnedRoute?: boolean;
 }
 
 export type AiStreamEvent =
@@ -85,11 +93,22 @@ export class AiService {
     return decision;
   }
 
+  /**
+   * Route for a pinned request: the given provider or hold, never another provider. The sensitivity
+   * policy still applies (LlmRouter.select throws for sensitive data to cloud).
+   */
+  private async resolvePinnedRoute(request: RouteRequest): Promise<RouteDecision> {
+    const selected = this.router.select(request);
+    if (selected.locality === 'local' && (await this.gaming.isActive())) return { kind: 'hold' };
+    return { kind: 'provider', provider: selected, rerouted: false };
+  }
+
   async *streamChat(input: AiChatInput): AsyncGenerator<AiStreamEvent> {
     if (!input.continuation && !this.userLimiter.tryConsume(input.userId)) {
       throw new LlmError('rate_limited', 'Too many AI requests, slow down', true);
     }
-    const route = await this.resolveRoute({ providerId: input.providerId, sensitivity: input.sensitivity });
+    const routeRequest: RouteRequest = { providerId: input.providerId, sensitivity: input.sensitivity };
+    const route = input.pinnedRoute ? await this.resolvePinnedRoute(routeRequest) : await this.resolveRoute(routeRequest);
     if (route.kind === 'hold') {
       // Gaming Mode: never load the local model. Nothing reaches a provider, so no usage row.
       yield { type: 'start', provider: GAMING_HOLD_PROVIDER, model: GAMING_HOLD_MODEL, locality: 'local' };

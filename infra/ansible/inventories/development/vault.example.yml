@@ -23,3 +23,7 @@ vault_backup_restic_password: ""
 #     core:
 #       POSTGRES_PASSWORD: "..."
 vault_deploy_stack_env: {}
+
+# Sunshine web UI credentials (gaming.yml, only when gaming_enable_sunshine is true).
+vault_sunshine_user: ""
+vault_sunshine_password: ""

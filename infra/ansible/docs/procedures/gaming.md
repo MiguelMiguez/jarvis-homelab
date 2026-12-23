@@ -1,13 +1,13 @@
 # Procedimiento: gaming.yml
 
-**Rol:** `gaming`. **Riesgo:** medio (instala paquetes gráficos de 32 bits, cambia opciones del módulo `nvidia-drm` y, si se habilita Sunshine, abre puertos en UFW solo para `tailscale0` y la LAN).
+**Rol:** `gaming`. **Riesgo:** medio (crea la cuenta dedicada `jarvis-gaming`, instala paquetes gráficos de 32 bits, cambia opciones del módulo `nvidia-drm` y, si se habilita Sunshine, abre puertos en UFW solo para `tailscale0` y la LAN).
 Base: [ADR-0017](../../../../docs/decisions/0017-gaming-mode-and-tv-output.md), [ADR-0010](../../../../docs/decisions/0010-controlled-admin-operations.md), [ADR-0018](../../../../docs/decisions/0018-media-automation-and-calendar.md), [infra/compose/README.md › 8](../../../compose/README.md#8-recursos-y-combinaciones-recomendadas), [network-architecture.md › 4](../../../../docs/architecture/network-architecture.md#4-firewall-ufw--nftables).
 
-> **Estado:** implementado en el repo, **sin aplicar ni probar en el host**. Las plantillas se renderizaron y verificaron en WSL (Ubuntu 26.04): `bash -n`, `systemd-analyze verify` y una prueba funcional de `prepare`/`restore` con `docker`, `sysfs` y Ollama simulados. Gamescope, Steam, PCSX2, el DualSense y Sunshine no se probaron con el hardware real.
+> **Estado:** implementado en el repo, **sin aplicar ni probar en el host**. Las plantillas se renderizaron y verificaron en WSL (Ubuntu 26.04): `bash -n`, `systemd-analyze verify` y una prueba funcional de `prepare`/`restore` con `docker`, `sysfs` y Ollama simulados. Gamescope, Steam, PCSX2, el DualSense y Sunshine no se probaron con el hardware real. Incluye los cambios de la revisión de seguridad de ADR-0010 (usuario dedicado, `uaccess` sin grupo `input`, credenciales de Sunshine desde Vault, web UI sin regla UFW por defecto, regla polkit para el usuario de juego).
 
 ## Qué es
 
-El servidor sigue **headless 24/7**. Gaming Mode es una sesión gráfica mínima **bajo demanda**: `jarvis-gaming.service` (nunca habilitada al boot) abre una sesión de logind en `seat0`/`tty7` para el usuario admin y corre **Gamescope + Steam Big Picture** en la salida HDMI del TV Samsung. PCSX2 (Flatpak) se agrega a Steam como juego externo; el DualSense entra por Bluetooth; Sunshine (opcional) permite jugar por Moonlight sobre Tailscale.
+El servidor sigue **headless 24/7**. Gaming Mode es una sesión gráfica mínima **bajo demanda**: `jarvis-gaming.service` (nunca habilitada al boot) abre una sesión de logind en `seat0`/`tty7` para la cuenta **dedicada `jarvis-gaming`** (no el admin) y corre **Gamescope + Steam Big Picture** en la salida HDMI del TV Samsung. PCSX2 (Flatpak) se agrega a Steam como juego externo; el DualSense entra por Bluetooth; Sunshine (opcional) permite jugar por Moonlight sobre Tailscale.
 
 ```text
 gaming.start (L2, aprobación) ─► jarvis-agent: systemctl start --no-block jarvis-gaming.service
@@ -20,12 +20,17 @@ gaming.stop  (L2, aprobación) ─► jarvis-agent: systemctl stop --no-block ja
 gaming.status (L0, admin)     ─► jarvis-agent: systemctl is-active jarvis-gaming.service (sin polkit)
 ```
 
-El agente sigue haciendo **solo** `systemctl start|stop|is-active` sobre una unidad fija: todo lo privilegiado lo hacen los helpers `+` (root) que instala este rol. No hay regla polkit nueva.
+El agente sigue haciendo **solo** `systemctl start|stop|is-active` sobre una unidad fija: todo lo privilegiado lo hacen los helpers `+` (root) que instala este rol. La única regla polkit que agrega este rol **quita** permisos: `49-jarvis-gaming.rules` responde `NO` a toda acción `org.freedesktop.login1.*` (apagar, reiniciar, suspender, inhibidores) y `org.freedesktop.udisks2.*` (montar/formatear discos) pedida por `jarvis-gaming`, que de otro modo polkit concedería por ser la sesión local activa. `gaming.start` avisa por ntfy que Frigate/cámaras quedan en pausa y `gaming.stop` que se restauran (mejor esfuerzo).
+
+### Cuenta `jarvis-gaming` (revisión de seguridad ADR-0010, H1)
+
+Steam, Proton y PCSX2 ejecutan código de terceros: por eso la sesión **no** corre como el admin (que tiene `sudo` y acceso a `/opt/jarvis`). El rol crea `gaming_user` (`jarvis-gaming`): home propio, contraseña bloqueada (`!`), shell `/bin/bash` y **exactamente** los grupos `video`, `render`, `audio` (`append: false`). Falla si la cuenta es el admin o el agente, o si queda en `sudo`, `docker`, `jarvis-agent`, `input` u otro grupo privilegiado (`gaming_forbidden_groups`, verificado con `getent group`). SSH: el rol `ssh` la pone en `DenyUsers` (`ssh_deny_users`) y no está en `AllowUsers`; este rol verifica con `sshd -T` que sshd la rechaza. Todo lo derivado del home (`sunshine.conf`, Steam, datos del Flatpak, linger, el flag `steam-desktop-ui`) usa el home de esa cuenta; los directorios de juegos/ROMs/BIOS pasan a ser suyos.
 
 ## Requisitos
 
 - [nvidia](./nvidia.md) aplicado con `nvidia_driver_package` fijado (homelab: `nvidia-driver-580-server-open`) y el host **reiniciado**. De ese valor se deriva el paquete de 32 bits `libnvidia-gl-580-server:i386`.
-- [base](./base.md) aplicado (UFW activo) si se va a usar Sunshine: el rol **falla** si UFW no está activo.
+- [base](./base.md) aplicado: UFW activo (si se va a usar Sunshine el rol **falla** sin él) y el drop-in de sshd con `DenyUsers jarvis-gaming` (el rol lo verifica con `sshd -T`).
+- Con Sunshine: `vault_sunshine_user` y `vault_sunshine_password` (≥ 16 caracteres, nunca `CHANGEME`) en el Vault del inventario (ver `inventories/homelab/vault.example.yml`); el rol falla si faltan.
 - [docker](./docker.md) y los stacks desplegados (los nombres de contenedor `jarvis-<stack>-<servicio>-1` salen de `name:` en `infra/compose/*/compose.yaml`).
 - [agent](./agent.md) si se quiere manejar Gaming Mode desde JARVIS (`gaming.*`). Sin agente funciona igual con `sudo systemctl start|stop jarvis-gaming.service`.
 - `/srv/data` montado con su centinela para crear `games/` y `roms/` (si no, el rol lo informa y no los crea).
@@ -52,17 +57,18 @@ cat /sys/module/nvidia_drm/parameters/modeset    # debe decir Y
 
 | Elemento | Detalle |
 |---|---|
-| Paquetes | `pipewire`, `pipewire-pulse`, `wireplumber`, `pulseaudio-utils` (`pactl`), `bluez`, `flatpak`, `vulkan-tools`, `kbd` (`chvt`), `libcap2-bin`, `jq`, `curl`; `gamescope` (multiverse, `/usr/games/gamescope`). Sin NVIDIA (VM de desarrollo) además `mesa-vulkan-drivers`; en el homelab el camino Vulkan es el ICD de NVIDIA |
+| Paquetes | `pipewire`, `pipewire-pulse`, `wireplumber`, `pulseaudio-utils` (`pactl`), `bluez`, `flatpak`, `vulkan-tools`, `kbd` (`chvt`), `libcap2-bin`, `jq`, `curl`, `polkitd`, `acl` (para el `become_user` a la cuenta de juego); `gamescope` (multiverse, `/usr/games/gamescope`). Sin NVIDIA (VM de desarrollo) además `mesa-vulkan-drivers`; en el homelab el camino Vulkan es el ICD de NVIDIA |
 | Steam | Componente `multiverse` (`add-apt-repository`), arquitectura `i386`, `steam-installer` (binario `/usr/games/steam`), `steam-devices` (reglas udev de Steam Input) y `libnvidia-gl-<rama>:i386`. En 26.04 `steam-installer` no tiene pregunta de licencia en debconf: el consentimiento lo pide `/usr/games/steam` en su primera ejecución (ver abajo) |
 | KMS NVIDIA | `/etc/modprobe.d/jarvis-nvidia-drm.conf`: `options nvidia-drm modeset=1 fbdev=1` + `update-initramfs -u` (handler). Gamescope sin KMS = pantalla negra |
-| Controlador | `/etc/modules-load.d/jarvis-gaming.conf` (`hid_playstation`, `uinput`), `/etc/udev/rules.d/70-jarvis-gaming-input.rules` (hidraw del DualSense/DualSense Edge y `/dev/uinput`: grupo `input`, `0660`, `uaccess`), `/etc/bluetooth/main.conf` (`ControllerMode = dual`, `FastConnectable = true`, `[Policy] AutoEnable = true`), `bluetooth.service` habilitado |
-| Usuario | `gaming_user` (= `jarvis_admin_user`) en `video`, `render`, `input`, `audio`; **linger** habilitado (`loginctl enable-linger`) para que su PipeWire/WirePlumber y su bus de sesión existan; `pipewire.socket`, `pipewire-pulse.socket` y `wireplumber.service` habilitados globalmente como unidades de usuario |
+| Controlador | `/etc/modules-load.d/jarvis-gaming.conf` (`hid_playstation`, `uinput`), `/etc/udev/rules.d/70-jarvis-gaming-input.rules` (hidraw del DualSense/DualSense Edge y `/dev/uinput` con `static_node`: **solo `TAG+="uaccess"`**, sin `GROUP`/`MODE`: el acceso es una ACL que logind da al usuario de la sesión activa del seat y quita al terminar), `/etc/bluetooth/main.conf` (`ControllerMode = dual`, `FastConnectable = true`, `[Policy] AutoEnable = true`), `bluetooth.service` habilitado |
+| Usuario | `jarvis-gaming` (`gaming_user`, ver arriba) en `video`, `render`, `audio` (sin `input`); **linger** habilitado (`loginctl enable-linger`) para que su PipeWire/WirePlumber y su bus de sesión existan; `pipewire.socket`, `pipewire-pulse.socket` y `wireplumber.service` habilitados globalmente como unidades de usuario. Limpieza: si el admin quedó en `input` por una versión anterior del rol, se lo saca (`gpasswd -d`, `gaming_cleanup_admin_input_group`) |
+| polkit | `/etc/polkit-1/rules.d/49-jarvis-gaming.rules`: `NO` a `org.freedesktop.login1.*` y `org.freedesktop.udisks2.*` para `jarvis-gaming` |
 | PCSX2 | Flatpak `net.pcsx2.PCSX2` (sistema, Flathub), override `--filesystem=/srv/data/roms/ps2:ro`, lanzador `/usr/local/bin/jarvis-pcsx2` (`flatpak run net.pcsx2.PCSX2 -bigpicture -fullscreen`). Fijado: ver [Fijar PCSX2](#fijar-pcsx2) |
-| Directorios | `/srv/data/games`, `/srv/data/roms`, `/srv/data/roms/ps2`, `/srv/data/roms/ps2/bios` (solo tras verificar montaje + centinela; nunca se borran) |
+| Directorios | `/srv/data/games`, `/srv/data/roms`, `/srv/data/roms/ps2`, `/srv/data/roms/ps2/bios` (dueño `jarvis-gaming`, `0755`; solo tras verificar montaje + centinela; nunca se borran) |
 | Helpers | `/usr/local/libexec/jarvis-gaming-{prepare,restore,session}` (`root`, `0755`) |
 | Estado | `/var/lib/jarvis-gaming/` (`root`, `0700`): qué contenedores se detuvieron, governor/swappiness/persistencia previos. En disco a propósito (ver [Recuperación](#qué-se-detiene-y-qué-se-restaura)) |
 | Unidades | `jarvis-gaming.service` (**deshabilitada**), `jarvis-gaming-recover.service` (habilitada, oneshot al boot, solo corre si quedó estado) |
-| Sunshine (opcional) | `.deb` de LizardByte fijado (`gaming_sunshine_version` + `gaming_sunshine_sha256`, build `ubuntu26.04`), unidad de usuario empaquetada mantenida **deshabilitada**, `~/.config/sunshine/sunshine.conf` (`0600`) y reglas UFW. Ver [Sunshine](#sunshine--moonlight-por-tailscale) |
+| Sunshine (opcional) | `.deb` de LizardByte fijado (`gaming_sunshine_version` + `gaming_sunshine_sha256`, build `ubuntu26.04`), binario real `root:jarvis-gaming` `0750` con `cap_sys_admin+p` re-aplicada, credenciales de la web UI desde Vault, unidad de usuario empaquetada mantenida **deshabilitada**, `~jarvis-gaming/.config/sunshine/sunshine.conf` (`0600`) y reglas UFW. Ver [Sunshine](#sunshine--moonlight-por-tailscale) |
 
 Variables principales (`roles/gaming/defaults/main.yml`): resolución de render `gaming_render_width/height` (1920×1080; 2560×1440 para juegos livianos), salida `gaming_output_width/height` (3840×2160), `gaming_refresh_rate` (60), `gaming_upscale_filter` (`fsr`), `gaming_adaptive_sync` (`false`), `gaming_preferred_output` (vacío; p. ej. `HDMI-A-1`), `gaming_vt` (7), `gaming_stop_containers`, `gaming_cpu_governor`, `gaming_vm_swappiness`, `gaming_warm_ollama_model` (vacío = apagado), `gaming_enable_sunshine` (`false`).
 
@@ -92,8 +98,9 @@ La primera ejecución de `/usr/games/steam` pregunta "Install / Cancel" con un d
 Big Picture no permite agregar juegos externos de forma confiable, y este rol **no** edita `shortcuts.vdf` (binario, se corrompe si Steam está abierto). Se hace una sola vez con la interfaz de escritorio de Steam dentro de Gamescope (teclado y mouse USB, o desde una PC por Moonlight):
 
 ```bash
-# Como el usuario admin
-mkdir -p ~/.config/jarvis-gaming && touch ~/.config/jarvis-gaming/steam-desktop-ui
+# Como admin, actuando sobre la cuenta de juego (no tiene login propio)
+sudo -u jarvis-gaming mkdir -p ~jarvis-gaming/.config/jarvis-gaming
+sudo -u jarvis-gaming touch ~jarvis-gaming/.config/jarvis-gaming/steam-desktop-ui
 sudo systemctl start jarvis-gaming.service
 ```
 
@@ -102,19 +109,19 @@ sudo systemctl start jarvis-gaming.service
 3. Volver a Big Picture:
 
 ```bash
-rm ~/.config/jarvis-gaming/steam-desktop-ui
+sudo -u jarvis-gaming rm ~jarvis-gaming/.config/jarvis-gaming/steam-desktop-ui
 ```
 
 ### 4. BIOS y ROMs de PS2
 
-Solo volcados propios (BIOS de tu consola y tus discos). Copiarlos desde la PC:
+Solo volcados propios (BIOS de tu consola y tus discos). Los directorios son de `jarvis-gaming`: copiarlos al home del admin y moverlos con `sudo install`:
 
 ```bash
-scp SCPH-XXXXX.bin <admin>@jarvis:/srv/data/roms/ps2/bios/
-scp "Mi juego.chd" <admin>@jarvis:/srv/data/roms/ps2/
+scp SCPH-XXXXX.bin "Mi juego.chd" <admin>@jarvis:
+ssh <admin>@jarvis 'sudo install -o jarvis-gaming -g jarvis-gaming -m 0644 SCPH-XXXXX.bin /srv/data/roms/ps2/bios/ && sudo install -o jarvis-gaming -g jarvis-gaming -m 0644 "Mi juego.chd" /srv/data/roms/ps2/ && rm SCPH-XXXXX.bin "Mi juego.chd"'
 ```
 
-En el primer arranque de PCSX2 (asistente): **BIOS** → `/srv/data/roms/ps2/bios`; **Juegos** → `/srv/data/roms/ps2`. Ambos son **solo lectura** dentro del Flatpak; memory cards, estados y configuración quedan en `~/.var/app/net.pcsx2.PCSX2/` (sin backup, igual que `/srv/data/roms`). Recomendado en la RTX 2060: renderer **Vulkan**, resolución interna 3× (≈1080p) o 4× para juegos livianos.
+En el primer arranque de PCSX2 (asistente): **BIOS** → `/srv/data/roms/ps2/bios`; **Juegos** → `/srv/data/roms/ps2`. Ambos son **solo lectura** dentro del Flatpak; memory cards, estados y configuración quedan en `~jarvis-gaming/.var/app/net.pcsx2.PCSX2/` (sin backup, igual que `/srv/data/roms`). Recomendado en la RTX 2060: renderer **Vulkan**, resolución interna 3× (≈1080p) o 4× para juegos livianos.
 
 ### 5. Emparejar el DualSense (una vez)
 
@@ -134,11 +141,11 @@ bluetoothctl
   quit
 ```
 
-Después basta con apretar **PS** para reconectar. Comprobación: `journalctl -k | grep -i playstation` (driver `hid_playstation`), `ls -l /dev/hidraw*` (grupo `input`, `crw-rw----+`).
+Después basta con apretar **PS** para reconectar. Comprobación: `journalctl -k | grep -i playstation` (driver `hid_playstation`), `getfacl /dev/hidraw<N>` con Gaming Mode activo (`user:jarvis-gaming:rw-`; fuera de la sesión solo `root`, `crw-------`).
 
 ### Fijar PCSX2
 
-El rol instala el build actual de Flathub una vez y nunca lo actualiza por su cuenta. Para fijarlo de verdad: copiar el commit que informa el rol (o `flatpak info --system --show-commit net.pcsx2.PCSX2`) a `gaming_pcsx2_commit` en el inventario. Con un commit fijado, el rol despliega exactamente ese commit (`flatpak update --commit=`) y lo enmascara (`flatpak mask`) contra `flatpak update`.
+**Recomendado después de la primera instalación** (revisión de seguridad ADR-0010, L6): el rol instala el build actual de Flathub una vez y nunca lo actualiza por su cuenta, pero sin commit fijado una reinstalación traería otro build. Para fijarlo de verdad: copiar el commit que informa el rol (o `flatpak info --system --show-commit net.pcsx2.PCSX2`) a `gaming_pcsx2_commit` en el inventario. Con un commit fijado, el rol despliega exactamente ese commit (`flatpak update --commit=`) y lo enmascara (`flatpak mask`) contra `flatpak update`. Para actualizar: revisar el changelog de Flathub, cambiar el commit y re-aplicar.
 
 ## Sunshine + Moonlight por Tailscale
 
@@ -148,20 +155,23 @@ Opcional (`gaming_enable_sunshine: true`). Sunshine **solo corre dentro de la se
 |---|---|---|---|---|
 | 47984, 47989, 48010 | TCP | HTTPS/HTTP de emparejamiento, RTSP | ✔ | ✔ |
 | 47998–48000 | UDP | Video, control, audio | ✔ | ✔ |
-| 47990 | TCP | Web UI (PIN, usuarios) | ✔ | ✖ |
+| 47990 | TCP | Web UI (PIN, usuarios) | ✖ por defecto; ✔ solo desde `gaming_sunshine_admin_ips` | ✖ |
 
-Los puertos se derivan de `gaming_sunshine_port` (47989). Nunca hay reglas desde "any"; `upnp = disabled`. Al poner `gaming_enable_sunshine: false` y re-aplicar, el rol **borra** esas reglas (el paquete queda instalado pero no se ejecuta).
+Los puertos se derivan de `gaming_sunshine_port` (47989). Nunca hay reglas desde "any"; `upnp = disabled`. Al poner `gaming_enable_sunshine: false` y re-aplicar, el rol **borra** esas reglas (el paquete queda instalado pero no se ejecuta). La regla anterior que abría la web UI a todo el tailnet se borra siempre.
 
-1. `gaming_enable_sunshine: true` en el inventario y aplicar `gaming.yml`.
+**Web UI (revisión de seguridad ADR-0010, M4).** Sin regla UFW por defecto: se llega por **túnel SSH** a loopback (UFW nunca filtra `lo`). Opcional: `gaming_sunshine_admin_ips` con las IP Tailscale (`100.64.0.0/10`, `/32` o CIDR) de los equipos del dueño abre 47990 solo desde ellas y solo en `tailscale0` (sacar una IP de la lista no borra su regla: `sudo ufw status numbered` + `sudo ufw delete <n>`). Usuario y contraseña de la web UI **no** se crean a mano: el rol los provisiona desde Vault (`vault_sunshine_user`, `vault_sunshine_password`) con `sunshine <conf> --creds` como `jarvis-gaming` (`no_log`), y solo los vuelve a escribir cuando cambian (huella sha256 en `/var/lib/jarvis-sunshine/`, solo root; borrarla fuerza re-provisionar).
+
+**Binario (L7).** El rol deja el binario real de Sunshine (`readlink -f /usr/bin/sunshine`) en `root:jarvis-gaming` `0750`: nadie más puede ejecutar un binario con `cap_sys_admin`. Orden obligatorio: `chown` **borra** las file capabilities (el xattr `security.capability`) y `chmod` no, así que primero dueño/modo y después `community.general.capabilities` vuelve a aplicar `cap_sys_admin+p` (`gaming_sunshine_file_caps`). Ambos pasos son idempotentes. Una actualización del paquete deja `root:root 0755` (y el postinst vuelve a poner la capability): la próxima corrida de `gaming.yml` restaura el estado.
+
+1. Cargar `vault_sunshine_user` / `vault_sunshine_password` en el Vault, `gaming_enable_sunshine: true` en el inventario y aplicar `gaming.yml`.
 2. Entrar a Gaming Mode.
-3. Web UI: `https://<ip-tailscale-de-jarvis>:47990` (certificado autofirmado). Si responde "origin not allowed" (Sunshine puede no considerar LAN el rango CGNAT de Tailscale), usar un túnel SSH, que llega como `localhost`:
+3. Web UI por túnel SSH (llega como `localhost`, certificado autofirmado):
 
    ```bash
    ssh -L 47990:127.0.0.1:47990 <admin>@jarvis
-   # luego https://localhost:47990
+   # luego https://localhost:47990 con el usuario/contraseña del Vault
    ```
 
-   La primera vez pide crear usuario y contraseña de Sunshine (quedan en `~/.config/sunshine/`).
 4. En Moonlight (celular/notebook con Tailscale): agregar el host por IP Tailscale o `jarvis.<tailnet>.ts.net`, y cargar el PIN en la web UI → **PIN**.
 
 `sunshine.conf` lo gestiona Ansible (`encoder = nvenc`, `capture = kms`, `origin_web_ui_allowed = lan`, `address_family = ipv4`, `upnp = disabled`): lo que se cambie desde la web UI se pisa en la próxima corrida; cambiar las variables del rol.
@@ -206,7 +216,7 @@ No se tocan: mitigaciones del kernel, overclock, límites de potencia de la GPU 
 - **En el TV:** Steam → **Energía → Salir de Steam**. La sesión termina sola y se restaura todo.
 - **Desde JARVIS:** mientras Gaming Mode está activo **la IA local está en pausa**: el chat responde *"JARVIS está en Gaming Mode: la IA local está en pausa…"* sin cargar el modelo. Salir **no necesita la IA**: **Herramientas → `gaming.stop` → Invocar** y aprobar en **Aprobaciones**. `gaming.stop` puede volver el TV a `GAMING_TV_RESTORE_SOURCE` si está definida.
 - **Por SSH:** `sudo systemctl stop jarvis-gaming.service`.
-- Con `GAMING_CLOUD_FALLBACK=true` (y `CLOUD_ENABLED=true`), las conversaciones **no sensibles** se responden con el proveedor cloud mientras dure Gaming Mode (sin contexto ni herramientas personales). Por defecto está apagado: nada sale a cloud.
+- Con `GAMING_CLOUD_FALLBACK=true` (y `CLOUD_ENABLED=true`), las conversaciones **no sensibles** se responden con el proveedor cloud mientras dure Gaming Mode (sin contexto ni herramientas personales). Por defecto está apagado: nada sale a cloud. La decisión se toma **una vez por mensaje**: una respuesta que ya empezó con la IA local (y lleva contexto personal) nunca se pasa a cloud a mitad de camino; si Gaming Mode arranca en medio, las siguientes llamadas de esa respuesta quedan en espera (`pinnedRoute`, revisión de seguridad ADR-0010, H2).
 
 La API se entera del fin de la sesión al instante con `gaming.stop` y, si se salió desde el TV, en ≤ 30 s (consulta `gaming:status`).
 
@@ -218,8 +228,17 @@ systemctl is-enabled jarvis-gaming-recover.service  # enabled
 cat /sys/module/nvidia_drm/parameters/modeset       # Y
 dpkg --print-foreign-architectures                  # i386
 dpkg -l steam-installer steam-devices 'libnvidia-gl-*' | grep ^ii
-ls /var/lib/systemd/linger/                          # <admin>
+ls /var/lib/systemd/linger/                          # jarvis-gaming
+id jarvis-gaming                                     # solo jarvis-gaming, video, render, audio
+sudo grep '^jarvis-gaming:!' /etc/shadow >/dev/null && echo bloqueada
+sudo sshd -T | grep -E '^(allowusers|denyusers)'     # denyusers jarvis-gaming
+getent group input                                   # sin el admin ni jarvis-gaming
+cat /etc/polkit-1/rules.d/49-jarvis-gaming.rules
 flatpak info --system net.pcsx2.PCSX2 && flatpak override --system --show net.pcsx2.PCSX2
+# Con Sunshine
+stat -c '%U:%G %a' "$(readlink -f /usr/bin/sunshine)"   # root:jarvis-gaming 750
+getcap "$(readlink -f /usr/bin/sunshine)"               # cap_sys_admin=p
+sudo ufw status numbered | grep -E '47990|sunshine'     # 47990 solo con gaming_sunshine_admin_ips
 
 # Con Gaming Mode activo
 systemctl status jarvis-gaming.service --no-pager
@@ -241,20 +260,35 @@ sudo ufw status numbered | grep sunshine             # solo con Sunshine habilit
 | Síntoma | Qué revisar |
 |---|---|
 | Pantalla negra en el TV | `cat /sys/module/nvidia_drm/parameters/modeset` debe ser `Y` (si no: reiniciar tras aplicar el rol). `journalctl -u jarvis-gaming -b` (errores de DRM/libseat de gamescope). `loginctl` debe mostrar la sesión en `seat0`, `VTNr=7`, `Active=yes`; si no, `sudo chvt 7`. Probar `gaming_preferred_output: HDMI-A-1`. Entrada del TV correcta (`GAMING_TV_HDMI_SOURCE`) |
-| Sin audio | `wpctl status` (como el usuario admin, con `XDG_RUNTIME_DIR=/run/user/$(id -u)`): debe existir un sink HDMI de NVIDIA. `wpctl set-default <id>` o `pactl set-default-sink <nombre>`. Si no aparece: `pactl list cards` y `pactl set-card-profile <card> output:hdmi-stereo` (o `-extra1`). Verificar linger (`ls /var/lib/systemd/linger`) y `systemctl --user status pipewire-pulse`. El patrón del sink es `gaming_audio_sink_match` |
-| El DualSense no conecta o no responde | `lsmod | grep hid_playstation`, `bluetoothctl info <MAC>` (`Paired/Trusted/Connected: yes`), volver a emparejar. Permisos: `ls -l /dev/hidraw* /dev/uinput` (grupo `input`). En Steam: soporte de controles PlayStation activado |
-| Steam no arranca | `dpkg -l | grep 'libnvidia-gl.*i386'` (misma versión que el driver), `vulkaninfo --summary` como el usuario. Primera vez: ver el log (descarga del bootstrap) |
+| Sin audio | `wpctl status` (como `jarvis-gaming`: `sudo -u jarvis-gaming XDG_RUNTIME_DIR=/run/user/$(id -u jarvis-gaming) wpctl status`): debe existir un sink HDMI de NVIDIA. `wpctl set-default <id>` o `pactl set-default-sink <nombre>`. Si no aparece: `pactl list cards` y `pactl set-card-profile <card> output:hdmi-stereo` (o `-extra1`). Verificar linger (`ls /var/lib/systemd/linger`) y `systemctl --user status pipewire-pulse` (como esa cuenta). El patrón del sink es `gaming_audio_sink_match` |
+| El DualSense no conecta o no responde | `lsmod | grep hid_playstation`, `bluetoothctl info <MAC>` (`Paired/Trusted/Connected: yes`), volver a emparejar. Permisos (con Gaming Mode activo): `getfacl /dev/hidraw<N> /dev/uinput` debe mostrar `user:jarvis-gaming:rw-`; si no, `loginctl` (la sesión debe ser la activa de `seat0`). En Steam: soporte de controles PlayStation activado |
+| Steam no arranca | `dpkg -l | grep 'libnvidia-gl.*i386'` (misma versión que el driver), `vulkaninfo --summary` como `jarvis-gaming`. Primera vez: ver el log (descarga del bootstrap) |
 | No volvieron los contenedores | `sudo cat /var/lib/jarvis-gaming/stopped-containers` y `sudo /usr/local/libexec/jarvis-gaming-restore`; `journalctl -u jarvis-gaming-recover -b` |
 | JARVIS sigue diciendo "Gaming Mode" tras salir | Esperar ≤ 30 s (caché) o invocar `gaming.status`. Si el agente no responde, la API asume "inactivo" |
-| Moonlight: stream negro o sin control | `getcap /usr/bin/sunshine` (`cap_sys_admin,cap_sys_nice+p`), `ls -l /dev/uinput`, log de la sesión. Reglas: `sudo ufw status numbered` |
+| Moonlight: stream negro o sin control | `getcap "$(readlink -f /usr/bin/sunshine)"` (`cap_sys_admin=p`; si falta, re-aplicar `gaming.yml`), `getfacl /dev/uinput`, log de la sesión. Reglas: `sudo ufw status numbered` |
+| Steam/Proton pide apagar o montar un disco y falla | Esperado: `49-jarvis-gaming.rules` niega `login1.*`/`udisks2.*` a `jarvis-gaming`. Apagar el servidor siempre como admin por SSH |
+
+## Migración desde la versión que usaba la cuenta admin
+
+Antes de la revisión de seguridad la sesión corría como `jarvis_admin_user`. Al re-aplicar `gaming.yml`:
+
+- Se crea `jarvis-gaming` y Steam arranca **de cero** en su home (descarga ~300 MB y pide login de nuevo). Opcional, para conservar juegos instalados: con Gaming Mode apagado, `sudo rsync -a ~<admin>/.local/share/Steam/ ~jarvis-gaming/.local/share/Steam/ && sudo chown -R jarvis-gaming: ~jarvis-gaming/.local/share/Steam` (y lo mismo para `~/.var/app/net.pcsx2.PCSX2/` si hay memory cards). Después borrar las copias del admin.
+- El admin sale del grupo `input` (si estaba). `video`/`render`/`audio` del admin no se tocan: revisarlos con `id <admin>` y sacarlos a mano si no se usan (`sudo gpasswd -d <admin> video`).
+- El linger del admin habilitado por la versión anterior queda: `sudo loginctl disable-linger <admin>` si no se usa (detiene sus unidades de usuario al cerrar sesión).
+- Los nodos `/dev/hidraw*` y `/dev/uinput` pueden conservar grupo `input`/`0660` de la regla vieja hasta el próximo reinicio (el `udevadm trigger` del handler no siempre reescribe permisos): reiniciar en una ventana de mantenimiento y verificar `ls -l /dev/uinput` → `crw-------`.
+- Re-aplicar también [base](./base.md) (drop-in de sshd con `DenyUsers`) y [agent](./agent.md).
 
 ## Supuestos no verificados
 
-- Nada de este rol se ejecutó en el host (Ansible no corre en Windows): pendientes `--syntax-check`, `ansible-lint` y la corrida real.
+- Nada de este rol se ejecutó en el host. En WSL pasaron `--syntax-check`, `ansible-lint` (perfil `production`), `yamllint`, el render de todas las plantillas con Sunshine on/off y `bash -n`; la regla polkit se probó con un arnés JS. Falta la corrida real.
+- Que una cuenta con contraseña bloqueada (`!`) abra la sesión PAM `login` de la unidad (esperado: `pam_unix` solo mira el bloqueo en `auth`, que la unidad no usa; la cuenta sí pasa `account`).
+- Que logind aplique las ACL `uaccess` a `/dev/uinput` y al hidraw del DualSense para la sesión de la unidad, y que Sunshine (dentro de la sesión) inyecte entrada sin grupo `input`.
+- Que Steam/Gamescope no necesiten ninguna acción `org.freedesktop.login1.*` para funcionar (inhibidores denegados: solo warnings esperados).
+- Que `sunshine <conf> --creds <usuario> <contraseña>` guarde las credenciales y salga sin abrir captura ni red en la versión fijada.
 - Gamescope 3.16 (paquete de 26.04) con el driver 580-server-open, KMS y salida 4K por HDMI en el Samsung; nombres de flags verificados contra el binario, no su comportamiento.
 - Que la sesión de logind de una unidad de sistema con `PAMName=login` obtenga DRM master (patrón de kiosk documentado por systemd/cage, no probado acá).
 - Primera ejecución de Steam con el diálogo aceptado automáticamente y login en el TV.
 - PCSX2 Flatpak con `-bigpicture -fullscreen` lanzado desde Steam dentro de Gamescope.
 - DualSense por Bluetooth con el adaptador real; selección automática del sink HDMI de NVIDIA.
-- Sunshine `2026.914.233613` (SHA-256 verificado descargando el `.deb`): captura KMS bajo Gamescope y si la web UI acepta orígenes de Tailscale con `origin_web_ui_allowed = lan`.
+- Sunshine `2026.914.233613` (SHA-256 verificado descargando el `.deb`): captura KMS bajo Gamescope con el binario `0750` y la capability re-aplicada.
 - Ganancia real de los ajustes de rendimiento (governor/swappiness) en el Ryzen 5 1500X (driver `acpi-cpufreq`).

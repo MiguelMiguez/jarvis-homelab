@@ -3,6 +3,12 @@
   ansible.builtin.systemd:
     daemon_reload: true
 
+# Same owner and mode as at boot (tmpfiles.d entry).
+- name: Create jarvis-agent runtime directory
+  ansible.builtin.command:
+    argv: [systemd-tmpfiles, --create, /etc/tmpfiles.d/jarvis-agent.conf]
+  changed_when: true
+
 - name: Restart jarvis-agent
   ansible.builtin.systemd:
     name: jarvis-agent.service

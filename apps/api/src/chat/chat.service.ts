@@ -228,6 +228,8 @@ export class ChatService {
         tools: toolSpecs.length > 0 ? toolSpecs : undefined,
         sensitivity: conversation.sensitivity,
         signal,
+        // Decided once above (context and tools were built for it): never reroute mid-flight.
+        pinnedRoute: true,
       });
       const first = await activeStream.next();
       if (first.done || first.value.type !== 'start') {
@@ -266,6 +268,7 @@ export class ChatService {
           dto,
           provider,
           model,
+          locality,
           workingMessages,
           toolSpecs,
           streamRef,
@@ -292,6 +295,8 @@ export class ChatService {
     dto: SendMessageDto;
     provider: string;
     model: string;
+    /** Locality of the provider chosen for this reply (pinned: it never changes mid-flight). */
+    locality: ProviderLocality;
     workingMessages: ChatMessage[];
     toolSpecs: LlmToolSpec[];
     streamRef: { current: AsyncGenerator<AiStreamEvent> | undefined };
@@ -320,6 +325,8 @@ export class ChatService {
             signal: ctx.signal,
             // Same user message: only the first call (in startReply) counts against the user rate limit.
             continuation: true,
+            // Same provider as the first call: a Gaming Mode change mid-loop holds, never reroutes.
+            pinnedRoute: true,
           });
           ctx.streamRef.current = stream;
         }
@@ -375,6 +382,7 @@ export class ChatService {
               user: ctx.user,
               source: 'llm',
               conversationId: ctx.conversationId,
+              providerLocality: ctx.locality,
             });
             if (outcome.status === 'succeeded') {
               yield {

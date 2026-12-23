@@ -21,36 +21,47 @@ export interface ActionSpec {
   readonly okExitCodes?: readonly number[];
 }
 
-const DOCKER_BIN = '/usr/bin/docker';
 const SYSTEMCTL_BIN = '/usr/bin/systemctl';
 const APT_GET_BIN = '/usr/bin/apt-get';
+/** Never prompt (no TTY anyway): an action polkit does not allow fails immediately with "Access denied". */
+const NO_ASK = '--no-ask-password';
 
 /**
- * Containers that may be restarted. Ids must match RESTARTABLE_SERVICES in
- * apps/api/src/tools/builtin/admin-tools.ts (asserted by the api test suite).
+ * Services whose container may be restarted. Ids must match RESTARTABLE_SERVICES in
+ * apps/api/src/tools/builtin/admin-tools.ts and `agent_restartable_containers` in
+ * infra/ansible/roles/agent/defaults/main.yml (the id → container map lives ONLY there, rendered into
+ * the root helper /usr/local/libexec/jarvis-restart-container). Asserted by the api test suite.
  * The api container is intentionally excluded: restarting it from an api request would
  * kill the caller and lose the approval result / audit trail.
  */
-export const RESTARTABLE_CONTAINERS = [
-  { id: 'ollama', container: 'jarvis-ai-ollama-1' },
-  { id: 'whisper', container: 'jarvis-ai-whisper-1' },
-  { id: 'piper', container: 'jarvis-ai-piper-1' },
-  { id: 'searxng', container: 'jarvis-ai-searxng-1' },
-  { id: 'homeassistant', container: 'jarvis-home-homeassistant-1' },
-  { id: 'ntfy', container: 'jarvis-notify-ntfy-1' },
-  { id: 'jellyfin', container: 'jarvis-media-jellyfin-1' },
-  { id: 'radarr', container: 'jarvis-media-radarr-1' },
-  { id: 'sonarr', container: 'jarvis-media-sonarr-1' },
-  { id: 'prowlarr', container: 'jarvis-media-prowlarr-1' },
-  { id: 'qbittorrent', container: 'jarvis-media-qbittorrent-1' },
+export const RESTARTABLE_SERVICE_IDS = [
+  'ollama',
+  'whisper',
+  'piper',
+  'searxng',
+  'homeassistant',
+  'ntfy',
+  'jellyfin',
+  'radarr',
+  'sonarr',
+  'prowlarr',
+  'qbittorrent',
 ] as const;
 
-const RESTART_ACTIONS: readonly ActionSpec[] = RESTARTABLE_CONTAINERS.map((entry) => ({
-  id: `restart:${entry.id}`,
-  description: `Restart container ${entry.container}`,
-  command: DOCKER_BIN,
-  args: ['restart', entry.container],
-  timeoutMs: 30_000,
+/**
+ * jarvis-agent has no docker group (ADR-0010 security review, M1): a restart starts the hardened
+ * oneshot template unit jarvis-restart@<id>.service (root, empty capability set, AF_UNIX only),
+ * allowed by polkit for this exact unit and verb. systemctl waits for the oneshot to finish
+ * (unit TimeoutStartSec=60), so the exit code is the restart result.
+ */
+export const RESTART_ACTION_TIMEOUT_MS = 65_000;
+
+const RESTART_ACTIONS: readonly ActionSpec[] = RESTARTABLE_SERVICE_IDS.map((id) => ({
+  id: `restart:${id}`,
+  description: `Restart the ${id} container (jarvis-restart@${id}.service)`,
+  command: SYSTEMCTL_BIN,
+  args: [NO_ASK, 'start', `jarvis-restart@${id}.service`],
+  timeoutMs: RESTART_ACTION_TIMEOUT_MS,
 }));
 
 const STATIC_ACTIONS: readonly ActionSpec[] = [
@@ -59,14 +70,14 @@ const STATIC_ACTIONS: readonly ActionSpec[] = [
     id: 'backup:run',
     description: 'Trigger scheduled restic + pg_dump backup systemd service',
     command: SYSTEMCTL_BIN,
-    args: ['start', '--no-block', 'jarvis-backup.service'],
+    args: [NO_ASK, 'start', '--no-block', 'jarvis-backup.service'],
     timeoutMs: 15_000,
   },
   {
     id: 'backup:check',
     description: 'Trigger restic repository integrity check systemd service',
     command: SYSTEMCTL_BIN,
-    args: ['start', '--no-block', 'jarvis-backup-check.service'],
+    args: [NO_ASK, 'start', '--no-block', 'jarvis-backup-check.service'],
     timeoutMs: 15_000,
   },
   {
@@ -81,7 +92,7 @@ const STATIC_ACTIONS: readonly ActionSpec[] = [
     description:
       'Enter Gaming Mode: free GPU/IO (Ollama models, GPU/IO-heavy containers), tune CPU, start Gamescope + Steam Big Picture (and on-demand Sunshine)',
     command: SYSTEMCTL_BIN,
-    args: ['start', '--no-block', 'jarvis-gaming.service'],
+    args: [NO_ASK, 'start', '--no-block', 'jarvis-gaming.service'],
     timeoutMs: 20_000,
   },
   {
@@ -90,7 +101,7 @@ const STATIC_ACTIONS: readonly ActionSpec[] = [
     id: 'gaming:stop',
     description: 'Exit Gaming Mode: release HDMI display & GPU and restore the containers and CPU tuning it changed',
     command: SYSTEMCTL_BIN,
-    args: ['stop', '--no-block', 'jarvis-gaming.service'],
+    args: [NO_ASK, 'stop', '--no-block', 'jarvis-gaming.service'],
     timeoutMs: 20_000,
   },
   {
@@ -98,7 +109,7 @@ const STATIC_ACTIONS: readonly ActionSpec[] = [
     id: 'gaming:status',
     description: 'Read whether Gaming Mode is active (systemctl is-active, read-only)',
     command: SYSTEMCTL_BIN,
-    args: ['is-active', 'jarvis-gaming.service'],
+    args: [NO_ASK, 'is-active', 'jarvis-gaming.service'],
     timeoutMs: 5_000,
     okExitCodes: [0, 3],
   },

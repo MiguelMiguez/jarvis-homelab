@@ -1,0 +1,152 @@
+---
+# Builds apps/agent on the Ansible CONTROLLER (ADR-0010 security review, H1): the server never builds
+# from an admin-writable tree. The source is `git archive HEAD` of this repository unpacked in a fresh
+# temporary directory (committed code only; the operator's working tree and node_modules are never
+# touched, which also keeps a Windows checkout under WSL intact). Dependencies come from the frozen
+# lockfile without lifecycle scripts. With agent_build_on_controller=false a prebuilt dist/ is used.
+# Every task here runs once, locally, without become, also in --check (it changes nothing on hosts).
+# Output facts: agent_dist_src, agent_package_json_src, agent_manifest (relative path -> sha256),
+# agent_build_ref, agent_build_tmp (removed by the always: section in main.yml).
+
+- name: Build from the committed tree on the controller
+  when: agent_build_on_controller | bool
+  delegate_to: localhost
+  run_once: true
+  become: false
+  check_mode: false
+  block:
+    - name: Read the committed revision to build (controller)
+      ansible.builtin.command:
+        argv: [git, -C, "{{ agent_repo_root }}", rev-parse, --verify, HEAD]
+      register: agent_git_head
+      changed_when: false
+
+    - name: Read the controller Node.js version
+      ansible.builtin.command:
+        argv: [node, --version]
+      register: agent_controller_node
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the controller has Node.js >= 24
+      ansible.builtin.assert:
+        that:
+          - agent_controller_node.rc == 0
+          - agent_controller_node.stdout | trim | regex_replace('^v', '') is version('24.0.0', '>=')
+        fail_msg: >-
+          The agent is built on the Ansible controller: install Node.js >= 24 (with corepack, or set
+          agent_controller_pnpm: [pnpm]) there, or build elsewhere and set agent_build_on_controller=false
+          (docs/procedures/agent.md). Found: {{ agent_controller_node.stdout | default('no node') }}.
+        quiet: true
+
+    - name: Create a fresh build directory (controller)
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: jarvis-agent-build-
+      register: agent_build_tmp
+      changed_when: false
+
+    - name: Export the committed tree with git archive (controller) # noqa: command-instead-of-module
+      ansible.builtin.command:
+        argv:
+          - git
+          - -C
+          - "{{ agent_repo_root }}"
+          - archive
+          - --format=tar
+          - --prefix=src/
+          - "--output={{ agent_build_tmp.path }}/src.tar"
+          - "{{ agent_git_head.stdout | trim }}"
+      changed_when: false
+
+    - name: Unpack the committed tree (controller)
+      ansible.builtin.unarchive:
+        src: "{{ agent_build_tmp.path }}/src.tar"
+        dest: "{{ agent_build_tmp.path }}"
+        remote_src: true
+      changed_when: false
+
+    # Only the agent's own (dev) dependencies, exactly as locked; no lifecycle scripts run.
+    - name: Install agent dependencies (frozen lockfile, no scripts, controller)
+      ansible.builtin.command:
+        argv: "{{ agent_controller_pnpm + ['--filter', '@jarvis/agent', 'install', '--frozen-lockfile', '--ignore-scripts'] }}"
+        chdir: "{{ agent_build_tmp.path }}/src"
+      environment: &agent_build_env
+        COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        CI: "true"
+      changed_when: false
+
+    - name: Build the agent with tsc (controller)
+      ansible.builtin.command:
+        argv: "{{ agent_controller_pnpm + ['--filter', '@jarvis/agent', 'build'] }}"
+        chdir: "{{ agent_build_tmp.path }}/src"
+      environment: *agent_build_env
+      changed_when: false
+
+    - name: Use the fresh build
+      ansible.builtin.set_fact:
+        agent_dist_src: "{{ agent_build_tmp.path }}/src/apps/agent/dist"
+        agent_package_json_src: "{{ agent_build_tmp.path }}/src/apps/agent/package.json"
+        agent_build_ref: "git {{ agent_git_head.stdout | trim }}"
+
+- name: Use the prebuilt agent
+  ansible.builtin.set_fact:
+    agent_dist_src: "{{ agent_prebuilt_dir }}/dist"
+    agent_package_json_src: "{{ agent_prebuilt_dir }}/package.json"
+    agent_build_ref: prebuilt {{ agent_prebuilt_dir }}
+  when: not (agent_build_on_controller | bool)
+
+- name: Hash the build output (controller)
+  delegate_to: localhost
+  run_once: true
+  become: false
+  check_mode: false
+  block:
+    - name: Check the build output (controller)
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ agent_dist_src }}/main.js"
+        - "{{ agent_package_json_src }}"
+      register: agent_build_output
+
+    - name: Assert dist/main.js and package.json exist (controller)
+      ansible.builtin.assert:
+        that:
+          - agent_build_output.results | map(attribute='stat.exists') | min
+        fail_msg: >-
+          {{ agent_dist_src }}/main.js or {{ agent_package_json_src }} is missing. Build apps/agent first
+          (pnpm --filter @jarvis/agent build) or enable agent_build_on_controller.
+        quiet: true
+
+    - name: List the build output (controller)
+      ansible.builtin.find:
+        paths: "{{ agent_dist_src }}"
+        recurse: true
+        file_type: file
+        hidden: true
+      register: agent_dist_files
+
+    - name: Read sha256 of the build output (controller)
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        checksum_algorithm: sha256
+        get_checksum: true
+      loop: "{{ agent_dist_files.files | map(attribute='path') | sort }}"
+      register: agent_dist_sha256
+
+    - name: Build the sha256 manifest (relative path -> sha256)
+      ansible.builtin.set_fact:
+        agent_manifest: >-
+          {{ dict(agent_dist_sha256.results | map(attribute='item')
+                  | map('regex_replace', '^' ~ ((agent_dist_src ~ '/') | regex_escape), '')
+                  | zip(agent_dist_sha256.results | map(attribute='stat.checksum'))) }}
+
+    - name: Assert the manifest only holds plain relative paths
+      ansible.builtin.assert:
+        that:
+          - agent_manifest | length > 0
+          - agent_manifest.keys() | select('match', '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$') | list | length == agent_manifest | length
+          - agent_manifest.keys() | select('search', '(^|/)\.\.(/|$)') | list | length == 0
+        fail_msg: "Unexpected file names in {{ agent_dist_src }}: {{ agent_manifest.keys() | list }}"
+        quiet: true

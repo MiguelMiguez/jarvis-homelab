@@ -9,11 +9,14 @@ import { GamingModeStateService } from '../../gaming/gaming-mode.state.js';
 import {
   HOST_AGENT_MAX_RESPONSE_BYTES,
   HOST_AGENT_STDERR_EXCERPT_CHARS,
+  HOST_AGENT_TIMEOUT_MS,
   HostAgentClient,
 } from '../../integrations/agent/host-agent.client.js';
 import { ToolError } from '../tool-error.js';
 import { assertValidTool } from '../tool-registry.js';
 import {
+  GAMING_CAMERAS_PAUSED_NOTICE,
+  GAMING_CAMERAS_RESTORED_NOTICE,
   GamingStartTool,
   GamingStatusTool,
   GamingStopTool,
@@ -38,11 +41,24 @@ const SKIP_UNIX_SOCKET = process.platform === 'win32';
  * apps/agent is a separate package outside this tsconfig's rootDir, so its catalog cannot be imported.
  * Parse the source instead: the API enum and the agent allowlist must stay identical.
  */
-function agentRestartableContainers(): { id: string; container: string }[] {
+function agentRestartableIds(): string[] {
   const catalogPath = join(dirname(fileURLToPath(import.meta.url)), '../../../../agent/src/catalog.ts');
   const source = readFileSync(catalogPath, 'utf8');
-  const block = /export const RESTARTABLE_CONTAINERS = \[([\s\S]*?)\] as const;/.exec(source)?.[1] ?? '';
-  return [...block.matchAll(/\{ id: '([a-z0-9-]+)', container: '([a-z0-9-]+)' \}/g)].map((m) => ({
+  const block = /export const RESTARTABLE_SERVICE_IDS = \[([\s\S]*?)\] as const;/.exec(source)?.[1] ?? '';
+  return [...block.matchAll(/'([a-z0-9-]+)'/g)].map((m) => m[1]!);
+}
+
+/** Ansible defaults of the agent role, read as text (single source of the id -> container map). */
+function agentRoleDefaults(): string {
+  return readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), '../../../../../infra/ansible/roles/agent/defaults/main.yml'),
+    'utf8',
+  );
+}
+
+function ansibleRestartableContainers(): { id: string; container: string }[] {
+  const block = /^agent_restartable_containers:\n((?: {2}- .+\n)+)/m.exec(agentRoleDefaults())?.[1] ?? '';
+  return [...block.matchAll(/\{ id: ([a-z0-9]+), container: ([a-z0-9-]+) \}/g)].map((m) => ({
     id: m[1]!,
     container: m[2]!,
   }));
@@ -178,15 +194,72 @@ describe('L2 admin & Gaming Mode tools + HostAgentClient', () => {
     await expect(state.isActive()).resolves.toBe(false);
   });
 
-  it('restartable services match the jarvis-agent catalog exactly and never include the api itself', () => {
-    const agentContainers = agentRestartableContainers();
-    expect(agentContainers.length).toBeGreaterThan(0);
-    expect([...RESTARTABLE_SERVICES].sort()).toEqual(agentContainers.map((c) => c.id).sort());
+  it('restartable services match the agent catalog, the Ansible helper allowlist and its polkit units', () => {
+    const agentIds = agentRestartableIds();
+    const ansible = ansibleRestartableContainers();
+    expect(agentIds.length).toBeGreaterThan(0);
+    expect([...RESTARTABLE_SERVICES].sort()).toEqual([...agentIds].sort());
+    expect(ansible.map((c) => c.id).sort()).toEqual([...agentIds].sort());
     expect(RESTARTABLE_SERVICES).not.toContain('api');
-    expect(agentContainers.map((c) => c.container)).not.toContain('jarvis-core-api-1');
+    expect(ansible.map((c) => c.container)).not.toContain('jarvis-core-api-1');
+    for (const { id, container } of ansible) {
+      expect(container).toMatch(/^jarvis-(ai|home|notify|media)-[a-z0-9-]+-1$/);
+      expect(container).toContain(`-${id}-`);
+    }
+    // The polkit rule template derives exactly one jarvis-restart@<id>.service per Ansible entry (start only).
+    const rule = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '../../../../../infra/ansible/roles/agent/templates/50-jarvis-agent.rules.j2'),
+      'utf8',
+    );
+    expect(rule).toContain("{% for entry in agent_restartable_containers %}");
+    expect(rule).toMatch(/\('jarvis-restart@' ~ entry\.id ~ '\.service'\) \| to_json \}\}: \["start"\]/);
     expect(new HostRestartServiceTool({} as never).parameters.properties.service).toMatchObject({
       enum: [...RESTARTABLE_SERVICES],
     });
+  });
+
+  it('waits longer than the agent restart action (65 s) at every layer', () => {
+    const tool = new HostRestartServiceTool({} as never);
+    expect(HOST_AGENT_TIMEOUT_MS).toBeGreaterThan(65_000);
+    expect(tool.timeoutMs).toBeGreaterThan(HOST_AGENT_TIMEOUT_MS);
+    expect(() => assertValidTool(tool)).not.toThrow();
+  });
+
+  it('gaming.start / gaming.stop send best-effort ntfy notices about the paused / restored cameras', async () => {
+    const agent = {
+      configured: true,
+      execute: vi.fn(async (actionId: string) => ({
+        ok: true,
+        actionId,
+        requestId: 'inv-42',
+        exitCode: 0,
+        stdout: '',
+        stderr: '',
+        durationMs: 3,
+      })),
+    };
+    // A failing notification never fails the tool.
+    const ntfy = { sendBestEffort: vi.fn(async () => false) };
+    const config = { media: { samsungTvEntityId: 'media_player.samsung_tv' }, gamingTvHdmiSource: 'HDMI1', gamingTvRestoreSource: null };
+    const state = new GamingModeStateService(agent as never);
+
+    await expect(
+      new GamingStartTool(agent as never, { configured: false } as never, config as never, state, ntfy as never).execute({}, context()),
+    ).resolves.toMatchObject({ ok: true });
+    expect(ntfy.sendBestEffort).toHaveBeenLastCalledWith(GAMING_CAMERAS_PAUSED_NOTICE);
+    expect(GAMING_CAMERAS_PAUSED_NOTICE.message).toMatch(/Frigate/);
+    expect(GAMING_CAMERAS_PAUSED_NOTICE.title).toMatch(/cámaras en pausa/);
+
+    await expect(
+      new GamingStopTool(agent as never, { configured: false } as never, config as never, state, ntfy as never).execute({}, context()),
+    ).resolves.toMatchObject({ ok: true });
+    expect(ntfy.sendBestEffort).toHaveBeenLastCalledWith(GAMING_CAMERAS_RESTORED_NOTICE);
+    expect(GAMING_CAMERAS_RESTORED_NOTICE.title).toMatch(/restauradas/);
+
+    // Without ntfy configured/injected the tools still work.
+    await expect(
+      new GamingStopTool(agent as never, { configured: false } as never, config as never, state).execute({}, context()),
+    ).resolves.toMatchObject({ ok: true });
   });
 
   it('rejects with timeout when the signal is already aborted (no connection attempted)', async () => {

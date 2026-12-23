@@ -20,6 +20,10 @@
       - libcap2-bin
       - jq
       - curl
+      # polkit rules for the gaming user (49-jarvis-gaming.rules).
+      - polkitd
+      # POSIX ACLs: Ansible's become_user to the unprivileged gaming user (Sunshine credentials).
+      - acl
     state: present
     update_cache: true
     cache_valid_time: 3600

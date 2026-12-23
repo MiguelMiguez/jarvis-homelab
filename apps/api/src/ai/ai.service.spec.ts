@@ -295,4 +295,56 @@ describe('AiService during Gaming Mode (ADR-0017)', () => {
     expect(cloud.calls).toBe(1);
     expect(gaming.isActive).not.toHaveBeenCalled();
   });
+
+  describe('pinned route (ChatService: one provider per reply, ADR-0010 review H2)', () => {
+    it('a pinned local continuation holds when Gaming Mode turns on, even with the cloud fallback', async () => {
+      const { service, local, cloud, usage } = setup(async function* () {
+        yield DONE;
+      }, { gamingActive: true, gamingCloudFallback: true });
+
+      await expect(
+        collect(service.streamChat(input({ providerId: 'ollama', continuation: true, pinnedRoute: true }))),
+      ).resolves.toEqual(HOLD_EVENTS);
+      expect(local.calls).toHaveLength(0);
+      expect(cloud.calls).toBe(0);
+      expect(usage.record).not.toHaveBeenCalled();
+    });
+
+    it('the same request without the pin would be rerouted to cloud (what the pin prevents)', async () => {
+      const { service, cloud } = setup(async function* () {
+        yield DONE;
+      }, { gamingActive: true, gamingCloudFallback: true });
+
+      const events = await collect(service.streamChat(input({ providerId: 'ollama', continuation: true })));
+      expect(events[0]).toMatchObject({ provider: 'openai', locality: 'cloud' });
+      expect(cloud.calls).toBe(1);
+    });
+
+    it('a pinned local request uses the local model (and its model name) when Gaming Mode is off', async () => {
+      const { service, local } = setup(async function* () {
+        yield DONE;
+      });
+
+      const events = await collect(service.streamChat(input({ providerId: 'ollama', model: 'qwen2.5:7b', pinnedRoute: true })));
+      expect(events[0]).toEqual({ type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' });
+      expect(local.calls).toHaveLength(1);
+    });
+
+    it('a pinned cloud request stays on cloud during Gaming Mode and keeps budget and sensitivity checks', async () => {
+      const { service, cloud, gaming } = setup(async function* () {}, { gamingActive: true });
+
+      const events = await collect(service.streamChat(input({ providerId: 'openai', pinnedRoute: true })));
+      expect(events[0]).toMatchObject({ provider: 'openai', locality: 'cloud' });
+      expect(cloud.calls).toBe(1);
+      expect(gaming.isActive).not.toHaveBeenCalled();
+
+      await expect(
+        collect(service.streamChat(input({ providerId: 'openai', pinnedRoute: true, sensitivity: 'sensitive' }))),
+      ).rejects.toMatchObject({ code: 'sensitive_data_blocked' });
+      const overBudget = setup(async function* () {}, { spent: 5 });
+      await expect(
+        collect(overBudget.service.streamChat(input({ providerId: 'openai', pinnedRoute: true }))),
+      ).rejects.toMatchObject({ code: 'budget_exceeded' });
+    });
+  });
 });

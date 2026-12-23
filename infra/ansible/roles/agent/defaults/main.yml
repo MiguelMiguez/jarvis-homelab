@@ -2,23 +2,31 @@
 # Role agent: host-side closed-catalog executor (Phase 8, ADR-0010).
 agent_user: jarvis-agent
 agent_group: jarvis-agent
-# Membership in "docker" is root-equivalent: required for restart:<container> (ADR-0010, risks).
-agent_allow_docker_group: true
+# Exact supplementary groups of agent_user (append: false). Never "docker" (root-equivalent):
+# container restarts go through the root helper unit jarvis-restart@<id>.service (ADR-0010 review, M1).
+agent_supplementary_groups: []
 
 # Runtime directory + socket. The api container bind-mounts the directory (compose core) and
 # joins agent_group through group_add (JARVIS_AGENT_GID, rendered by deploy.yml).
 agent_runtime_dir: /run/jarvis-agent
 agent_socket_path: "{{ agent_runtime_dir }}/agent.sock"
 
-# Source checkout (copied to the server by hand, see docs/procedures/agent.md) and build user.
-# The build runs as this non-root user, who must own (or be able to write) the checkout.
-agent_repo_dir: /opt/jarvis/repo
-agent_build_user: "{{ jarvis_admin_user }}"
-# Same pin as packageManager in the root package.json; corepack fetches it once per user cache.
+# --- Build on the Ansible controller (never on the server) ---------------------------------------
+# true: the controller builds apps/agent from `git archive HEAD` of this repository in a fresh
+# temporary directory (committed code only; the working tree and its node_modules are untouched).
+# Needs Node.js >= 24 + corepack (or pnpm) and network access on the controller.
+# false: use a prebuilt agent_prebuilt_dir (e.g. from CI) holding dist/ and package.json.
+agent_build_on_controller: true
+agent_repo_root: "{{ (playbook_dir ~ '/../../..') | realpath }}"
+# Command prefix used on the controller to run pnpm (same pin as packageManager in package.json).
 agent_pnpm_version: 12.30.1
+agent_controller_pnpm: [corepack, "pnpm@{{ agent_pnpm_version }}"]
+agent_prebuilt_dir: "{{ agent_repo_root }}/apps/agent"
 
 # Installed artifacts (root-owned, read-only for the service user: the agent cannot rewrite itself).
 agent_install_dir: /opt/jarvis/agent
+# sha256 of every installed dist/ file, written after the post-copy verification (sha256sum -c).
+agent_manifest_path: "{{ agent_install_dir }}/dist.sha256"
 
 # Node.js runtime: official tarball, pinned version and SHA-256 (from nodejs.org SHASUMS256.txt).
 # Same major/minor as NODE_IMAGE in apps/api/Dockerfile. Kept outside /opt/jarvis (backed up by restic).
@@ -32,11 +40,34 @@ agent_node_dir: "{{ agent_node_root }}/node-v{{ agent_node_version }}-linux-{{ a
 agent_node_bin: "{{ agent_node_dir }}/bin/node"
 agent_node_download_dir: /var/cache/jarvis
 
-# Exact systemd units jarvis-agent may start/stop through polkit (must match apps/agent/src/catalog.ts).
-agent_polkit_units:
-  - jarvis-backup.service
-  - jarvis-backup-check.service
-  - jarvis-gaming.service
-agent_polkit_verbs:
-  - start
-  - stop
+# --- Container restarts (root helper, no docker group) -------------------------------------------
+# SINGLE source of the id -> container map: rendered into /usr/local/libexec/jarvis-restart-container
+# (case allowlist) and into the polkit rule (jarvis-restart@<id>.service, verb start only).
+# Ids must match RESTARTABLE_SERVICE_IDS (apps/agent/src/catalog.ts) and RESTARTABLE_SERVICES
+# (apps/api/src/tools/builtin/admin-tools.ts); asserted by the api test suite, which parses these
+# lines: keep the one-line "{ id: ..., container: ... }" format. Never add the api container.
+agent_restartable_containers:
+  - { id: ollama, container: jarvis-ai-ollama-1 }
+  - { id: whisper, container: jarvis-ai-whisper-1 }
+  - { id: piper, container: jarvis-ai-piper-1 }
+  - { id: searxng, container: jarvis-ai-searxng-1 }
+  - { id: homeassistant, container: jarvis-home-homeassistant-1 }
+  - { id: ntfy, container: jarvis-notify-ntfy-1 }
+  - { id: jellyfin, container: jarvis-media-jellyfin-1 }
+  - { id: radarr, container: jarvis-media-radarr-1 }
+  - { id: sonarr, container: jarvis-media-sonarr-1 }
+  - { id: prowlarr, container: jarvis-media-prowlarr-1 }
+  - { id: qbittorrent, container: jarvis-media-qbittorrent-1 }
+agent_restart_helper: /usr/local/libexec/jarvis-restart-container
+# `docker restart -t`: seconds before SIGKILL (the unit itself times out at 60 s).
+agent_restart_stop_timeout: 30
+
+# --- polkit ----------------------------------------------------------------------------------------
+# Exact unit -> verbs that jarvis-agent may use (org.freedesktop.systemd1.manage-units). The rule adds
+# "jarvis-restart@<id>.service": [start] for every agent_restartable_containers entry. Must match the
+# systemctl actions of apps/agent/src/catalog.ts (asserted by apps/agent/src/server.spec.ts, which
+# parses these lines: keep the one-line "unit: [verbs]" format).
+agent_polkit_unit_verbs:
+  jarvis-backup.service: [start]
+  jarvis-backup-check.service: [start]
+  jarvis-gaming.service: [start, stop]

@@ -1,0 +1,107 @@
+---
+# Dedicated, unprivileged kiosk account (ADR-0010 security review, H1). Steam, Proton and PCSX2 run
+# third-party code as this user: it must never be the admin, never reach Docker, sudo, the agent
+# socket or raw input devices, and never log in over SSH (DenyUsers in the ssh role).
+- name: Assert the gaming user is a dedicated, unprivileged account
+  ansible.builtin.assert:
+    that:
+      - gaming_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - gaming_user != 'root'
+      - gaming_user != (jarvis_admin_user | default('jarvis'))
+      - gaming_user != (agent_user | default('jarvis-agent'))
+      - gaming_user_groups | intersect(gaming_forbidden_groups) | length == 0
+      - "'jarvis-agent' in gaming_forbidden_groups and 'docker' in gaming_forbidden_groups and 'sudo' in gaming_forbidden_groups"
+    fail_msg: >-
+      gaming_user ({{ gaming_user }}) must be a dedicated account: not root, not jarvis_admin_user
+      ({{ jarvis_admin_user | default('jarvis') }}), not the agent, and gaming_user_groups
+      ({{ gaming_user_groups }}) must not include any of {{ gaming_forbidden_groups }}.
+    quiet: true
+
+# password "!" = locked (no password login, su or SSH password); append: false = exactly these groups,
+# also removing memberships (e.g. input) added by earlier versions of this role.
+- name: Create the gaming user (locked password, exact groups)
+  ansible.builtin.user:
+    name: "{{ gaming_user }}"
+    comment: JARVIS Gaming Mode kiosk
+    shell: /bin/bash
+    create_home: true
+    password: "!"
+    update_password: always
+    groups: "{{ gaming_user_groups }}"
+    append: false
+    state: present
+
+- name: Read the gaming user account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ gaming_user }}"
+    fail_key: false
+  check_mode: false
+
+- name: Read local groups (read-only)
+  ansible.builtin.getent:
+    database: group
+  check_mode: false
+
+- name: Assert the gaming user exists and is in no privileged group
+  ansible.builtin.assert:
+    that:
+      - (ansible_facts['getent_passwd'][gaming_user] | default(None)) is not none
+      - >-
+        gaming_forbidden_groups
+        | select('in', ansible_facts['getent_group'].keys() | list)
+        | map('extract', ansible_facts['getent_group'])
+        | map(attribute=2) | map('default', '', true) | map('split', ',') | flatten
+        | select('equalto', gaming_user) | list | length == 0
+    fail_msg: >-
+      {{ gaming_user }} is missing or still a member of one of {{ gaming_forbidden_groups }}
+      (check: id {{ gaming_user }}). Remove the membership with gpasswd -d {{ gaming_user }} <group>.
+    quiet: true
+  when: not ansible_check_mode or (ansible_facts['getent_passwd'][gaming_user] | default(None)) is not none
+
+- name: Expose the gaming user's home directory and uid
+  ansible.builtin.set_fact:
+    gaming_user_home: "{{ (ansible_facts['getent_passwd'][gaming_user] | default([None, None, None, None, '/home/' ~ gaming_user], true))[4] }}"
+    gaming_user_uid: "{{ (ansible_facts['getent_passwd'][gaming_user] | default([None, '0'], true))[1] }}"
+
+# --- Admin cleanup (pre-review installs ran the session as the admin) ------------------------------
+- name: Remove the admin from the input group (added by earlier versions of this role)
+  ansible.builtin.command:
+    argv: [gpasswd, -d, "{{ jarvis_admin_user | default('jarvis') }}", input]
+  register: gaming_admin_input_cleanup
+  changed_when: gaming_admin_input_cleanup.rc == 0
+  failed_when: false
+  when:
+    - gaming_cleanup_admin_input_group | bool
+    - "'input' in ansible_facts['getent_group']"
+    - >-
+      (jarvis_admin_user | default('jarvis')) in
+      ((ansible_facts['getent_group']['input'][2] | default('', true)) | split(','))
+
+# --- SSH: the kiosk account never logs in remotely ----------------------------------------------------
+# The ssh role renders DenyUsers (ssh_deny_users defaults to this account) and an AllowUsers list
+# without it; this only verifies the effective sshd configuration (read-only).
+- name: Read the effective sshd configuration (read-only)
+  ansible.builtin.command:
+    argv: [/usr/sbin/sshd, -T]
+  register: gaming_sshd_effective
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Assert SSH logins are denied for the gaming user
+  ansible.builtin.assert:
+    that:
+      - >-
+        ('denyusers ' ~ gaming_user) in gaming_sshd_effective.stdout_lines
+        or (gaming_sshd_effective.stdout_lines | select('match', '^allowusers ') | list | length > 0
+            and ('allowusers ' ~ gaming_user) not in gaming_sshd_effective.stdout_lines)
+    fail_msg: >-
+      sshd would accept {{ gaming_user }}: apply base.yml (role ssh: AllowUsers without it, DenyUsers with it).
+    quiet: true
+  when: gaming_sshd_effective.rc == 0
+
+- name: Warn when the effective sshd configuration could not be read
+  ansible.builtin.debug:
+    msg: "sshd -T failed (rc={{ gaming_sshd_effective.rc }}): SSH denial for {{ gaming_user }} not verified."
+  when: gaming_sshd_effective.rc != 0

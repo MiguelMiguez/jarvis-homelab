@@ -3,7 +3,9 @@
 # Started only inside jarvis-gaming.service; reachable only from tailscale0 and the LAN (UFW).
 sunshine_name = {{ gaming_sunshine_name }}
 port = {{ gaming_sunshine_port }}
-# Web UI: loopback and private (LAN) addresses only; UFW additionally limits it to tailscale0.
+# Web UI: loopback and private (LAN) origins only. UFW opens it to nobody by default (SSH tunnel to
+# 127.0.0.1:{{ gaming_sunshine_webui_port }}) or only to gaming_sunshine_admin_ips on tailscale0. Credentials
+# are provisioned from Ansible Vault (sunshine --creds).
 origin_web_ui_allowed = lan
 # Never ask the router to open ports.
 upnp = disabled

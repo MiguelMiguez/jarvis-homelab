@@ -1,15 +1,8 @@
 ---
-- name: Read the gaming user account
-  ansible.builtin.getent:
-    database: passwd
-    key: "{{ gaming_user }}"
-    fail_key: false
-  check_mode: false
-
+# The gaming account itself is created and checked in user.yml (imported right after this file).
 - name: Assert Gaming Mode variables are safe
   ansible.builtin.assert:
     that:
-      - (ansible_facts['getent_passwd'][gaming_user] | default(None)) is not none
       - gaming_user != 'root'
       - gaming_vt | int >= 2 and gaming_vt | int <= 12
       - gaming_return_vt | int >= 1 and gaming_return_vt | int <= 12
@@ -37,15 +30,10 @@
       - gaming_stop_containers | select('match', '^jarvis-core-') | list | length == 0
       - gaming_state_dir is match('^/var/lib/[a-z0-9-]+$')
     fail_msg: >-
-      Invalid Gaming Mode variables (see roles/gaming/defaults/main.yml). gaming_user must be an
-      existing non-root account, gaming_stop_containers may only list jarvis-<stack>-<svc>-N
+      Invalid Gaming Mode variables (see roles/gaming/defaults/main.yml). gaming_user must be a
+      non-root account, gaming_stop_containers may only list jarvis-<stack>-<svc>-N
       containers outside the core stack, and gamescope options must be the documented values.
     quiet: true
-
-- name: Expose the gaming user's home directory and uid
-  ansible.builtin.set_fact:
-    gaming_user_home: "{{ ansible_facts['getent_passwd'][gaming_user][4] }}"
-    gaming_user_uid: "{{ ansible_facts['getent_passwd'][gaming_user][1] }}"
 
 - name: Assert the pinned NVIDIA driver is known (32-bit Vulkan/GL libraries derive from it)
   ansible.builtin.assert:
@@ -84,5 +72,28 @@
       LAN CIDR when gaming_sunshine_allow_lan is true. Got version={{ gaming_sunshine_version }},
       release={{ gaming_sunshine_ubuntu_release }}, sha256={{ gaming_sunshine_sha256 }},
       lan={{ gaming_sunshine_lan_subnet }}.
+    quiet: true
+  when: gaming_enable_sunshine | bool
+
+# Credentials come only from Ansible Vault (vault_sunshine_user / vault_sunshine_password). Without them
+# the web UI would let the first visitor create the admin account (ADR-0010 security review, M4).
+- name: Assert Sunshine web UI credentials and admin IPs are set safely
+  ansible.builtin.assert:
+    that:
+      - gaming_sunshine_web_user | length > 0
+      - gaming_sunshine_web_user != 'CHANGEME'
+      - gaming_sunshine_web_user is match('^[A-Za-z0-9._-]{1,32}$')
+      - gaming_sunshine_web_password | length >= 16
+      - "'CHANGEME' not in gaming_sunshine_web_password"
+      - gaming_sunshine_admin_ips is sequence and gaming_sunshine_admin_ips is not string
+      # Tailscale CGNAT addresses only (100.64.0.0/10), single host or CIDR.
+      - >-
+        gaming_sunshine_admin_ips
+        | select('match', '^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}(/(1[0-9]|2[0-9]|3[0-2]))?$')
+        | list | length == gaming_sunshine_admin_ips | length
+    fail_msg: >-
+      Sunshine needs vault_sunshine_user (1-32 chars [A-Za-z0-9._-]) and vault_sunshine_password
+      (>= 16 chars) in the Ansible Vault (never CHANGEME), and gaming_sunshine_admin_ips may only hold
+      Tailscale addresses (100.64.0.0/10). See docs/procedures/gaming.md.
     quiet: true
   when: gaming_enable_sunshine | bool

@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { instanceToPlain, plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import type { ProviderLocality } from '../ai/llm.types.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.constants.js';
 import { FixedWindowLimiter } from '../common/fixed-window-limiter.js';
@@ -36,6 +37,11 @@ export interface InvokeRequest {
   user: AuthenticatedUser;
   source: ToolInvocationSource;
   conversationId?: string;
+  /**
+   * Locality of the LLM provider that proposed the call (source `llm` only). Personal tools run
+   * only for local providers; a missing value counts as not local (fail closed).
+   */
+  providerLocality?: ProviderLocality;
 }
 
 export type InvokeResult =
@@ -84,6 +90,12 @@ export class ToolsService {
     if (!tool.requiredRoles.includes(user.role)) {
       await this.auditDenied(request, 'role_not_allowed', tool);
       throw new ToolError('forbidden', 'Your role cannot use this tool');
+    }
+    // Defense in depth (ADR-0007, ADR-0010 review H2): ChatService never offers personal tools to
+    // cloud providers, but a model could still name one. Calls from users (UI/API) are not affected.
+    if (request.source === 'llm' && tool.personal === true && request.providerLocality !== 'local') {
+      await this.auditDenied(request, 'personal_tool_non_local_provider', tool);
+      throw new ToolError('forbidden', 'Herramienta personal no disponible para proveedores cloud.');
     }
 
     let args: Record<string, unknown>;

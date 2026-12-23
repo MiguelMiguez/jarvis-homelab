@@ -4,6 +4,9 @@
 - name: Validate Gaming Mode variables
   ansible.builtin.import_tasks: validate.yml
 
+- name: Create and check the dedicated gaming user
+  ansible.builtin.import_tasks: user.yml
+
 - name: Install base Gaming Mode packages
   ansible.builtin.import_tasks: packages.yml
 

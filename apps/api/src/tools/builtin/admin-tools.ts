@@ -1,9 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { IsIn } from 'class-validator';
 import { AppConfigService } from '../../config/app-config.service.js';
 import { GamingModeStateService } from '../../gaming/gaming-mode.state.js';
-import { HostAgentClient } from '../../integrations/agent/host-agent.client.js';
+import { HOST_AGENT_TIMEOUT_MS, HostAgentClient } from '../../integrations/agent/host-agent.client.js';
 import { HomeAssistantClient } from '../../integrations/home-assistant/ha.client.js';
+import { NtfyClient, type NtfyMessage } from '../../integrations/notify/ntfy.client.js';
 import {
   NO_PARAMETERS,
   NoArguments,
@@ -13,7 +14,8 @@ import {
 } from '../tool.types.js';
 
 /**
- * Must match RESTARTABLE_CONTAINERS ids in apps/agent/src/catalog.ts (asserted in admin-tools.spec.ts).
+ * Must match RESTARTABLE_SERVICE_IDS in apps/agent/src/catalog.ts and agent_restartable_containers in
+ * infra/ansible/roles/agent/defaults/main.yml (asserted in admin-tools.spec.ts).
  * `api` is intentionally absent: restarting itself would drop the approval result and the audit trail.
  */
 export const RESTARTABLE_SERVICES = [
@@ -63,7 +65,8 @@ export class HostRestartServiceTool implements ToolDefinition<HostRestartService
     additionalProperties: false,
   };
   readonly argsType = HostRestartServiceArgs;
-  readonly timeoutMs = 35_000;
+  /** Above the agent client timeout (restart waits for the jarvis-restart@ oneshot unit, up to 65 s). */
+  readonly timeoutMs = HOST_AGENT_TIMEOUT_MS + 5_000;
 
   constructor(private readonly agent: HostAgentClient) {}
 
@@ -131,6 +134,26 @@ export class HostAptListUpgradesTool implements ToolDefinition<NoArguments> {
 }
 
 /**
+ * ntfy notices of Gaming Mode (best effort): Frigate is one of the paused containers, so camera
+ * detection/recording stops while gaming (ADR-0010 security review, L4).
+ */
+export const GAMING_CAMERAS_PAUSED_NOTICE: NtfyMessage = {
+  title: 'JARVIS: Gaming Mode activo, cámaras en pausa',
+  message:
+    'Gaming Mode detuvo Frigate: las cámaras no detectan ni graban hasta salir de Gaming Mode (también quedan en pausa la IA local, Jellyfin y qBittorrent).',
+  priority: 4,
+  tags: ['video_game', 'warning'],
+};
+
+export const GAMING_CAMERAS_RESTORED_NOTICE: NtfyMessage = {
+  title: 'JARVIS: Gaming Mode finalizado, cámaras restauradas',
+  message:
+    'Gaming Mode terminó: Frigate y los servicios pausados se están restaurando; las cámaras vuelven a detectar y grabar en unos segundos.',
+  priority: 3,
+  tags: ['video_camera', 'white_check_mark'],
+};
+
+/**
  * L2 (admin-only, ADR-0017): enter Gaming Mode. The host unit frees the GPU/IO (unloads Ollama, stops
  * GPU/IO-heavy containers), tunes the CPU and launches Gamescope + Steam Big Picture (+ on-demand
  * Sunshine); the TV is switched to HDMI via Home Assistant. Local LLM requests are held meanwhile.
@@ -153,12 +176,15 @@ export class GamingStartTool implements ToolDefinition<NoArguments> {
     private readonly ha: HomeAssistantClient,
     private readonly config: AppConfigService,
     private readonly gaming: GamingModeStateService,
+    @Optional() private readonly ntfy?: NtfyClient,
   ) {}
 
   async execute(_args: NoArguments, context: ToolContext) {
     const agentResult = await this.agent.execute('gaming:start', context.invocationId, context.signal);
     // The unit is starting (--no-block): from now on the local model must stay unloaded.
     this.gaming.record(true);
+    // Best effort (never awaited, never fails the tool): cameras stop recording while gaming (ADR-0010 review, L4).
+    void this.ntfy?.sendBestEffort(GAMING_CAMERAS_PAUSED_NOTICE);
     let tvSwitched = false;
     if (this.ha.configured) {
       try {
@@ -202,11 +228,13 @@ export class GamingStopTool implements ToolDefinition<NoArguments> {
     private readonly ha: HomeAssistantClient,
     private readonly config: AppConfigService,
     private readonly gaming: GamingModeStateService,
+    @Optional() private readonly ntfy?: NtfyClient,
   ) {}
 
   async execute(_args: NoArguments, context: ToolContext) {
     const agentResult = await this.agent.execute('gaming:stop', context.invocationId, context.signal);
     this.gaming.record(false);
+    void this.ntfy?.sendBestEffort(GAMING_CAMERAS_RESTORED_NOTICE);
     const restoreSource = this.config.gamingTvRestoreSource;
     let tvRestored = false;
     if (restoreSource && this.ha.configured) {

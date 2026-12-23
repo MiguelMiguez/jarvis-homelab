@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Managed by Ansible (role agent). ADR-0010 (security review, M1).
+# ExecStart of jarvis-restart@<id>.service (root, empty capability set, AF_UNIX only). Restarts ONE
+# container from a fixed allowlist rendered from agent_restartable_containers; the unit instance is
+# the only input and it is matched literally (never interpolated into a command line or a pattern).
+# jarvis-agent may only `systemctl start` these units (polkit); it is not in the docker group.
+set -euo pipefail
+
+case "${1:-}" in
+{% for entry in agent_restartable_containers %}
+  {{ entry.id }}) container={{ entry.container | quote }} ;;
+{% endfor %}
+  *)
+    printf 'jarvis-restart-container: unknown service id\n' >&2
+    exit 2
+    ;;
+esac
+
+printf 'jarvis-restart-container: restarting %s\n' "$container"
+exec /usr/bin/docker restart -t {{ agent_restart_stop_timeout | int }} "$container"

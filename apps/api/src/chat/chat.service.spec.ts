@@ -189,6 +189,7 @@ describe('ChatService agent tool-calling loop', () => {
       user: USER,
       source: 'llm',
       conversationId: CONV_ID,
+      providerLocality: 'local',
     });
     expect(events.map((e) => e.type)).toEqual(['tool_call', 'tool_result', 'delta', 'done']);
     expect(events[1]).toMatchObject({ type: 'tool_result', status: 'succeeded', invocationId: 'inv-1' });
@@ -232,6 +233,56 @@ describe('ChatService agent tool-calling loop', () => {
     await collect(reply.events);
 
     expect(capturedInputs.map((i) => i.continuation)).toEqual([undefined, true, true]);
+  });
+
+  it('pins the provider decided at the start for every call of the reply (initial + continuations)', async () => {
+    const { service, tools, capturedInputs } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'tool_calls', calls: [{ id: 'c1', name: 'system.api_health', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'tool_calls' },
+      ],
+      // Gaming Mode turned on mid-conversation: the pinned local call holds instead of rerouting.
+      [
+        { type: 'start', provider: 'gaming-mode', model: 'hold', locality: 'local' },
+        { type: 'delta', text: 'JARVIS está en Gaming Mode…' },
+        { type: 'done', usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' },
+      ],
+    ]);
+    tools.invoke.mockResolvedValue({ invocationId: 'inv', toolId: 'system.api_health', status: 'succeeded', result: {} });
+
+    const reply = await service.startReply(USER, CONV_ID, { content: 'Estado' }, new AbortController().signal);
+    const events = await collect(reply.events);
+
+    expect(capturedInputs.map((i) => [i.providerId, i.model, i.pinnedRoute])).toEqual([
+      ['ollama', undefined, true],
+      ['ollama', 'qwen2.5:7b', true],
+    ]);
+    // The personal context built for the local provider never left it.
+    expect(capturedInputs[1]?.messages[0]?.content).toContain('Ingeniero y dueño del homelab');
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+  });
+
+  it('tells ToolsService the locality of the provider that proposed the call', async () => {
+    const stream = (provider: string): AiStreamEvent[][] => [
+      [
+        { type: 'start', provider, model: 'm', locality: 'cloud' },
+        { type: 'tool_calls', calls: [{ id: 'c1', name: 'system.api_health', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider, model: 'm', locality: 'cloud' },
+        { type: 'delta', text: 'ok' },
+        { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'stop' },
+      ],
+    ];
+    const { service, tools } = makeDeps('cloud', stream('openai'));
+    tools.invoke.mockResolvedValue({ invocationId: 'inv', toolId: 'system.api_health', status: 'succeeded', result: {} });
+
+    const reply = await service.startReply(USER, CONV_ID, { content: 'Hola', provider: 'openai' }, new AbortController().signal);
+    await collect(reply.events);
+
+    expect(tools.invoke).toHaveBeenCalledWith(expect.objectContaining({ source: 'llm', providerLocality: 'cloud' }));
   });
 
   it('caps oversized tool results before feeding them back to the model', async () => {
@@ -414,7 +465,7 @@ describe('ChatService during Gaming Mode (ADR-0017)', () => {
     );
     await collect(reply.events);
 
-    expect(capturedInputs[0]).toMatchObject({ providerId: 'openai', model: undefined });
+    expect(capturedInputs[0]).toMatchObject({ providerId: 'openai', model: undefined, pinnedRoute: true });
     expect(profile.getPromptContext).not.toHaveBeenCalled();
     expect(capturedInputs[0]?.tools?.map((t) => t.name)).toEqual(['system.api_health']);
   });

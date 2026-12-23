@@ -1,10 +1,6 @@
 ---
 # --- Gaming user ---------------------------------------------------------------------------------
-- name: Add the gaming user to video, render, input and audio groups
-  ansible.builtin.user:
-    name: "{{ gaming_user }}"
-    groups: [video, render, input, audio]
-    append: true
+# Created with its exact groups in user.yml (no "input": device access comes from uaccess ACLs).
 
 # Linger starts user@<uid>.service at boot, so the user's PipeWire/WirePlumber (socket-activated user
 # units) and session D-Bus already exist when the kiosk session opens and survive between sessions.
@@ -90,6 +86,16 @@
   ansible.builtin.file:
     path: /usr/local/libexec/jarvis-gaming-start
     state: absent
+
+# --- polkit: the kiosk account may not power off/suspend the host or mount disks (L3) -------------
+# polkitd is also installed by the agent role; rules.d is reloaded automatically on change.
+- name: Install polkit rule denying login1/udisks2 actions to the gaming user
+  ansible.builtin.template:
+    src: 49-jarvis-gaming.rules.j2
+    dest: /etc/polkit-1/rules.d/49-jarvis-gaming.rules
+    owner: root
+    group: root
+    mode: "0644"
 
 # --- systemd units ------------------------------------------------------------------------------
 - name: Install jarvis-gaming.service and the boot-time recovery unit

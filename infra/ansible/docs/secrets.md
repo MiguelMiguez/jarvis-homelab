@@ -13,6 +13,7 @@ Las claves esperadas están en `inventories/<env>/vault.example.yml` (sin valore
 | `vault_users_admin_password_hash` | Hash SHA-512 opcional de la contraseña local del admin |
 | `vault_tailscale_authkey` | Auth key con tag `tag:homelab`, usada solo en el primer join |
 | `vault_deploy_stack_env` | Contenido de los `.env` por stack (deploy.yml, permisos 600) |
+| `vault_sunshine_user` / `vault_sunshine_password` | Usuario y contraseña (≥ 16 caracteres) de la web UI de Sunshine; obligatorios solo con `gaming_enable_sunshine: true` (gaming.yml) |
 
 Las **claves públicas SSH no son secretos** y viven en `group_vars/all/main.yml`.
 

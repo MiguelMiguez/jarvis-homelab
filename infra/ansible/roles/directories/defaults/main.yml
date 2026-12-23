@@ -1,8 +1,14 @@
 ---
-directories_owner: "{{ jarvis_admin_user | default('jarvis') }}"
+directories_owner: root
 
 # /opt/jarvis: compose stacks and their .env files (docs/deployment-plan.md section 0).
+# Root-owned (ADR-0010 security review, H1): whoever owns a parent directory can rename and replace
+# root-owned children (/opt/jarvis/agent, compose/<stack>/compose.yaml) without sudo. The root is
+# 0755 (traversable, so the admin still reaches his own /opt/jarvis/repo checkout used to build the
+# api image); compose/ is 0750 (only root reads stacks and .env; every compose command runs with sudo).
 directories_jarvis_root: /opt/jarvis
+directories_jarvis_root_mode: "0755"
+directories_jarvis_compose_mode: "0750"
 
 # /srv/appdata lives on an LVM volume of the M.2 (system disk).
 directories_appdata_root: /srv/appdata

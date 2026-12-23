@@ -7,7 +7,17 @@
 
 # --- Session -------------------------------------------------------------------------------------
 # Owner of the kiosk session (logind seat0 session on gaming_vt, linger enabled for PipeWire).
-gaming_user: "{{ jarvis_admin_user | default('jarvis') }}"
+# Dedicated unprivileged account (ADR-0010 security review, H1), created by this role: locked password,
+# no SSH (DenyUsers, role ssh), never the admin. Steam/Proton run arbitrary third-party code as it.
+gaming_user: jarvis-gaming
+# EXACT supplementary groups (append: false). No "input" (devices come from logind uaccess ACLs of the
+# active seat session, M3), never sudo/docker/jarvis-agent.
+gaming_user_groups: [video, render, audio]
+# The role fails if gaming_user is (or becomes) a member of any of these.
+gaming_forbidden_groups: [sudo, admin, wheel, docker, jarvis-agent, input, adm, lxd, libvirt, disk]
+# Earlier versions of this role ran the session as the admin and added him to "input" (read access to
+# every keyboard/controller). true = remove the admin from "input" (gpasswd -d) if he is a member.
+gaming_cleanup_admin_input_group: true
 # Virtual terminal used by the session (getty on this VT is disabled through Conflicts=).
 gaming_vt: 7
 # VT shown again when the session ends (the console login of a headless server).
@@ -144,5 +154,15 @@ gaming_sunshine_stream_tcp_ports:
   - "{{ gaming_sunshine_port | int }}"
   - "{{ gaming_sunshine_port | int + 21 }}"
 gaming_sunshine_stream_udp_ports: "{{ gaming_sunshine_port | int + 9 }}:{{ gaming_sunshine_port | int + 11 }}"
-# Web UI (pairing/PIN): only over Tailscale (and loopback, which UFW never filters). Never LAN.
+# Web UI (pairing/PIN, port + 1 = 47990). No UFW rule by default: reach it through an SSH tunnel
+# (ssh -L 47990:127.0.0.1:47990 <admin>@jarvis; loopback is never filtered by UFW). Optionally list
+# the Tailscale IPs (100.64.0.0/10, /32 or CIDR) of the owner's devices to allow it on tailscale0 only.
 gaming_sunshine_webui_port: "{{ gaming_sunshine_port | int + 1 }}"
+gaming_sunshine_admin_ips: []
+# Web UI credentials, provisioned with `sunshine <conf> --creds` as gaming_user (Ansible Vault only).
+gaming_sunshine_web_user: "{{ vault_sunshine_user | default('') }}"
+gaming_sunshine_web_password: "{{ vault_sunshine_password | default('') }}"
+# Root-only fingerprint of the provisioned credentials (sha256), so --creds only runs when they change.
+gaming_sunshine_creds_marker_dir: /var/lib/jarvis-sunshine
+# File capability the packaged binary needs for KMS capture. Re-applied after chown (chown clears it).
+gaming_sunshine_file_caps: cap_sys_admin+p

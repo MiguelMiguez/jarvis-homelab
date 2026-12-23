@@ -95,4 +95,13 @@ un LLM local cargado en VRAM y una sesión de gaming 2K/4K sin degradación.
 - **Pendiente de verificación en el host:** todo lo que depende del hardware (Gamescope + NVIDIA KMS en
   el TV, audio HDMI, DualSense, primera ejecución de Steam, PCSX2 dentro de Gamescope, Sunshine/Moonlight)
   y la corrida real de `gaming.yml`.
+- **Revisión de seguridad de ADR-0010 (2026-12-23), cambios en Gaming Mode:** la sesión corre como la
+  cuenta dedicada **`jarvis-gaming`** (no el admin: contraseña bloqueada, solo `video`/`render`/`audio`,
+  sin SSH); DualSense y `/dev/uinput` solo con `uaccess` (se quita el grupo `input`, también al admin);
+  regla polkit `49-jarvis-gaming.rules` que niega `login1.*` y `udisks2.*` a esa cuenta; Sunshine con
+  credenciales desde Vault, web UI 47990 sin regla UFW por defecto (túnel SSH u opcionalmente
+  `gaming_sunshine_admin_ips`) y binario `root:jarvis-gaming 0750` con `cap_sys_admin+p` re-aplicada;
+  avisos ntfy de cámaras en pausa/restauradas; el reroute a cloud se decide una vez por mensaje (una
+  respuesta local en curso nunca pasa a cloud: espera). Los puntos de "sin polkit nuevo" y "grupo
+  `input`" de arriba quedan reemplazados por esto. Detalle en ADR-0010 › Estado de implementación.
 - El **Estado** de este ADR sigue en *Propuesta*: aceptarlo es decisión del dueño tras la verificación.

@@ -15,8 +15,9 @@
   loop: "{{ gaming_kernel_modules }}"
   when: not ansible_check_mode
 
-# Complements steam-devices (uaccess = only the active seat session) with group "input" 0660, so the
-# controller and uinput also work for Sunshine-injected input and before the session becomes active.
+# Same policy as steam-devices: uaccess only, so the controller and /dev/uinput are reachable ONLY by
+# the user of the active seat session (the gaming user on its VT), Sunshine included (it runs
+# inside that session). No group/mode: nobody gets standing access to raw input (security review, M3).
 - name: Install udev rules for DualSense hidraw and /dev/uinput
   ansible.builtin.template:
     src: 70-jarvis-gaming-input.rules.j2

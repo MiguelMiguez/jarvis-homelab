@@ -39,13 +39,45 @@
         group: root
         mode: "0644"
 
-    # The postinst sets cap_sys_admin,cap_sys_nice+p on the binary (KMS capture) and installs its
-    # udev rules for uinput/uhid.
+    # The postinst sets cap_sys_admin+p on the real binary (KMS capture) and installs its udev rules
+    # for uinput/uhid.
     - name: Install Sunshine {{ gaming_sunshine_version }}
       ansible.builtin.apt:
         deb: "{{ gaming_sunshine_download_dir }}/{{ gaming_sunshine_deb }}"
         state: present
       when: not ansible_check_mode
+
+    # --- Binary: only the gaming user may execute it (L7) -----------------------------------------------
+    # /usr/bin/sunshine may be a symlink to the versioned binary that carries the file capability.
+    - name: Locate the Sunshine binary
+      ansible.builtin.stat:
+        path: /usr/bin/sunshine
+      register: gaming_sunshine_bin
+
+    - name: Resolve the real Sunshine binary
+      ansible.builtin.set_fact:
+        gaming_sunshine_real_bin: >-
+          {{ gaming_sunshine_bin.stat.lnk_source if gaming_sunshine_bin.stat.islnk | default(false) else '/usr/bin/sunshine' }}
+      when: gaming_sunshine_bin.stat.exists
+
+    # ORDER MATTERS: chown(2) clears file capabilities (security.capability xattr) while chmod keeps
+    # them. Ownership/mode first, then the capability is (re)applied; both steps are idempotent, so a
+    # rerun with the right owner neither chowns nor touches the capability. A package upgrade resets
+    # root:root 0755 (and re-adds the capability): the next gaming.yml run restores this state.
+    - name: Restrict the Sunshine binary to root and the gaming user group (0750)
+      ansible.builtin.file:
+        path: "{{ gaming_sunshine_real_bin }}"
+        owner: root
+        group: "{{ gaming_user }}"
+        mode: "0750"
+      when: gaming_sunshine_bin.stat.exists
+
+    - name: Re-apply the Sunshine file capability after the ownership change ({{ gaming_sunshine_file_caps }})
+      community.general.capabilities:
+        path: "{{ gaming_sunshine_real_bin }}"
+        capability: "{{ gaming_sunshine_file_caps }}"
+        state: present
+      when: gaming_sunshine_bin.stat.exists
 
     - name: Read global enablement of the packaged Sunshine user unit (read-only)
       ansible.builtin.command:
@@ -74,13 +106,67 @@
         - { path: "{{ gaming_user_home }}/.config", mode: "u+rwx" }
         - { path: "{{ gaming_user_home }}/.config/sunshine", mode: "0700" }
 
-    - name: Install sunshine.conf (LAN-only web UI, NVENC, KMS capture, no UPnP)
+    - name: Install sunshine.conf (web UI on loopback/LAN origins, NVENC, KMS capture, no UPnP)
       ansible.builtin.template:
         src: sunshine.conf.j2
         dest: "{{ gaming_user_home }}/.config/sunshine/sunshine.conf"
         owner: "{{ gaming_user }}"
         group: "{{ gaming_user }}"
         mode: "0600"
+
+    # --- Web UI credentials from Ansible Vault (M4) ----------------------------------------------------
+    # `sunshine <conf> --creds <user> <password>` stores a salted hash in the gaming user's
+    # sunshine_state.json and exits. It only runs when the Vault values change: a root-only marker keeps
+    # their sha256 (no more sensitive than the salted hash Sunshine itself stores).
+    - name: Ensure the Sunshine credentials marker directory exists (root only)
+      ansible.builtin.file:
+        path: "{{ gaming_sunshine_creds_marker_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Read the provisioned credentials fingerprint
+      ansible.builtin.slurp:
+        src: "{{ gaming_sunshine_creds_marker_dir }}/creds.sha256"
+      register: gaming_sunshine_creds_marker
+      failed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Compute the wanted credentials fingerprint
+      ansible.builtin.set_fact:
+        gaming_sunshine_creds_fingerprint: >-
+          {{ ('jarvis-sunshine:' ~ gaming_user ~ ':' ~ gaming_sunshine_web_user ~ ':' ~ gaming_sunshine_web_password) | hash('sha256') }}
+      no_log: true
+
+    - name: Provision the Sunshine web UI credentials (as {{ gaming_user }})
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/sunshine
+          - "{{ gaming_user_home }}/.config/sunshine/sunshine.conf"
+          - --creds
+          - "{{ gaming_sunshine_web_user }}"
+          - "{{ gaming_sunshine_web_password }}"
+        chdir: "{{ gaming_user_home }}"
+      become: true
+      become_user: "{{ gaming_user }}"
+      changed_when: true
+      no_log: true
+      when:
+        - not ansible_check_mode
+        - gaming_sunshine_bin.stat.exists
+        - (gaming_sunshine_creds_marker.content | default('') | b64decode | trim) != gaming_sunshine_creds_fingerprint
+
+    - name: Record the provisioned credentials fingerprint
+      ansible.builtin.copy:
+        content: "{{ gaming_sunshine_creds_fingerprint }}\n"
+        dest: "{{ gaming_sunshine_creds_marker_dir }}/creds.sha256"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      when: gaming_sunshine_bin.stat.exists
 
 # --- Firewall (UFW). Rules are added when enabled and removed when disabled. ------------------------
 - name: Manage Sunshine stream ports on the Tailscale interface (TCP)
@@ -92,7 +178,33 @@
     to_port: "{{ item | string }}"
     comment: "jarvis-sunshine-ts-{{ item }}"
     delete: "{{ not (gaming_enable_sunshine | bool) }}"
-  loop: "{{ gaming_sunshine_stream_tcp_ports + [gaming_sunshine_webui_port] }}"
+  loop: "{{ gaming_sunshine_stream_tcp_ports }}"
+  when: gaming_ufw_status.rc == 0
+
+# Earlier versions opened the web UI to the whole tailnet: that rule is always removed (M4).
+- name: Remove the tailnet-wide Sunshine web UI rule
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: "{{ gaming_sunshine_tailscale_interface }}"
+    proto: tcp
+    to_port: "{{ gaming_sunshine_webui_port | string }}"
+    delete: true
+  when: gaming_ufw_status.rc == 0
+
+# Web UI only from the owner's listed Tailscale IPs (default: none -> SSH tunnel to loopback).
+# Removing an IP from the list does not delete its rule: `ufw status numbered` + `ufw delete <n>`.
+- name: Manage the Sunshine web UI rule for gaming_sunshine_admin_ips (tailscale0 only)
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: "{{ gaming_sunshine_tailscale_interface }}"
+    proto: tcp
+    from_ip: "{{ item }}"
+    to_port: "{{ gaming_sunshine_webui_port | string }}"
+    comment: "jarvis-sunshine-webui-{{ item }}"
+    delete: "{{ not (gaming_enable_sunshine | bool) }}"
+  loop: "{{ gaming_sunshine_admin_ips }}"
   when: gaming_ufw_status.rc == 0
 
 - name: Manage Sunshine stream ports on the Tailscale interface (UDP)

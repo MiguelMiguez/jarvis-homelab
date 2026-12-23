@@ -49,8 +49,12 @@ Un servicio que viola la política hace fallar el playbook **sin copiar nada**.
 
 | Ruta | Dueño | Modo |
 |---|---|---|
+| `/opt/jarvis` | root:root | 0755 (traversable: el admin llega a su `/opt/jarvis/repo`) |
+| `/opt/jarvis/compose` | root:root | 0750 |
 | `/opt/jarvis/compose/<stack>/compose.yaml` | root | 0640 |
 | `/opt/jarvis/compose/<stack>/.env` | root | 0600 |
+
+`/opt/jarvis` y `/opt/jarvis/compose` eran del admin hasta la revisión de seguridad de ADR-0010 (H1): quien es dueño de un directorio padre puede renombrar y reemplazar hijos de root (`/opt/jarvis/agent`, `compose/<stack>/compose.yaml`) sin `sudo`. El rol `directories` los pasa a `root:root` en la próxima corrida de `deploy.yml`; todo el despliegue ya corre como root (`become`) y los comandos de Compose se ejecutan con `sudo`. `/opt/jarvis/repo` (checkout para construir la imagen del API) sigue siendo del admin; crearlo requiere `sudo` (`sudo install -d -o <admin> -g <admin> /opt/jarvis/repo`).
 
 ## Verificación
 
