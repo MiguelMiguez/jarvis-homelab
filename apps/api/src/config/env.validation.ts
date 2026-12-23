@@ -315,6 +315,22 @@ export class EnvironmentVariables {
   @MinLength(1)
   @MaxLength(64)
   GAMING_TV_HDMI_SOURCE: string = 'HDMI1';
+
+  /** Optional TV input selected again by gaming.stop (e.g. "TV"). Unset = the TV is left as is. */
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  GAMING_TV_RESTORE_SOURCE?: string;
+
+  /**
+   * While Gaming Mode is active the local model is paused (ADR-0017). true = standard (non-sensitive)
+   * requests that would use the local provider go to the cloud provider instead, when CLOUD_ENABLED.
+   * false (default) = JARVIS answers a short holding message; nothing is sent to the cloud.
+   */
+  @Transform(toOptionalBoolean)
+  @IsBoolean()
+  GAMING_CLOUD_FALLBACK: boolean = false;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

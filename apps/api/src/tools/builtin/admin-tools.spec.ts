@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { vi } from 'vitest';
 import type { AuthenticatedUser } from '../../auth/auth.constants.js';
+import { GamingModeStateService } from '../../gaming/gaming-mode.state.js';
 import {
   HOST_AGENT_MAX_RESPONSE_BYTES,
   HOST_AGENT_STDERR_EXCERPT_CHARS,
@@ -14,6 +15,7 @@ import { ToolError } from '../tool-error.js';
 import { assertValidTool } from '../tool-registry.js';
 import {
   GamingStartTool,
+  GamingStatusTool,
   GamingStopTool,
   HostAptListUpgradesTool,
   HostBackupCheckTool,
@@ -75,14 +77,15 @@ describe('L2 admin & Gaming Mode tools + HostAgentClient', () => {
     const agent = new HostAgentClient({ hostAgentSocketPath: null } as never);
     const ha = { configured: false, callService: vi.fn() };
     const config = { media: { samsungTvEntityId: 'media_player.samsung_tv' }, gamingTvHdmiSource: 'HDMI1' };
+    const state = new GamingModeStateService(agent);
 
     const tools = [
       new HostRestartServiceTool(agent),
       new HostBackupRunTool(agent),
       new HostBackupCheckTool(agent),
       new HostAptListUpgradesTool(agent),
-      new GamingStartTool(agent, ha as never, config as never),
-      new GamingStopTool(agent),
+      new GamingStartTool(agent, ha as never, config as never, state),
+      new GamingStopTool(agent, ha as never, config as never, state),
     ];
 
     for (const tool of tools) {
@@ -92,6 +95,87 @@ describe('L2 admin & Gaming Mode tools + HostAgentClient', () => {
       // Host/gaming tools must never be offered to cloud LLMs (ADR-0007).
       expect(tool.personal).toBe(true);
     }
+  });
+
+  it('gaming.status is a read-only L0 tool, admin-only and personal (runs without approval)', () => {
+    const tool = new GamingStatusTool(new GamingModeStateService(new HostAgentClient({ hostAgentSocketPath: null } as never)));
+    expect(() => assertValidTool(tool)).not.toThrow();
+    expect(tool).toMatchObject({ id: 'gaming.status', category: 'read', riskLevel: 'L0', personal: true });
+    expect(tool.requiredRoles).toEqual(['admin']);
+  });
+
+  it('gaming.status reports inactive (systemctl exit 3 answered as ok) and updates the shared state', async () => {
+    const agent = {
+      configured: true,
+      execute: vi.fn(async () => ({
+        ok: true,
+        actionId: 'gaming:status',
+        requestId: 'inv-42',
+        exitCode: 3,
+        stdout: 'inactive\n',
+        stderr: '',
+        durationMs: 3,
+      })),
+    };
+    const state = new GamingModeStateService(agent as never);
+    state.record(true);
+
+    await expect(new GamingStatusTool(state).execute({}, context())).resolves.toEqual({ active: false, state: 'inactive' });
+    expect(agent.execute).toHaveBeenCalledWith('gaming:status', 'inv-42', expect.any(AbortSignal));
+    await expect(state.isActive()).resolves.toBe(false);
+  });
+
+  it('gaming.start / gaming.stop record the Gaming Mode state; stop restores the TV source only if configured', async () => {
+    const agent = {
+      configured: true,
+      execute: vi.fn(async (actionId: string) => ({
+        ok: true,
+        actionId,
+        requestId: 'inv-42',
+        exitCode: 0,
+        stdout: '',
+        stderr: '',
+        durationMs: 3,
+      })),
+    };
+    const ha = { configured: true, callService: vi.fn(async () => ({ ok: true })) };
+    const state = new GamingModeStateService(agent as never);
+    const base = { media: { samsungTvEntityId: 'media_player.samsung_tv' }, gamingTvHdmiSource: 'HDMI1' };
+
+    await new GamingStartTool(agent as never, ha as never, base as never, state).execute({}, context());
+    await expect(state.isActive()).resolves.toBe(true);
+
+    ha.callService.mockClear();
+    const noRestore = { ...base, gamingTvRestoreSource: null };
+    await expect(
+      new GamingStopTool(agent as never, ha as never, noRestore as never, state).execute({}, context()),
+    ).resolves.toMatchObject({ ok: true, actionId: 'gaming:stop', tvRestored: false, restoreSource: null });
+    expect(ha.callService).not.toHaveBeenCalled();
+    await expect(state.isActive()).resolves.toBe(false);
+
+    const withRestore = { ...base, gamingTvRestoreSource: 'TV' };
+    await expect(
+      new GamingStopTool(agent as never, ha as never, withRestore as never, state).execute({}, context()),
+    ).resolves.toMatchObject({ tvRestored: true, restoreSource: 'TV' });
+    expect(ha.callService).toHaveBeenCalledWith(
+      'media_player',
+      'select_source',
+      'media_player.samsung_tv',
+      { source: 'TV' },
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('a failed gaming.start does not mark Gaming Mode as active', async () => {
+    const agent = { configured: true, execute: vi.fn(async () => Promise.reject(new Error('Access denied'))) };
+    const state = new GamingModeStateService(agent as never);
+    const config = { media: { samsungTvEntityId: 'media_player.samsung_tv' }, gamingTvHdmiSource: 'HDMI1' };
+    state.record(false);
+
+    await expect(
+      new GamingStartTool(agent as never, { configured: false } as never, config as never, state).execute({}, context()),
+    ).rejects.toThrow('Access denied');
+    await expect(state.isActive()).resolves.toBe(false);
   });
 
   it('restartable services match the jarvis-agent catalog exactly and never include the api itself', () => {
@@ -140,7 +224,7 @@ describe('L2 admin & Gaming Mode tools + HostAgentClient', () => {
       const ha = { configured: true, callService: vi.fn(async () => ({ ok: true })) };
       const config = { media: { samsungTvEntityId: 'media_player.samsung_tv' }, gamingTvHdmiSource: 'HDMI1' };
 
-      const tool = new GamingStartTool(client, ha as never, config as never);
+      const tool = new GamingStartTool(client, ha as never, config as never, new GamingModeStateService(client));
       const result = await tool.execute({}, context());
 
       expect(JSON.parse(receivedBody)).toEqual({ actionId: 'gaming:start', requestId: 'inv-42' });
@@ -207,7 +291,9 @@ describe('L2 admin & Gaming Mode tools + HostAgentClient', () => {
       res.end(JSON.stringify({ ok: true }));
     });
 
-    const tool = new GamingStopTool(new HostAgentClient({ hostAgentSocketPath: socketPath } as never));
+    const client = new HostAgentClient({ hostAgentSocketPath: socketPath } as never);
+    const config = { media: { samsungTvEntityId: 'media_player.samsung_tv' }, gamingTvRestoreSource: null };
+    const tool = new GamingStopTool(client, { configured: false } as never, config as never, new GamingModeStateService(client));
     await expect(tool.execute({}, context())).rejects.toMatchObject({ code: 'execution_failed' });
   });
 });

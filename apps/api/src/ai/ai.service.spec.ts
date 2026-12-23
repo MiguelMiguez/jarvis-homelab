@@ -1,5 +1,7 @@
 import type { AppConfigService, CloudProviderConfig } from '../config/app-config.service.js';
-import { AiService, type AiChatInput, type AiStreamEvent } from './ai.service.js';
+import { GAMING_MODE_HOLD_MESSAGE } from '../gaming/gaming-mode.constants.js';
+import type { GamingModeStateService } from '../gaming/gaming-mode.state.js';
+import { AiService, GAMING_HOLD_MODEL, GAMING_HOLD_PROVIDER, type AiChatInput, type AiStreamEvent } from './ai.service.js';
 import { LlmError } from './llm-error.js';
 import { LlmRouter } from './llm-router.js';
 import type { ChatChunk, ChatRequest, LlmProvider, ModelInfo } from './llm.types.js';
@@ -58,19 +60,29 @@ const cloudConfig: CloudProviderConfig = {
   maxConcurrency: 1,
 };
 
-function setup(script: Script, { spent = 0, perMinute = 20 } = {}) {
+function setup(
+  script: Script,
+  { spent = 0, perMinute = 20, gamingActive = false, gamingCloudFallback = false } = {},
+) {
   const local = new FakeLocal(script);
   const cloud = new FakeCloud(cloudConfig, { firstTokenMs: 1, idleMs: 1, totalMs: 1 });
   const config = {
-    ai: { defaultProvider: 'ollama', userRequestsPerMinute: perMinute, queueTimeoutMs: 50 },
+    ai: { defaultProvider: 'ollama', userRequestsPerMinute: perMinute, queueTimeoutMs: 50, gamingCloudFallback },
   } as AppConfigService;
   const usage = {
     record: vi.fn().mockResolvedValue(undefined),
     monthToDateCostUsd: vi.fn().mockResolvedValue(spent),
   };
+  const gaming = { isActive: vi.fn(async () => gamingActive) };
   const providers = [local, cloud];
-  const service = new AiService(providers, new LlmRouter(providers, config), usage as unknown as UsageService, config);
-  return { service, local, cloud, usage };
+  const service = new AiService(
+    providers,
+    new LlmRouter(providers, config),
+    usage as unknown as UsageService,
+    config,
+    gaming as unknown as GamingModeStateService,
+  );
+  return { service, local, cloud, usage, gaming };
 }
 
 const input = (overrides: Partial<AiChatInput> = {}): AiChatInput => ({
@@ -205,5 +217,82 @@ describe('AiService.streamChat', () => {
     await sleep(5);
     await expect(collect(service.streamChat(input({ userId: 'user-2' })))).rejects.toMatchObject({ code: 'busy' });
     await first;
+  });
+});
+
+describe('AiService during Gaming Mode (ADR-0017)', () => {
+  const HOLD_EVENTS: AiStreamEvent[] = [
+    { type: 'start', provider: GAMING_HOLD_PROVIDER, model: GAMING_HOLD_MODEL, locality: 'local' },
+    { type: 'delta', text: GAMING_MODE_HOLD_MESSAGE },
+    { type: 'done', usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' },
+  ];
+
+  it('answers the holding message without calling (or loading) the local model', async () => {
+    const { service, local, cloud, usage } = setup(async function* () {
+      yield DONE;
+    }, { gamingActive: true });
+
+    await expect(collect(service.streamChat(input()))).resolves.toEqual(HOLD_EVENTS);
+    expect(local.calls).toHaveLength(0);
+    expect(cloud.calls).toBe(0);
+    expect(usage.record).not.toHaveBeenCalled();
+  });
+
+  it('holding message is Spanish and explains how to exit without the LLM', () => {
+    expect(GAMING_MODE_HOLD_MESSAGE).toMatch(/^JARVIS está en Gaming Mode: la IA local está en pausa/);
+    expect(GAMING_MODE_HOLD_MESSAGE).toContain('gaming.stop');
+    expect(GAMING_MODE_HOLD_MESSAGE).toContain('Herramientas');
+    expect(GAMING_MODE_HOLD_MESSAGE).toContain('Aprobaciones');
+  });
+
+  it('uses the local model as usual when Gaming Mode is not active', async () => {
+    const { service, local, gaming } = setup(async function* () {
+      yield DONE;
+    });
+
+    await collect(service.streamChat(input()));
+    expect(gaming.isActive).toHaveBeenCalled();
+    expect(local.calls).toHaveLength(1);
+  });
+
+  it('with GAMING_CLOUD_FALLBACK, moves standard requests to cloud with the cloud default model', async () => {
+    const { service, local, cloud } = setup(async function* () {
+      yield DONE;
+    }, { gamingActive: true, gamingCloudFallback: true });
+
+    const events = await collect(service.streamChat(input({ model: 'qwen2.5:7b' })));
+    expect(events[0]).toEqual({ type: 'start', provider: 'openai', model: 'cloud-model', locality: 'cloud' });
+    expect(local.calls).toHaveLength(0);
+    expect(cloud.calls).toBe(1);
+  });
+
+  it('never moves sensitive conversations to cloud, even with the fallback enabled', async () => {
+    const { service, local, cloud } = setup(async function* () {
+      yield DONE;
+    }, { gamingActive: true, gamingCloudFallback: true });
+
+    await expect(collect(service.streamChat(input({ sensitivity: 'sensitive' })))).resolves.toEqual(HOLD_EVENTS);
+    expect(local.calls).toHaveLength(0);
+    expect(cloud.calls).toBe(0);
+  });
+
+  it('holds instead of failing when the rerouted cloud request is over budget', async () => {
+    const { service, cloud } = setup(async function* () {}, {
+      gamingActive: true,
+      gamingCloudFallback: true,
+      spent: 5,
+    });
+
+    await expect(collect(service.streamChat(input()))).resolves.toEqual(HOLD_EVENTS);
+    expect(cloud.calls).toBe(0);
+  });
+
+  it('keeps an explicit cloud choice and skips the Gaming Mode lookup for it', async () => {
+    const { service, cloud, gaming } = setup(async function* () {}, { gamingActive: true });
+
+    const events = await collect(service.streamChat(input({ providerId: 'openai' })));
+    expect(events[0]).toMatchObject({ provider: 'openai', locality: 'cloud' });
+    expect(cloud.calls).toBe(1);
+    expect(gaming.isActive).not.toHaveBeenCalled();
   });
 });

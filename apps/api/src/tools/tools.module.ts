@@ -1,11 +1,13 @@
 import { Module } from '@nestjs/common';
 import { AIProviderModule } from '../ai/ai.module.js';
+import { GamingModule } from '../gaming/gaming.module.js';
 import { IntegrationModule } from '../integrations/integration.module.js';
 import { ProfileModule } from '../profile/profile.module.js';
 import { SystemModule } from '../system/system.module.js';
 import {
   ADMIN_TOOLS,
   GamingStartTool,
+  GamingStatusTool,
   GamingStopTool,
   HostAptListUpgradesTool,
   HostBackupCheckTool,
@@ -51,7 +53,7 @@ import { ToolsService } from './tools.service.js';
  * catalog, never through a shell or the Docker socket.
  */
 @Module({
-  imports: [AIProviderModule, SystemModule, ProfileModule, IntegrationModule],
+  imports: [AIProviderModule, SystemModule, ProfileModule, IntegrationModule, GamingModule],
   controllers: [ToolsController],
   providers: [
     ...BUILTIN_TOOLS,
@@ -90,6 +92,7 @@ import { ToolsService } from './tools.service.js';
         HostAptListUpgradesTool,
         GamingStartTool,
         GamingStopTool,
+        GamingStatusTool,
         WebSearchTool,
         NotifySendTool,
       ],

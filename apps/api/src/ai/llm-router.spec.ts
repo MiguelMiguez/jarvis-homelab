@@ -33,4 +33,38 @@ describe('LlmRouter', () => {
     expect(() => new LlmRouter([fake('ollama', 'local')], config('openai'))).toThrow(/not a registered provider/);
     expect(() => new LlmRouter([fake('openai', 'cloud')], config('openai'))).toThrow(/must be a local provider/);
   });
+
+  describe('routeDuringGamingMode (ADR-0017)', () => {
+    it('holds local requests when the cloud fallback is not enabled', () => {
+      expect(router.routeDuringGamingMode({ sensitivity: 'standard' }, false)).toEqual({ kind: 'hold' });
+      expect(router.routeDuringGamingMode({ providerId: 'ollama', sensitivity: 'standard' }, false)).toEqual({
+        kind: 'hold',
+      });
+    });
+
+    it('moves standard local requests to the cloud provider when the fallback is enabled', () => {
+      const decision = router.routeDuringGamingMode({ sensitivity: 'standard' }, true);
+      expect(decision).toMatchObject({ kind: 'provider', rerouted: true });
+      expect(decision.kind === 'provider' && decision.provider.id).toBe('openai');
+    });
+
+    it('never moves sensitive requests to cloud', () => {
+      expect(router.routeDuringGamingMode({ sensitivity: 'sensitive' }, true)).toEqual({ kind: 'hold' });
+    });
+
+    it('holds when the fallback is enabled but no cloud provider is registered (CLOUD_ENABLED=false)', () => {
+      const localOnly = new LlmRouter([fake('ollama', 'local')], config());
+      expect(localOnly.routeDuringGamingMode({ sensitivity: 'standard' }, true)).toEqual({ kind: 'hold' });
+    });
+
+    it('keeps an explicit cloud choice and its sensitivity policy', () => {
+      expect(router.routeDuringGamingMode({ providerId: 'openai', sensitivity: 'standard' }, false)).toMatchObject({
+        kind: 'provider',
+        rerouted: false,
+      });
+      expect(() => router.routeDuringGamingMode({ providerId: 'openai', sensitivity: 'sensitive' }, true)).toThrow(
+        expect.objectContaining({ code: 'sensitive_data_blocked' }),
+      );
+    });
+  });
 });

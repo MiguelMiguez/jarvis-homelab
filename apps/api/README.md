@@ -150,6 +150,10 @@ Plantilla local: [.env.example](./.env.example). En contenedores las define
 | `WYOMING_TTS_HOST` / `WYOMING_TTS_PORT` | — / `10200` | Piper (Wyoming). Sin host: síntesis deshabilitada. En Compose: `piper` |
 | `AUTOMATION_ENABLED` | `true` | Trabajos en segundo plano (recordatorios, salud, resumen matutino). Nunca corren con `NODE_ENV=test` |
 | `MORNING_BRIEFING_HOUR` | `8` | Hora local (0–23) del resumen matutino, en la zona horaria del perfil del primer admin |
+| `HOST_AGENT_SOCKET_PATH` | — | Socket Unix de `jarvis-agent` (ADR-0010). Sin valor: las tools `host.*` / `gaming.*` responden "no configurado" y Gaming Mode se considera inactivo. En Compose: `/run/jarvis-agent/agent.sock` |
+| `GAMING_TV_HDMI_SOURCE` | `HDMI1` | Entrada del TV que `gaming.start` selecciona vía Home Assistant |
+| `GAMING_TV_RESTORE_SOURCE` | — | Entrada del TV que `gaming.stop` vuelve a seleccionar (p. ej. `TV`). Sin valor: el TV queda como está |
+| `GAMING_CLOUD_FALLBACK` | `false` | Con Gaming Mode activo, envía las consultas `standard` que irían al modelo local al proveedor cloud (requiere `CLOUD_ENABLED`). `false`: mensaje de espera, nada sale a cloud |
 
 Los módulos leen la configuración solo a través de `AppConfigService` (tipado), nunca de
 `process.env`. Excepción: `prisma.config.ts` (CLI de Prisma) arma la URL con las mismas variables.
@@ -278,8 +282,8 @@ Implementa [ADR-0007](../../docs/decisions/0007-llm-provider-adapters-local-firs
 `AiService.streamChat()` es la **única** forma de llamar a un modelo (la usará `ChatModule`).
 
 ```text
-streamChat ─► límite por usuario ─► LlmRouter (proveedor + sensibilidad) ─► presupuesto cloud
-           ─► lugar libre (semáforo por proveedor) ─► provider.chat() con timeouts ─► llm_usage
+streamChat ─► límite por usuario ─► LlmRouter (proveedor + sensibilidad) ─► Gaming Mode (espera o cloud opt-in)
+           ─► presupuesto cloud ─► lugar libre (semáforo por proveedor) ─► provider.chat() con timeouts ─► llm_usage
 ```
 
 | Pieza | Comportamiento |
@@ -287,7 +291,8 @@ streamChat ─► límite por usuario ─► LlmRouter (proveedor + sensibilidad
 | Contrato | [llm.types.ts](./src/ai/llm.types.ts): `LlmProvider` (`id`, `locality`, `capabilities`, `defaultModel`, `maxConcurrency`, `chat()` → `AsyncIterable<ChatChunk>`, `listModels()`, `cost()`). Fragmentos: `delta` (texto) y `done` (tokens + motivo de fin) |
 | Ollama | [ollama.provider.ts](./src/ai/providers/ollama.provider.ts): `POST /api/chat` con streaming NDJSON; `GET /api/tags` para modelos |
 | Cloud | [cloud-llm.provider.ts](./src/ai/providers/cloud-llm.provider.ts): base abstracta (precio, presupuesto, limpieza de secretos). [openai-compatible.provider.ts](./src/ai/providers/openai-compatible.provider.ts): Chat Completions con SSE (OpenAI, Gemini vía su endpoint compatible, OpenRouter…). Los ids de herramienta se envían con el punto codificado como `-` (`system.current_time` → `system-current_time`, porque esas APIs exigen `^[a-zA-Z0-9_-]{1,64}$`) y se decodifican al recibir `tool_calls`; la conversión es biyectiva porque los ids nunca contienen `-`. **Apagado por defecto**: si `CLOUD_ENABLED=false` ni se instancia. Otro protocolo (p. ej. Anthropic nativo) = otra subclase de `CloudLlmProvider` |
-| Router | [llm-router.ts](./src/ai/llm-router.ts): proveedor pedido o `AI_DEFAULT_PROVIDER` (local). Contexto `sensitive` + proveedor cloud → **rechazo** `sensitive_data_blocked` (no se redirige en silencio). **Sin fallback automático** entre proveedores |
+| Router | [llm-router.ts](./src/ai/llm-router.ts): proveedor pedido o `AI_DEFAULT_PROVIDER` (local). Contexto `sensitive` + proveedor cloud → **rechazo** `sensitive_data_blocked` (no se redirige en silencio). **Sin fallback automático** entre proveedores, salvo la única excepción opt-in de Gaming Mode (fila siguiente) |
+| Gaming Mode | [ADR-0017](../../docs/decisions/0017-gaming-mode-and-tv-output.md). `GamingModeStateService` ([src/gaming](./src/gaming)) sabe si la sesión de juego está activa: `gaming.start`/`gaming.stop` lo fijan al instante y si no se consulta `gaming:status` (`systemctl is-active` vía `jarvis-agent`) con caché de 30 s; un error cuenta como "inactivo". Activo + proveedor local → **no se carga el modelo**: se responde un mensaje de espera en español (proveedor `gaming-mode`, sin registro en `llm_usage`) que explica cómo salir sin la IA (Herramientas → `gaming.stop` + Aprobaciones). Solo si `GAMING_CLOUD_FALLBACK=true`, `CLOUD_ENABLED=true`, la conversación es `standard` y hay presupuesto, va al proveedor cloud (sin contexto ni herramientas personales, modelo por defecto del cloud). Un pedido explícito a cloud no cambia |
 | Timeouts | [stream-utils.ts](./src/ai/stream-utils.ts) `guardedStream`: primer fragmento, inactividad y total; cancela la petición HTTP al proveedor si vence un plazo, si el cliente cancela o si el consumidor deja de leer |
 | Límites | Por usuario: `AI_USER_REQUESTS_PER_MINUTE` (en el bucle de herramientas del chat solo cuenta la primera llamada de cada mensaje; las siguientes van con `continuation: true` y saltean **solo** este límite). Por proveedor: semáforo (`OLLAMA_MAX_CONCURRENCY=1`) con espera máxima `AI_QUEUE_TIMEOUT_MS` → `busy`. Cloud: si lo gastado en el mes (UTC) ≥ `CLOUD_MONTHLY_BUDGET_USD` → `budget_exceeded` **antes** de llamar (un pedido en curso puede pasarse por su propio costo; acotarlo con `maxOutputTokens`) |
 | Métricas | Tabla `llm_usage`: un registro por pedido que llegó al proveedor (usuario, conversación, proveedor, modelo, tokens, costo, latencia total y al primer token, resultado, código de error). Si guardar la métrica falla, la respuesta sigue |
@@ -441,7 +446,8 @@ que ve el modelo y lo que acepta el validador no pueden divergir).
 su schema; registrarla en `providers` y en el `inject` de `TOOL_DEFINITIONS` en
 [tools.module.ts](./src/tools/tools.module.ts); tests de su ejecutor. Las acciones sobre el host
 (Fase 8) se implementan como herramientas `L2` que piden al agente de host un id de su catálogo
-estático, nunca un comando.
+estático, nunca un comando. Única lectura de host: `gaming.status` (`L0`, solo `admin`, `personal`),
+que consulta `gaming:status` (`systemctl is-active jarvis-gaming.service`) y devuelve `{ active, state }`.
 
 ### ApprovalModule (`src/approvals`)
 

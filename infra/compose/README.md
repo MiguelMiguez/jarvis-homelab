@@ -226,8 +226,13 @@ Límites por defecto. Se configuran por `.env` y los consumos son estimados (sys
 | + *arr (Wave 3) | lo anterior + `arr` + `downloads` | ~12 GB (los límites suman 1,75 GB; el uso real de *arr ronda 500–800 MB según ADR-0018) |
 | + cámaras | lo anterior (sin *arr) + `frigate` | ~13,2 GB → **no recomendado** con 16 GB (SO + Caddy + caché de página). Con Frigate activo, detener `media` (incluido `arr`/`downloads`) o usar un LLM más chico |
 
-Gaming Mode ([ADR-0017](../../docs/decisions/0017-gaming-mode-and-tv-output.md)) libera la VRAM
-deteniendo `ai`, `media` y `cameras` (`docker compose stop`).
+Gaming Mode ([ADR-0017](../../docs/decisions/0017-gaming-mode-and-tv-output.md)) libera la VRAM, la
+CPU y el disco deteniendo **solo los contenedores que estaban corriendo** de esta lista: `ollama`,
+`whisper` y `piper` (`ai`), `frigate` (`cameras`), `jellyfin` y `qbittorrent` (`media`), con
+`docker stop` desde `jarvis-gaming-prepare` (antes descarga los modelos de Ollama con `keep_alive: 0`).
+Al salir, `jarvis-gaming-restore` arranca exactamente esos (y al boot si hubo un corte de luz).
+Siguen activos `core`, `home`, `notify`, `searxng` y radarr/sonarr/prowlarr. Detalle:
+[gaming.md](../ansible/docs/procedures/gaming.md#qué-se-detiene-y-qué-se-restaura).
 
 ## 9. Operación
 
@@ -486,6 +491,7 @@ Cada `<stack>/.env.example` documenta todas sus variables. Obligatorias o secret
 | core | `RADARR_API_KEY`, `SONARR_API_KEY`, `JELLYFIN_API_KEY`, `MEDIA_WEBHOOK_SECRET` | secreto, opcional | Vault |
 | core | `JARVIS_AGENT_GID` | obligatorio (no secreto) | `deploy.yml` (`getent group jarvis-agent`); el Vault solo lo sobrescribe |
 | core | `HOST_AGENT_SOCKET_PATH`, `GAMING_TV_HDMI_SOURCE` | opcional | defaults del compose (`/run/jarvis-agent/agent.sock`, `HDMI1`) |
+| core | `GAMING_TV_RESTORE_SOURCE`, `GAMING_CLOUD_FALLBACK` | opcional | defaults del compose (vacío = no tocar el TV al salir; `false` = sin derivar a cloud durante Gaming Mode) |
 | notify | `NTFY_BASE_URL` | obligatorio | Vault |
 | cameras | `FRIGATE_RTSP_PASSWORD` | secreto, opcional | Vault |
 

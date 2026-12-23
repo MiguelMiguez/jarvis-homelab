@@ -128,4 +128,20 @@ describe('validateEnv', () => {
       );
     });
   });
+
+  describe('Gaming Mode (ADR-0017)', () => {
+    it('keeps the cloud fallback off and the TV restore unset by default', () => {
+      const env = validateEnv(REQUIRED);
+      expect(env.GAMING_CLOUD_FALLBACK).toBe(false);
+      expect(env.GAMING_TV_RESTORE_SOURCE).toBeUndefined();
+      expect(validateEnv({ ...REQUIRED, GAMING_TV_RESTORE_SOURCE: '' }).GAMING_TV_RESTORE_SOURCE).toBeUndefined();
+    });
+
+    it('parses the opt-in flags', () => {
+      const env = validateEnv({ ...REQUIRED, GAMING_CLOUD_FALLBACK: 'true', GAMING_TV_RESTORE_SOURCE: 'TV' });
+      expect(env.GAMING_CLOUD_FALLBACK).toBe(true);
+      expect(env.GAMING_TV_RESTORE_SOURCE).toBe('TV');
+      expect(() => validateEnv({ ...REQUIRED, GAMING_CLOUD_FALLBACK: 'maybe' })).toThrow(/GAMING_CLOUD_FALLBACK/);
+    });
+  });
 });

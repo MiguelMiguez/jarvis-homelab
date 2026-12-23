@@ -10,9 +10,18 @@ export interface RouteRequest {
 }
 
 /**
+ * Outcome of routing. `hold` = do not call any provider (the local model is paused by Gaming Mode,
+ * ADR-0017); the caller answers with GAMING_MODE_HOLD_MESSAGE instead.
+ */
+export type RouteDecision =
+  | { kind: 'provider'; provider: LlmProvider; /** moved off the local provider by Gaming Mode */ rerouted: boolean }
+  | { kind: 'hold' };
+
+/**
  * Chooses the provider for a request (ADR-0007): user preference → sensitivity policy.
  * Never falls back to a different provider on its own, so data only ever reaches the provider
  * that was chosen; and `sensitive` context is refused for cloud providers, not silently rerouted.
+ * Single exception, opt-in and for `standard` data only: Gaming Mode (routeDuringGamingMode).
  */
 @Injectable()
 export class LlmRouter {
@@ -52,5 +61,21 @@ export class LlmRouter {
       );
     }
     return provider;
+  }
+
+  /**
+   * Routing while Gaming Mode is active (ADR-0017): the local model must not be loaded into VRAM.
+   * - A cloud provider (explicit choice) is used as usual.
+   * - A local choice moves to the cloud provider only if the owner opted in (GAMING_CLOUD_FALLBACK),
+   *   cloud is enabled and the conversation is `standard`; it is the only automatic provider change
+   *   and it never applies to sensitive data.
+   * - Otherwise: hold (no provider is called).
+   */
+  routeDuringGamingMode(request: RouteRequest, allowCloudFallback: boolean): RouteDecision {
+    const selected = this.select(request);
+    if (selected.locality !== 'local') return { kind: 'provider', provider: selected, rerouted: false };
+    if (!allowCloudFallback || request.sensitivity !== 'standard') return { kind: 'hold' };
+    const cloud = this.list().find((p) => p.locality === 'cloud');
+    return cloud ? { kind: 'provider', provider: cloud, rerouted: true } : { kind: 'hold' };
   }
 }

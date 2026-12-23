@@ -97,6 +97,7 @@ export class AppConfigService {
             maxConcurrency: get('CLOUD_MAX_CONCURRENCY'),
           }
         : null,
+      gamingCloudFallback: get('GAMING_CLOUD_FALLBACK'),
     };
   }
 
@@ -169,6 +170,11 @@ export class AppConfigService {
   get gamingTvHdmiSource(): string {
     return this.config.get('GAMING_TV_HDMI_SOURCE', { infer: true });
   }
+
+  /** TV input restored by gaming.stop; null = leave the TV untouched. */
+  get gamingTvRestoreSource(): string | null {
+    return this.config.get('GAMING_TV_RESTORE_SOURCE', { infer: true }) ?? null;
+  }
 }
 
 export interface StreamTimeouts {
@@ -196,6 +202,8 @@ export interface AiConfig {
   ollama: { baseUrl: string; defaultModel: string; maxConcurrency: number; numCtx: number };
   /** null when CLOUD_ENABLED=false: the cloud provider is not even registered. */
   cloud: CloudProviderConfig | null;
+  /** Gaming Mode active: reroute standard local requests to `cloud` instead of holding (ADR-0017). */
+  gamingCloudFallback: boolean;
 }
 
 export interface SessionConfig {

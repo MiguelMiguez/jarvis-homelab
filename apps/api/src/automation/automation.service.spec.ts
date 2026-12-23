@@ -35,6 +35,7 @@ describe('AutomationService', () => {
     reminders?: FakeReminder[];
     warnings?: string[];
     adminTimezone?: string | null;
+    gamingActive?: boolean;
   }) {
     const rows: FakeReminder[] = overrides?.reminders ?? [];
     const config = {
@@ -76,14 +77,17 @@ describe('AutomationService', () => {
       getCalendarEvents: vi.fn(async () => []),
     };
 
+    const gaming = { isActive: vi.fn(async () => overrides?.gamingActive ?? false) };
+
     const service = new AutomationService(
       config as never,
       prisma as never,
       systemStatus as never,
       ntfy as never,
       ha as never,
+      gaming as never,
     );
-    return { service, ntfy, systemStatus, prisma, rows };
+    return { service, ntfy, systemStatus, prisma, rows, gaming };
   }
 
   it('notifies due reminders once, persisting notifiedAt (survives a new service instance)', async () => {
@@ -157,6 +161,30 @@ describe('AutomationService', () => {
     });
     expect(await service.checkHomelabHealth()).toHaveLength(1);
     expect(ntfy.sendBestEffort).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not alert about containers that Gaming Mode stopped on purpose while it is active', async () => {
+    const warnings = [
+      'Container jarvis-ai-ollama-1 is exited',
+      'Container jarvis-media-jellyfin-1 is exited',
+      'Container jarvis-core-api-1 is exited',
+      'Container jarvis-ai-ollama-1 is unhealthy',
+    ];
+    const active = createService({ warnings, gamingActive: true });
+    expect(await active.service.checkHomelabHealth()).toEqual([
+      'Container jarvis-core-api-1 is exited',
+      'Container jarvis-ai-ollama-1 is unhealthy',
+    ]);
+
+    // Outside Gaming Mode a stopped ollama is a real problem.
+    const inactive = createService({ warnings, gamingActive: false });
+    expect(await inactive.service.checkHomelabHealth()).toEqual(warnings);
+  });
+
+  it('does not ask for the Gaming Mode state when no warning could be caused by it', async () => {
+    const { service, gaming } = createService({ warnings: ['/srv/fast al 90%'], gamingActive: true });
+    expect(await service.checkHomelabHealth()).toEqual(['/srv/fast al 90%']);
+    expect(gaming.isActive).not.toHaveBeenCalled();
   });
 
   it('sends morning briefing once per day at the configured Argentina local hour', async () => {

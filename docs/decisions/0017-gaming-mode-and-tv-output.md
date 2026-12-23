@@ -56,3 +56,43 @@ un LLM local cargado en VRAM y una sesión de gaming 2K/4K sin degradación.
 - `apps/agent` agrega las acciones estáticas `gaming:start` y `gaming:stop` al catálogo.
 - Las ROMs de PS2 (volcados propios y BIOS propia) y biblioteca Steam liviana viven en
   `/srv/data/roms/ps2` y `/srv/data/games` (sin backup en el HDD de 500 GB).
+
+## Estado de implementación
+- **Wave 4 + completado (2026-12-23):** implementado en el repo y probado solo en desarrollo
+  (tests unitarios; plantillas renderizadas y verificadas en WSL Ubuntu 26.04 con `bash -n`,
+  `systemd-analyze verify` y una prueba funcional de los helpers con Docker/sysfs/Ollama simulados).
+  Procedimiento: [gaming.md](../../infra/ansible/docs/procedures/gaming.md).
+  - **Sesión:** `jarvis-gaming.service` (nunca habilitada al boot) es una sesión kiosk de logind en
+    `seat0`/`tty7` (`User=`, `PAMName=login`, `TTYPath=`, `StandardInput=tty`, `Conflicts=getty@tty7`),
+    con linger para PipeWire/WirePlumber y `pipewire-pulse`; el lanzador elige el sink HDMI.
+    Gamescope (`/usr/games/gamescope`, flags verificados contra 3.16): render 1920×1080 → salida
+    3840×2160 con `-F fsr`, `-r 60`, `-f`, `-e`, VRR apagado. `nvidia-drm modeset=1 fbdev=1` fijado.
+  - **Steam:** `multiverse` + `i386` + `steam-installer`/`steam-devices` + `libnvidia-gl-<rama>:i386`
+    derivado de `nvidia_driver_package`. El paquete de 26.04 no tiene licencia en debconf; el diálogo
+    de primera ejecución se acepta solo si `gaming_steam_accept_install` (consentimiento del dueño).
+  - **PCSX2:** Flatpak de Flathub (commit fijable con `gaming_pcsx2_commit` + `flatpak mask`), ROMs y BIOS
+    en `/srv/data/roms/ps2` de solo lectura, lanzador `/usr/local/bin/jarvis-pcsx2`; se agrega a Steam
+    una vez desde la UI de escritorio de Steam (no se edita `shortcuts.vdf`).
+  - **DualSense:** `hid_playstation` + `uinput` al boot, reglas udev (grupo `input`, `uaccess`), bluez con
+    `ControllerMode = dual`, `FastConnectable`, `AutoEnable`.
+  - **Sunshine:** opcional, `.deb` fijado con SHA-256, solo dentro de la sesión; UFW solo desde
+    `tailscale0` y la LAN (web UI 47990 solo Tailscale), `upnp = disabled`.
+  - **Orquestación (catálogo sin parámetros, sin polkit nuevo):** `ExecStartPre=+` descarga los modelos
+    de Ollama (`keep_alive: 0`, JSON con `jq`), detiene **solo los que estaban corriendo** de `ollama`,
+    `whisper`, `piper`, `frigate`, `jellyfin` y `qbittorrent`, pone el governor en `performance`,
+    `vm.swappiness=10` y persistencia NVIDIA; `ExecStopPost=+` restaura exactamente eso (también si
+    Steam se cierra desde el TV o la sesión se cae) y `jarvis-gaming-recover.service` lo hace al boot tras
+    un corte de luz. La sesión corre con `CPUWeight/IOWeight=1000` y `Nice=-5`. Home Assistant, ntfy,
+    `core` y los *arr de metadatos siguen activos.
+  - **Catálogo y API:** nueva acción de solo lectura `gaming:status` (`systemctl is-active`, exit 3 =
+    respuesta válida vía `okExitCodes`); `gaming:stop` pasa a `--no-block`. Tool `gaming.status` (L0,
+    admin, personal). `GamingModeStateService` (caché 30 s, fallo = inactivo) y routing del `LlmRouter`:
+    con Gaming Mode activo **no se carga el modelo local**; se responde un mensaje de espera que indica
+    cómo salir sin la IA (Herramientas → `gaming.stop` + Aprobaciones). Derivar a cloud es **opt-in**
+    (`GAMING_CLOUD_FALLBACK=true`, `CLOUD_ENABLED=true`, solo conversaciones `standard`, con presupuesto).
+    `gaming.stop` puede volver el TV a `GAMING_TV_RESTORE_SOURCE`. El aviso de salud por ntfy ignora
+    esos contenedores detenidos mientras dura la sesión.
+- **Pendiente de verificación en el host:** todo lo que depende del hardware (Gamescope + NVIDIA KMS en
+  el TV, audio HDMI, DualSense, primera ejecución de Steam, PCSX2 dentro de Gamescope, Sunshine/Moonlight)
+  y la corrida real de `gaming.yml`.
+- El **Estado** de este ADR sigue en *Propuesta*: aceptarlo es decisión del dueño tras la verificación.

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { IsIn } from 'class-validator';
 import { AppConfigService } from '../../config/app-config.service.js';
+import { GamingModeStateService } from '../../gaming/gaming-mode.state.js';
 import { HostAgentClient } from '../../integrations/agent/host-agent.client.js';
 import { HomeAssistantClient } from '../../integrations/home-assistant/ha.client.js';
 import {
@@ -130,14 +131,15 @@ export class HostAptListUpgradesTool implements ToolDefinition<NoArguments> {
 }
 
 /**
- * L2 (admin-only, ADR-0017): enter Gaming Mode (unloads Ollama, launches Gamescope + Steam Big Picture
- * + on-demand Sunshine, and optionally switches the Samsung TV to HDMI via Home Assistant).
+ * L2 (admin-only, ADR-0017): enter Gaming Mode. The host unit frees the GPU/IO (unloads Ollama, stops
+ * GPU/IO-heavy containers), tunes the CPU and launches Gamescope + Steam Big Picture (+ on-demand
+ * Sunshine); the TV is switched to HDMI via Home Assistant. Local LLM requests are held meanwhile.
  */
 @Injectable()
 export class GamingStartTool implements ToolDefinition<NoArguments> {
   readonly id = 'gaming.start';
   readonly description =
-    'Activa Gaming Mode (descarga Ollama de la GPU, inicia Gamescope + Steam Big Picture / PCSX2 y enciende el TV en HDMI; acción L2).';
+    'Activa Gaming Mode (libera la GPU deteniendo la IA local y servicios pesados, inicia Gamescope + Steam Big Picture / PCSX2 y enciende el TV en HDMI; acción L2).';
   readonly category = 'write' as const;
   readonly riskLevel = 'L2' as const;
   readonly requiredRoles = ['admin'] as const;
@@ -150,10 +152,13 @@ export class GamingStartTool implements ToolDefinition<NoArguments> {
     private readonly agent: HostAgentClient,
     private readonly ha: HomeAssistantClient,
     private readonly config: AppConfigService,
+    private readonly gaming: GamingModeStateService,
   ) {}
 
   async execute(_args: NoArguments, context: ToolContext) {
     const agentResult = await this.agent.execute('gaming:start', context.invocationId, context.signal);
+    // The unit is starting (--no-block): from now on the local model must stay unloaded.
+    this.gaming.record(true);
     let tvSwitched = false;
     if (this.ha.configured) {
       try {
@@ -175,23 +180,76 @@ export class GamingStartTool implements ToolDefinition<NoArguments> {
   }
 }
 
-/** L2 (admin-only, ADR-0017): exit Gaming Mode and release GPU/HDMI back to local AI services. */
+/**
+ * L2 (admin-only, ADR-0017): exit Gaming Mode. The host unit's ExecStopPost restores exactly the
+ * containers and CPU tuning it changed; optionally the TV goes back to GAMING_TV_RESTORE_SOURCE.
+ */
 @Injectable()
 export class GamingStopTool implements ToolDefinition<NoArguments> {
   readonly id = 'gaming.stop';
   readonly description =
-    'Cierra Gaming Mode y libera la GPU RTX 2060 para volver a usar los modelos de IA local (acción L2).';
+    'Cierra Gaming Mode: libera el TV y la GPU RTX 2060 y vuelve a levantar la IA local y los servicios que se habían detenido (acción L2).';
   readonly category = 'write' as const;
   readonly riskLevel = 'L2' as const;
   readonly requiredRoles = ['admin'] as const;
   readonly personal = true;
   readonly parameters = NO_PARAMETERS;
   readonly argsType = NoArguments;
+  readonly timeoutMs = 30_000;
 
-  constructor(private readonly agent: HostAgentClient) {}
+  constructor(
+    private readonly agent: HostAgentClient,
+    private readonly ha: HomeAssistantClient,
+    private readonly config: AppConfigService,
+    private readonly gaming: GamingModeStateService,
+  ) {}
 
-  execute(_args: NoArguments, context: ToolContext) {
-    return this.agent.execute('gaming:stop', context.invocationId, context.signal);
+  async execute(_args: NoArguments, context: ToolContext) {
+    const agentResult = await this.agent.execute('gaming:stop', context.invocationId, context.signal);
+    this.gaming.record(false);
+    const restoreSource = this.config.gamingTvRestoreSource;
+    let tvRestored = false;
+    if (restoreSource && this.ha.configured) {
+      try {
+        await this.ha.callService(
+          'media_player',
+          'select_source',
+          this.config.media.samsungTvEntityId,
+          { source: restoreSource },
+          context.signal,
+        );
+        tvRestored = true;
+      } catch {
+        // Non-fatal: Gaming Mode is already stopping on the host.
+      }
+    }
+    return { ...agentResult, tvRestored, restoreSource };
+  }
+}
+
+export interface GamingStatusResult {
+  active: boolean;
+  /** Raw systemd state of jarvis-gaming.service (active, activating, deactivating, inactive, failed...). */
+  state: string;
+}
+
+/** L0 read (admin-only, ADR-0017): is Gaming Mode active? `systemctl is-active` through jarvis-agent. */
+@Injectable()
+export class GamingStatusTool implements ToolDefinition<NoArguments, GamingStatusResult> {
+  readonly id = 'gaming.status';
+  readonly description = 'Indica si Gaming Mode está activo en el servidor (solo lectura).';
+  readonly category = 'read' as const;
+  readonly riskLevel = 'L0' as const;
+  readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
+  readonly parameters = NO_PARAMETERS;
+  readonly argsType = NoArguments;
+
+  constructor(private readonly gaming: GamingModeStateService) {}
+
+  async execute(_args: NoArguments, context: ToolContext): Promise<GamingStatusResult> {
+    const { active, state } = await this.gaming.fetchStatus(context.invocationId, context.signal);
+    return { active, state };
   }
 }
 
@@ -202,4 +260,5 @@ export const ADMIN_TOOLS = [
   HostAptListUpgradesTool,
   GamingStartTool,
   GamingStopTool,
+  GamingStatusTool,
 ];

@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import type { AiChatInput, AiStreamEvent } from '../ai/ai.service.js';
+import type { RouteDecision } from '../ai/llm-router.js';
 import type { LlmProvider } from '../ai/llm.types.js';
 import type { AuthenticatedUser } from '../auth/auth.constants.js';
 import { HomeAssistantClient } from '../integrations/home-assistant/ha.client.js';
@@ -30,8 +31,14 @@ function fakeProvider(locality: 'local' | 'cloud', id = locality === 'local' ? '
   };
 }
 
-function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][], extraTools: ToolDefinition[] = []) {
+function makeDeps(
+  locality: 'local' | 'cloud',
+  streams: AiStreamEvent[][],
+  extraTools: ToolDefinition[] = [],
+  routeOverride?: RouteDecision,
+) {
   const provider = fakeProvider(locality);
+  const route: RouteDecision = routeOverride ?? { kind: 'provider', provider, rerouted: false };
   let callIndex = 0;
   const capturedInputs: AiChatInput[] = [];
 
@@ -43,10 +50,7 @@ function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][], extra
         for (const e of events) yield e;
       })();
     }),
-  };
-
-  const router = {
-    select: vi.fn(() => provider),
+    resolveRoute: vi.fn(async () => route),
   };
 
   const conversationRow = {
@@ -140,7 +144,6 @@ function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][], extra
   const service = new ChatService(
     prisma as never,
     ai as never,
-    router as never,
     tools as never,
     registry as never,
     profile as never,
@@ -364,5 +367,55 @@ describe('ChatService agent tool-calling loop', () => {
     await collect((await local.service.startReply(USER, CONV_ID, { content: 'Hola' }, new AbortController().signal)).events);
     const localNames = local.capturedInputs[0]?.tools?.map((t) => t.name) ?? [];
     expect(localNames).toEqual(expect.arrayContaining(homeTools.map((t) => t.id)));
+  });
+});
+
+describe('ChatService during Gaming Mode (ADR-0017)', () => {
+  it('on hold: offers no tools, skips the personal context and stores the holding answer', async () => {
+    const holdStream: AiStreamEvent[] = [
+      { type: 'start', provider: 'gaming-mode', model: 'hold', locality: 'local' },
+      { type: 'delta', text: 'JARVIS está en Gaming Mode…' },
+      { type: 'done', usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' },
+    ];
+    const { service, profile, capturedInputs, prisma } = makeDeps('local', [holdStream], [], { kind: 'hold' });
+
+    const reply = await service.startReply(USER, CONV_ID, { content: 'Hola' }, new AbortController().signal);
+    const events = await collect(reply.events);
+
+    expect(reply.start).toEqual({ provider: 'gaming-mode', model: 'hold', locality: 'local' });
+    expect(profile.getPromptContext).not.toHaveBeenCalled();
+    expect(capturedInputs[0]?.tools).toBeUndefined();
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+    expect(prisma.message.create).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ role: 'assistant', content: 'JARVIS está en Gaming Mode…', provider: 'gaming-mode' }),
+    });
+  });
+
+  it('rerouted to cloud: sends the cloud provider id, no local model name and no personal data', async () => {
+    const cloudProvider = fakeProvider('cloud');
+    const { service, profile, capturedInputs } = makeDeps(
+      'local',
+      [
+        [
+          { type: 'start', provider: 'openai', model: 'gpt-4o-mini', locality: 'cloud' },
+          { type: 'delta', text: 'Respuesta cloud.' },
+          { type: 'done', usage: { promptTokens: 10, completionTokens: 5 }, finishReason: 'stop' },
+        ],
+      ],
+      [],
+      { kind: 'provider', provider: cloudProvider, rerouted: true },
+    );
+
+    const reply = await service.startReply(
+      USER,
+      CONV_ID,
+      { content: 'Hola', model: 'qwen2.5:7b' },
+      new AbortController().signal,
+    );
+    await collect(reply.events);
+
+    expect(capturedInputs[0]).toMatchObject({ providerId: 'openai', model: undefined });
+    expect(profile.getPromptContext).not.toHaveBeenCalled();
+    expect(capturedInputs[0]?.tools?.map((t) => t.name)).toEqual(['system.api_health']);
   });
 });
