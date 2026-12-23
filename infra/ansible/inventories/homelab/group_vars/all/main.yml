@@ -17,8 +17,8 @@ users_admin_password_hash: "{{ vault_users_admin_password_hash | default('') }}"
 
 # --- firewall (docs/architecture/network-architecture.md section 4) ---
 firewall_lan_subnet: 192.168.0.0/24
-firewall_tailscale_tcp_ports: [22, 443, 8443, 8444]
-firewall_lan_tcp_ports: []
+firewall_tailscale_tcp_ports: [22, 443, 8443, 8444, 8920]
+firewall_lan_tcp_ports: [8096]
 firewall_tailscale_direct_udp: false
 
 # --- tailscale ---
@@ -81,6 +81,8 @@ directories_appdata_require_mount: true
 deploy_stacks:
   - ai
   - core
+  - home
+  - media
 deploy_stack_env: '{{ vault_deploy_stack_env | default({}) }}'
 
 # --- backup (ADR-0011) ---
@@ -90,13 +92,25 @@ backup_restic_password: '{{ vault_backup_restic_password | default("") }}'
 # --- caddy (ADR-0005) ---
 caddy_enabled: true
 caddy_ts_domain: jarvis.tail698388.ts.net
+caddy_enable_homeassistant: true
+caddy_enable_jellyfin: true
+caddy_enable_jellyfin_lan: true
+caddy_jellyfin_lan_bind: 192.168.0.200
 
 # --- gaming (ADR-0017, playbooks/gaming.yml; defaults in roles/gaming/defaults/main.yml) ---
+# Monitor principal actual (ASRock Phantom Gaming 180 Hz). Al pasar al TV Samsung 4K, quitar estos
+# overrides de resolucion/Hz para volver al default 1080p -> 4K FSR @ 60 Hz.
+gaming_render_width: 1920
+gaming_render_height: 1080
+gaming_output_width: 1920
+gaming_output_height: 1080
+gaming_refresh_rate: 180
+gaming_upscale_filter: linear
 # Steam's 32-bit NVIDIA libraries derive from nvidia_driver_package (libnvidia-gl-580-server:i386).
 # Pin PCSX2 after the first install: copy the commit printed by the role (empty = never updated by Ansible).
 gaming_pcsx2_commit: ""
 # Sunshine/Moonlight streaming (only inside Gaming Mode; UFW: tailscale0 + firewall_lan_subnet).
 # Needs vault_sunshine_user / vault_sunshine_password. Web UI (47990): SSH tunnel by default; list the
 # owner's Tailscale IPs in gaming_sunshine_admin_ips to open it on tailscale0 for them only.
-gaming_enable_sunshine: false
+gaming_enable_sunshine: true
 gaming_sunshine_admin_ips: []

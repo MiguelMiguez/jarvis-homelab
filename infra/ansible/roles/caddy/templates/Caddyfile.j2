@@ -63,3 +63,24 @@ https://{{ caddy_ts_domain }}:{{ caddy_ntfy_port }} {
 	}
 }
 {% endif %}
+{% if caddy_enable_jellyfin | bool %}
+
+https://{{ caddy_ts_domain }}:{{ caddy_jellyfin_port }} {
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+	}
+	reverse_proxy {{ caddy_jellyfin_upstream }}
+}
+{% endif %}
+{% if caddy_enable_jellyfin_lan | bool %}
+
+http://:{{ caddy_jellyfin_lan_port }} {
+	bind {{ caddy_jellyfin_lan_bind }}
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+	}
+	reverse_proxy {{ caddy_jellyfin_upstream }}
+}
+{% endif %}

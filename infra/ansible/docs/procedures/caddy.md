@@ -31,7 +31,7 @@ ansible-playbook -i $INV playbooks/caddy.yml --diff --ask-vault-pass
     - Los sitios opcionales de Home Assistant y ntfy tienen UIs propias y mantienen solo `nosniff`; la CSP de JARVIS no se les aplica.
     - El build de `apps/web` (Vite) no usa scripts inline, así que es compatible con `script-src 'self'`. Swagger UI (`/api/docs`) está desactivado por defecto en producción.
   - Desactiva redirecciones automáticas en puerto 80 (`auto_https disable_redirects`).
-  - Opcionales para fases futuras: `:8443` (Home Assistant) y `:8444` (ntfy), desactivados por defecto.
+  - Sitios opcionales (desactivados por defecto): `:8443` (Home Assistant, `caddy_enable_homeassistant`), `:8444` (ntfy, `caddy_enable_ntfy`), `:8920` (Jellyfin TLS en tailnet, `caddy_enable_jellyfin`) y `:8096` HTTP en LAN (excepción documentada en `network-architecture.md` §3, `caddy_enable_jellyfin_lan` + `caddy_jellyfin_lan_bind` con la IP LAN fija para no colisionar con el bind `127.0.0.1:8096` del contenedor).
 - Si `/var/www/jarvis/index.html` no existe, coloca una página mínima de verificación (sin pisar nunca un build desplegado de `apps/web/dist`).
 
 ## Verificación

@@ -17,6 +17,16 @@
           Got: "{{ caddy_ts_domain }}".
         quiet: true
 
+    - name: Assert Jellyfin LAN bind IP is a private IPv4 when LAN listener is enabled
+      ansible.builtin.assert:
+        that:
+          - caddy_jellyfin_lan_bind is match('^(10(\.[0-9]{1,3}){3}|192\.168(\.[0-9]{1,3}){2}|172\.(1[6-9]|2[0-9]|3[01])(\.[0-9]{1,3}){2})$')
+        fail_msg: >-
+          caddy_jellyfin_lan_bind must be the server's private LAN IPv4 (e.g. 192.168.0.200) so it does
+          not collide with Jellyfin's 127.0.0.1:8096 bind. Got: "{{ caddy_jellyfin_lan_bind }}".
+        quiet: true
+      when: caddy_enable_jellyfin_lan | bool
+
     - name: Install Caddy from Ubuntu archive
       ansible.builtin.apt:
         name: caddy
