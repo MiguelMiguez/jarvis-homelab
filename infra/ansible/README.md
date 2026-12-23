@@ -61,7 +61,7 @@ infra/ansible/
 | `backup` | `restic` + `pg_dump -Fc` + timers systemd con pre-chequeo de montaje y centinela | Borrar/modificar datos de origen; copiar PGDATA en caliente |
 | `caddy` | Caddy en el host con TLS automático de Tailscale (`ts.net`), proxy `/api/*` + estáticos | Abrir puerto 80; exponer servicios fuera de `tailscale0` |
 | `agent` | Usuario `jarvis-agent`, Node 24 fijado con SHA-256, build no-root de `apps/agent`, servicio systemd con socket Unix `0660`, regla polkit (solo `start`/`stop` de 3 unidades exactas) | Acciones fuera del catálogo; shell; reiniciar el contenedor `api` |
-| `gaming` | Paquetes mínimos de Gaming Mode y `jarvis-gaming.service` (deshabilitado al boot) | Instalar un escritorio; arrancar al boot |
+| `gaming` | Gaming Mode bajo demanda (ADR-0017): sesión kiosk de logind en `tty7` (`jarvis-gaming.service`, deshabilitada al boot), Gamescope + Steam (`i386`, libs NVIDIA de 32 bits, KMS), PCSX2 Flatpak, DualSense (bluez, udev), Sunshine opcional con UFW solo `tailscale0`/LAN, helpers root que detienen y restauran los contenedores pesados | Instalar un escritorio o display manager; arrancar al boot; reiniciar el host; abrir puertos a "any" |
 
 ## 1. Preparar el control node (WSL2 Ubuntu)
 
@@ -135,7 +135,8 @@ Orden recomendado (cada uno con su procedimiento en [docs/procedures/](./docs/pr
 7. [deploy](./docs/procedures/deploy.md). [site.yml](./docs/procedures/site.md) ejecuta todo en ese orden.
 
 Fuera de `site.yml` (opt-in, Fases 8–9): [agent](./docs/procedures/agent.md) (`jarvis-agent`,
-catálogo cerrado por socket Unix + regla polkit, ADR-0010) y `gaming.yml` (Gaming Mode, ADR-0017).
+catálogo cerrado por socket Unix + regla polkit, ADR-0010) y [gaming](./docs/procedures/gaming.md)
+(Gaming Mode, ADR-0017).
 
 Atajos con `make` (por defecto `ENV=development`):
 

@@ -1,93 +1,26 @@
 ---
-- name: Install minimal Gaming Mode packages (headless, no GNOME/KDE)
-  ansible.builtin.apt:
-    name:
-      - gamescope
-      - pipewire
-      - pipewire-audio
-      - wireplumber
-      - bluez
-      - flatpak
-      - vulkan-tools
-      - mesa-vulkan-drivers
-      - jq
-      - curl
-    state: present
-    update_cache: true
+# Role gaming (ADR-0017). Steps are split by concern; every file is safe to re-run (idempotent)
+# and tolerates --check on a host where the packages are not installed yet.
+- name: Validate Gaming Mode variables
+  ansible.builtin.import_tasks: validate.yml
 
-- name: Ensure Bluetooth service is enabled for DualSense (PS5) controller
-  ansible.builtin.systemd:
-    name: bluetooth.service
-    enabled: true
-    state: started
+- name: Install base Gaming Mode packages
+  ansible.builtin.import_tasks: packages.yml
 
-- name: Add gaming user to video, render, input, and audio groups
-  ansible.builtin.user:
-    name: "{{ gaming_user }}"
-    groups:
-      - video
-      - render
-      - input
-      - audio
-    append: true
+- name: Configure the NVIDIA KMS display path
+  ansible.builtin.import_tasks: nvidia.yml
 
-- name: Add Flathub remote for PCSX2
-  ansible.builtin.command:
-    cmd: flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-  changed_when: false
-  when: gaming_install_pcsx2_flatpak | bool
+- name: Install Steam (multiverse + i386)
+  ansible.builtin.import_tasks: steam.yml
 
-- name: Install PCSX2 via Flatpak (user supplies own BIOS and game dumps)
-  ansible.builtin.command:
-    cmd: flatpak install --noninteractive --system flathub net.pcsx2.PCSX2
-  register: gaming_pcsx2_install
-  changed_when: "'Installing' in gaming_pcsx2_install.stdout"
-  when:
-    - gaming_install_pcsx2_flatpak | bool
-    - not ansible_check_mode
+- name: Configure DualSense, Bluetooth and input devices
+  ansible.builtin.import_tasks: input.yml
 
-- name: Verify /srv/data mountpoint and sentinel before creating game directories
-  ansible.builtin.shell: |
-    set -euo pipefail
-    mountpoint -q "{{ gaming_data_mount }}"
-    test -f "{{ gaming_data_mount }}/.jarvis-disk-id"
-  args:
-    executable: /bin/bash
-  changed_when: false
-  register: gaming_data_ready
-  failed_when: false
+- name: Install PCSX2 (Flatpak)
+  ansible.builtin.import_tasks: pcsx2.yml
 
-- name: Create non-destructive game and PS2 ROM directories on /srv/data
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: directory
-    owner: "{{ gaming_user }}"
-    group: "{{ gaming_user }}"
-    mode: "0755"
-  loop:
-    - "{{ gaming_data_mount }}/games"
-    - "{{ gaming_data_mount }}/roms"
-    - "{{ gaming_data_mount }}/roms/ps2"
-  when: gaming_data_ready.rc == 0
+- name: Configure the kiosk session, helpers and systemd units
+  ansible.builtin.import_tasks: session.yml
 
-- name: Install Gaming Mode launcher script
-  ansible.builtin.template:
-    src: jarvis-gaming-start.sh.j2
-    dest: /usr/local/libexec/jarvis-gaming-start
-    owner: root
-    group: root
-    mode: "0755"
-
-- name: Install jarvis-gaming.service (disabled at boot, on-demand only)
-  ansible.builtin.template:
-    src: jarvis-gaming.service.j2
-    dest: /etc/systemd/system/jarvis-gaming.service
-    owner: root
-    group: root
-    mode: "0644"
-
-- name: Ensure jarvis-gaming.service is NOT enabled at boot
-  ansible.builtin.systemd:
-    name: jarvis-gaming.service
-    enabled: false
-    daemon_reload: true
+- name: Configure Sunshine (on demand) and its firewall rules
+  ansible.builtin.import_tasks: sunshine.yml

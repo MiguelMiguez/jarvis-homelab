@@ -14,6 +14,11 @@ export interface ActionSpec {
   readonly command: string;
   readonly args: readonly string[];
   readonly timeoutMs: number;
+  /**
+   * Non-zero exit codes that are a valid answer, not a failure. Only for read-only queries
+   * (e.g. `systemctl is-active` exits 3 for "inactive"); asserted by the catalog tests.
+   */
+  readonly okExitCodes?: readonly number[];
 }
 
 const DOCKER_BIN = '/usr/bin/docker';
@@ -73,17 +78,29 @@ const STATIC_ACTIONS: readonly ActionSpec[] = [
   },
   {
     id: 'gaming:start',
-    description: 'Enter Gaming Mode: unload Ollama, start Gamescope + Steam Big Picture (and on-demand Sunshine)',
+    description:
+      'Enter Gaming Mode: free GPU/IO (Ollama models, GPU/IO-heavy containers), tune CPU, start Gamescope + Steam Big Picture (and on-demand Sunshine)',
     command: SYSTEMCTL_BIN,
     args: ['start', '--no-block', 'jarvis-gaming.service'],
     timeoutMs: 20_000,
   },
   {
+    // --no-block: the unit's ExecStopPost restores containers/CPU tuning and may take longer than the
+    // agent timeout; progress is visible through gaming:status ("deactivating" -> "inactive").
     id: 'gaming:stop',
-    description: 'Exit Gaming Mode: release HDMI display & GPU and restore normal homelab operation',
+    description: 'Exit Gaming Mode: release HDMI display & GPU and restore the containers and CPU tuning it changed',
     command: SYSTEMCTL_BIN,
-    args: ['stop', 'jarvis-gaming.service'],
+    args: ['stop', '--no-block', 'jarvis-gaming.service'],
     timeoutMs: 20_000,
+  },
+  {
+    // Read-only unit state: needs no polkit rule. Exit 3 = not active (inactive/failed/activating...).
+    id: 'gaming:status',
+    description: 'Read whether Gaming Mode is active (systemctl is-active, read-only)',
+    command: SYSTEMCTL_BIN,
+    args: ['is-active', 'jarvis-gaming.service'],
+    timeoutMs: 5_000,
+    okExitCodes: [0, 3],
   },
 ];
 

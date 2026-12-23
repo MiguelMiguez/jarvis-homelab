@@ -1,0 +1,107 @@
+---
+# PCSX2 from Flathub (system-wide). The user supplies his own BIOS dump and game dumps (ADR-0017).
+- name: Install PCSX2 from Flathub
+  when: gaming_install_pcsx2_flatpak | bool
+  block:
+    - name: Check the flatpak binary
+      ansible.builtin.stat:
+        path: /usr/bin/flatpak
+      register: gaming_flatpak_bin
+
+    - name: Add the Flathub remote (system)
+      community.general.flatpak_remote:
+        name: flathub
+        flatpakrepo_url: https://dl.flathub.org/repo/flathub.flatpakrepo
+        method: system
+        state: present
+      when: gaming_flatpak_bin.stat.exists
+
+    - name: Install PCSX2 (system)
+      community.general.flatpak:
+        name: "{{ gaming_pcsx2_app_id }}"
+        remote: flathub
+        method: system
+        state: present
+      when: gaming_flatpak_bin.stat.exists
+
+    - name: Read the installed PCSX2 commit (read-only)
+      ansible.builtin.command:
+        argv: [flatpak, info, --system, --show-commit, "{{ gaming_pcsx2_app_id }}"]
+      register: gaming_pcsx2_current_commit
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: gaming_flatpak_bin.stat.exists
+
+    - name: Report the installed PCSX2 commit (copy it to gaming_pcsx2_commit to pin)
+      ansible.builtin.debug:
+        msg: "{{ gaming_pcsx2_app_id }} commit: {{ gaming_pcsx2_current_commit.stdout | default('not installed') | trim }}"
+      when: gaming_flatpak_bin.stat.exists
+
+    - name: Deploy the pinned PCSX2 commit
+      ansible.builtin.command:
+        argv:
+          - flatpak
+          - update
+          - --system
+          - --noninteractive
+          - "--commit={{ gaming_pcsx2_commit }}"
+          - "{{ gaming_pcsx2_app_id }}"
+      changed_when: true
+      when:
+        - gaming_flatpak_bin.stat.exists
+        - gaming_pcsx2_commit | length > 0
+        - (gaming_pcsx2_current_commit.stdout | default('') | trim) != gaming_pcsx2_commit
+        - not ansible_check_mode
+
+    - name: Read masked Flatpak patterns (read-only)
+      ansible.builtin.command:
+        argv: [flatpak, mask, --system]
+      register: gaming_flatpak_masks
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: gaming_flatpak_bin.stat.exists
+
+    # A mask keeps `flatpak update` (manual or from other tooling) from moving off the pinned commit.
+    - name: Mask PCSX2 against updates when a commit is pinned
+      ansible.builtin.command:
+        argv: [flatpak, mask, --system, "{{ gaming_pcsx2_app_id }}"]
+      changed_when: true
+      when:
+        - gaming_flatpak_bin.stat.exists
+        - gaming_pcsx2_commit | length > 0
+        - gaming_pcsx2_app_id not in (gaming_flatpak_masks.stdout | default('') | split)
+
+    - name: Read PCSX2 system overrides (read-only)
+      ansible.builtin.command:
+        argv: [flatpak, override, --system, --show, "{{ gaming_pcsx2_app_id }}"]
+      register: gaming_pcsx2_overrides
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: gaming_flatpak_bin.stat.exists
+
+    # ROMs and BIOS are read-only inside the sandbox; saves/memcards/config stay in
+    # ~/.var/app/net.pcsx2.PCSX2 (writable, per user).
+    - name: Grant PCSX2 read-only access to the PS2 ROM and BIOS directory
+      ansible.builtin.command:
+        argv:
+          - flatpak
+          - override
+          - --system
+          - "--filesystem={{ gaming_ps2_roms_dir }}:ro"
+          - "{{ gaming_pcsx2_app_id }}"
+      changed_when: true
+      when:
+        - gaming_flatpak_bin.stat.exists
+        - (gaming_ps2_roms_dir ~ ':ro') not in (gaming_pcsx2_overrides.stdout | default(''))
+
+- name: Install the PCSX2 launcher for Steam ("Add a Non-Steam Game")
+  ansible.builtin.template:
+    src: jarvis-pcsx2.sh.j2
+    dest: "{{ gaming_pcsx2_wrapper }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: gaming_install_pcsx2_flatpak | bool

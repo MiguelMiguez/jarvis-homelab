@@ -1,0 +1,12 @@
+# Managed by Ansible (role gaming). ADR-0017.
+# Complements steam-devices (60-steam-input.rules, uaccess only): the controller and uinput are also
+# usable by members of "input" ({{ gaming_user }}), e.g. Sunshine's virtual input. Ordered before
+# 73-seat-late.rules so the uaccess tag still applies.
+
+# DualSense (054c:0ce6) and DualSense Edge (054c:0df2): USB hidraw nodes.
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", ATTRS{idProduct}=="0ce6|0df2", GROUP="input", MODE="0660", TAG+="uaccess"
+# Same controllers over Bluetooth (no USB attributes; match the HID id in the device path).
+KERNEL=="hidraw*", KERNELS=="*054C:0CE6*|*054C:0DF2*", GROUP="input", MODE="0660", TAG+="uaccess"
+
+# Virtual input devices (Steam Input, Sunshine/Moonlight remote input).
+KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", TAG+="uaccess", OPTIONS+="static_node=uinput"

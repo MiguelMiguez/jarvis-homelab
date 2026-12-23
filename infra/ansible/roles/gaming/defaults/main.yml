@@ -1,14 +1,148 @@
 ---
 # Role gaming: headless on-demand Gaming Mode (Phase 9, ADR-0017).
 # Gamescope + Steam Big Picture + PCSX2 (Flatpak) + DualSense (bluez) + optional Sunshine/Moonlight.
+# The host stays headless: jarvis-gaming.service is never enabled at boot. The agent only runs
+# `systemctl start|stop|is-active jarvis-gaming.service` (ADR-0010); everything else is done here
+# or by the root helpers (ExecStartPre=+ / ExecStopPost=+) rendered by this role.
+
+# --- Session -------------------------------------------------------------------------------------
+# Owner of the kiosk session (logind seat0 session on gaming_vt, linger enabled for PipeWire).
 gaming_user: "{{ jarvis_admin_user | default('jarvis') }}"
+# Virtual terminal used by the session (getty on this VT is disabled through Conflicts=).
+gaming_vt: 7
+# VT shown again when the session ends (the console login of a headless server).
+gaming_return_vt: 1
+
+# --- Gamescope (flags verified against gamescope 3.16.20, Ubuntu 26.04 package) -----------------
+gaming_gamescope_bin: /usr/games/gamescope
+# Game (nested) resolution. 1920x1080 keeps the RTX 2060 comfortable; 2560x1440 for light games.
 gaming_render_width: 1920
 gaming_render_height: 1080
+# Output resolution sent to the Samsung TV over HDMI (2K/4K).
 gaming_output_width: 3840
 gaming_output_height: 2160
 gaming_refresh_rate: 60
-gaming_data_mount: /srv/data
+# Upscaling filter: linear | nearest | fsr | nis | pixel.
+gaming_upscale_filter: fsr
+# Variable refresh rate. Off by default (Samsung Tizen VRR over HDMI not verified).
+gaming_adaptive_sync: false
+# Optional connector preference list (e.g. HDMI-A-1). Empty = gamescope picks the connected one.
+gaming_preferred_output: ""
+# Extra gamescope flags (list of strings), e.g. ['--mangoapp'].
+gaming_gamescope_extra_args: []
+
+# --- Resource orchestration (ExecStartPre=+ prepare / ExecStopPost=+ restore) -------------------
+# Persistent state (NOT /run): survives a power cut mid-session so the boot-time recovery unit
+# can restart the containers that Gaming Mode stopped (they use restart: unless-stopped).
+gaming_state_dir: /var/lib/jarvis-gaming
 gaming_ollama_url: http://127.0.0.1:11434
-gaming_install_pcsx2_flatpak: true
+# Containers stopped while gaming (compose names: <project>-<service>-1, infra/compose/*/compose.yaml).
+# Only the ones that were running are recorded and restarted afterwards. Must match
+# GAMING_MODE_PAUSED_CONTAINERS in apps/api/src/gaming/gaming-mode.constants.ts (asserted by a test).
+#   ollama/whisper: VRAM (LLM 5-6.5 GB + STT 1-2 GB of the 12 GB) and CUDA contexts.
+#   piper: CPU-bound TTS (2 cores of a 4-core Ryzen 5 1500X); useless while whisper is down.
+#   frigate: continuous NVDEC/TensorRT detection on the GPU plus 2 CPUs and ~3 GB RAM.
+#   jellyfin: NVENC/NVDEC transcodes compete with the game and with Sunshine's encoder.
+#   qbittorrent: disk I/O and CPU (hashing) that cause stutter while games stream assets.
+# Kept running: homeassistant, ntfy, core (api/postgres), radarr/sonarr/prowlarr (metadata only).
+gaming_stop_containers:
+  - jarvis-ai-ollama-1
+  - jarvis-ai-whisper-1
+  - jarvis-ai-piper-1
+  - jarvis-cameras-frigate-1
+  - jarvis-media-jellyfin-1
+  - jarvis-media-qbittorrent-1
+gaming_docker_stop_timeout: 30
+# Reversible performance tweaks while the session is active (restored by the restore helper).
+# CPU governor via sysfs (empty = do not touch). Previous governor is saved and restored.
+gaming_cpu_governor: performance
+# vm.swappiness while gaming (empty = do not touch). 16 GB RAM: keep game pages resident.
+gaming_vm_swappiness: 10
+# Ensure NVIDIA persistence mode is on (restored to the previous value afterwards).
+gaming_nvidia_persistence: true
+# Optional: preload this Ollama model after restoring (empty = off; it loads lazily on first use).
+gaming_warm_ollama_model: ""
+gaming_warm_ollama_timeout: 90
+# Unit priority: cgroup weights (1-10000, default 100) and nice (applied as root before dropping to
+# gaming_user, so no capability is needed).
+gaming_cpu_weight: 1000
+gaming_io_weight: 1000
+gaming_nice: -5
+
+# --- NVIDIA display path --------------------------------------------------------------------------
+# Gamescope (DRM backend) on NVIDIA requires nvidia-drm KMS. Writes /etc/modprobe.d and rebuilds the
+# initramfs; the role never reboots (same policy as the nvidia role).
+gaming_nvidia_enabled: "{{ nvidia_enabled | default(false) }}"
+gaming_nvidia_driver_package: "{{ nvidia_driver_package | default('') }}"
+gaming_nvidia_drm_modeset: true
+# fbdev=1 gives a framebuffer console on the NVIDIA KMS device (driver >= 545).
+gaming_nvidia_drm_fbdev: true
+
+# --- Steam ------------------------------------------------------------------------------------------
+# Ubuntu 26.04 multiverse package (verified: steam-installer 1:1.0.0.85~ds-2build1, binary /usr/games/steam).
 gaming_install_steam: true
+gaming_steam_packages:
+  - steam-installer
+  # Upstream udev rules for Steam Input / Sony controllers (uaccess on hidraw and /dev/uinput).
+  - steam-devices
+# The 26.04 steam-installer has no debconf license question; instead /usr/games/steam asks with a
+# zenity dialog (default: Cancel) on the first run, which a controller cannot answer on the TV.
+# true = the owner accepts installing the proprietary Steam client: the first session answers that
+# single dialog automatically (shim only on PATH while Steam is not bootstrapped yet).
+gaming_steam_accept_install: true
+
+# --- PCSX2 (Flatpak) --------------------------------------------------------------------------------
+gaming_install_pcsx2_flatpak: true
+gaming_pcsx2_app_id: net.pcsx2.PCSX2
+# Pin: Flathub commit of net.pcsx2.PCSX2 (`flatpak info --system --show-commit net.pcsx2.PCSX2`).
+# Empty = install the current Flathub build once and never update it from this role.
+# When set, the role deploys exactly that commit and masks the app against `flatpak update`.
+gaming_pcsx2_commit: ""
+gaming_pcsx2_wrapper: /usr/local/bin/jarvis-pcsx2
+
+# --- Data directories (only after the /srv/data mount + sentinel check) ---------------------------
+gaming_data_mount: /srv/data
+gaming_games_dir: "{{ gaming_data_mount }}/games"
+gaming_roms_dir: "{{ gaming_data_mount }}/roms"
+gaming_ps2_roms_dir: "{{ gaming_roms_dir }}/ps2"
+# User-supplied PS2 BIOS dump (read-only inside the Flatpak, like the ROMs).
+gaming_ps2_bios_dir: "{{ gaming_ps2_roms_dir }}/bios"
+
+# --- Controller (DualSense over Bluetooth) --------------------------------------------------------
+gaming_kernel_modules:
+  - hid_playstation
+  - uinput
+gaming_bluetooth_main_conf:
+  - { section: General, option: ControllerMode, value: dual }
+  - { section: General, option: FastConnectable, value: "true" }
+  - { section: Policy, option: AutoEnable, value: "true" }
+
+# --- Audio ---------------------------------------------------------------------------------------------
+# Regex (grep -E -i) on PipeWire sink names; the first match becomes the default sink.
+gaming_audio_sink_match: hdmi
+
+# --- Sunshine (on demand, only inside the gaming session) -----------------------------------------
 gaming_enable_sunshine: false
+# Pinned LizardByte release. SHA-256 from the GitHub release asset digest, re-verified by downloading
+# the .deb (2026-12-23). The asset is built per Ubuntu release: it must match the host.
+gaming_sunshine_version: 2026.914.233613
+gaming_sunshine_ubuntu_release: "26.04"
+gaming_sunshine_deb: "sunshine_{{ gaming_sunshine_version }}-1+ubuntu{{ gaming_sunshine_ubuntu_release }}_amd64.deb"
+gaming_sunshine_url: "https://github.com/LizardByte/Sunshine/releases/download/v{{ gaming_sunshine_version }}/{{ gaming_sunshine_deb }}"
+gaming_sunshine_sha256: b8a8ceeeb2b3f30a18a994ad268c94e0c91170f33a864c7aad31eed927ad7d47
+gaming_sunshine_download_dir: /var/cache/jarvis
+# Base port (Sunshine default). Derived: TCP 47984 (HTTPS), 47989 (HTTP), 47990 (web UI), 48010 (RTSP);
+# UDP 47998-48000 (video, control, audio).
+gaming_sunshine_port: 47989
+gaming_sunshine_name: jarvis
+# Firewall (UFW, same conventions as the firewall role). Never public: only tailscale0 and the LAN.
+gaming_sunshine_tailscale_interface: "{{ firewall_tailscale_interface | default('tailscale0') }}"
+gaming_sunshine_lan_subnet: "{{ firewall_lan_subnet | default('') }}"
+gaming_sunshine_allow_lan: true
+gaming_sunshine_stream_tcp_ports:
+  - "{{ gaming_sunshine_port | int - 5 }}"
+  - "{{ gaming_sunshine_port | int }}"
+  - "{{ gaming_sunshine_port | int + 21 }}"
+gaming_sunshine_stream_udp_ports: "{{ gaming_sunshine_port | int + 9 }}:{{ gaming_sunshine_port | int + 11 }}"
+# Web UI (pairing/PIN): only over Tailscale (and loopback, which UFW never filters). Never LAN.
+gaming_sunshine_webui_port: "{{ gaming_sunshine_port | int + 1 }}"

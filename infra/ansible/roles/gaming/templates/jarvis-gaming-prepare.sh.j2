@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Managed by Ansible (role gaming). ADR-0017, ADR-0018, infra/compose/README.md section 8.
+# ExecStartPre=+ of jarvis-gaming.service: runs as root before the kiosk session starts.
+# Every step is best-effort (a failure is logged and Gaming Mode still starts) and every change is
+# recorded in STATE_DIR *before* it is made, so jarvis-gaming-restore undoes exactly that. The state
+# is on disk: a session interrupted by a power cut is restored at boot (jarvis-gaming-recover).
+set -uo pipefail
+umask 077
+
+readonly STATE_DIR={{ gaming_state_dir | quote }}
+readonly OLLAMA_URL={{ gaming_ollama_url | quote }}
+readonly DOCKER=/usr/bin/docker
+readonly STOP_TIMEOUT={{ gaming_docker_stop_timeout | int }}
+readonly GAMING_VT={{ gaming_vt | int }}
+readonly CPU_GOVERNOR={{ gaming_cpu_governor | string | quote }}
+readonly SWAPPINESS={{ gaming_vm_swappiness | string | quote }}
+readonly NVIDIA_PERSISTENCE={{ 'yes' if (gaming_nvidia_persistence | bool and gaming_nvidia_enabled | bool) else 'no' }}
+# Compose container names (<project>-<service>-1). Only the running ones are stopped and recorded.
+readonly CONTAINERS=(
+{% for container in gaming_stop_containers %}
+  {{ container | quote }}
+{% endfor %}
+)
+
+log() { printf 'jarvis-gaming-prepare: %s\n' "$*"; }
+
+# Keeps the value saved by an earlier session that was never restored (e.g. the governor before it).
+record_once() { [ -e "$1" ] || printf '%s\n' "$2" > "$1"; }
+
+install -d -m 0700 "$STATE_DIR" || { log "cannot create ${STATE_DIR}"; exit 1; }
+date -u +%FT%TZ > "${STATE_DIR}/active"
+
+# 1) Show the gaming VT on the HDMI output: the logind session opened on it becomes the active one.
+chvt "$GAMING_VT" || log "chvt ${GAMING_VT} failed"
+
+# 2) Unload Ollama models (keep_alive 0) so VRAM is released gracefully before anything is stopped.
+#    The JSON body is built by jq (model names are never interpolated into a string).
+unload_ollama_models() {
+  local models model
+  models="$(curl -fsS --max-time 3 "${OLLAMA_URL}/api/ps" 2>/dev/null | jq -r '.models[]?.name // empty' 2>/dev/null)" || return 0
+  while IFS= read -r model; do
+    [ -n "$model" ] || continue
+    if jq -nc --arg model "$model" '{model: $model, keep_alive: 0}' \
+      | curl -fsS --max-time 10 -H 'content-type: application/json' --data-binary @- \
+        "${OLLAMA_URL}/api/generate" >/dev/null 2>&1; then
+      log "unloaded Ollama model ${model}"
+    else
+      log "could not unload Ollama model ${model}"
+    fi
+  done <<< "$models"
+}
+unload_ollama_models
+
+# 3) Stop the GPU/IO-heavy containers that are running. Each one is recorded BEFORE being stopped.
+to_stop=()
+for name in "${CONTAINERS[@]}"; do
+  {% raw %}running="$("$DOCKER" inspect --type container --format '{{.State.Running}}' "$name" 2>/dev/null || true)"{% endraw %}
+
+  if [ "$running" = "true" ]; then
+    grep -qxF -- "$name" "${STATE_DIR}/stopped-containers" 2>/dev/null \
+      || printf '%s\n' "$name" >> "${STATE_DIR}/stopped-containers"
+    to_stop+=("$name")
+  fi
+done
+if [ -n "${to_stop[*]-}" ]; then
+  if "$DOCKER" stop -t "$STOP_TIMEOUT" "${to_stop[@]}" >/dev/null; then
+    log "stopped containers: ${to_stop[*]}"
+  else
+    log "docker stop reported errors for: ${to_stop[*]}"
+  fi
+else
+  log "no Gaming Mode container was running"
+fi
+
+# 4) Reversible performance tweaks.
+if [ -n "$CPU_GOVERNOR" ]; then
+  gov0=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+  available=/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors
+  if [ -r "$gov0" ] && grep -qw -- "$CPU_GOVERNOR" "$available" 2>/dev/null; then
+    record_once "${STATE_DIR}/cpu-governor" "$(cat "$gov0")"
+    for gov in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do
+      printf '%s\n' "$CPU_GOVERNOR" > "$gov" 2>/dev/null || log "could not set ${gov}"
+    done
+    log "CPU governor: ${CPU_GOVERNOR}"
+  else
+    log "CPU governor ${CPU_GOVERNOR} not available (cpufreq driver?); skipped"
+  fi
+fi
+
+if [ -n "$SWAPPINESS" ]; then
+  record_once "${STATE_DIR}/vm-swappiness" "$(cat /proc/sys/vm/swappiness)"
+  sysctl -q -w "vm.swappiness=${SWAPPINESS}" || log "could not set vm.swappiness"
+fi
+
+if [ "$NVIDIA_PERSISTENCE" = "yes" ] && command -v nvidia-smi >/dev/null 2>&1; then
+  persistence="$(nvidia-smi --query-gpu=persistence_mode --format=csv,noheader 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+  if [ "$persistence" = "Disabled" ]; then
+    record_once "${STATE_DIR}/nvidia-persistence" "Disabled"
+    nvidia-smi -pm 1 >/dev/null 2>&1 || log "could not enable NVIDIA persistence mode"
+  fi
+fi
+
+exit 0

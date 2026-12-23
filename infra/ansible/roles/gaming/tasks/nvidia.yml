@@ -1,0 +1,30 @@
+---
+# Gamescope's DRM backend needs nvidia-drm KMS (modeset=1). Driver >= 560 already defaults to it, but
+# the option is pinned explicitly so a driver branch change cannot silently break Gaming Mode.
+- name: Configure nvidia-drm KMS options
+  ansible.builtin.template:
+    src: jarvis-nvidia-drm.conf.j2
+    dest: /etc/modprobe.d/jarvis-nvidia-drm.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Rebuild initramfs
+  when: gaming_nvidia_enabled | bool
+
+- name: Read the live nvidia-drm modeset parameter (read-only)
+  ansible.builtin.command:
+    argv: [cat, /sys/module/nvidia_drm/parameters/modeset]
+  register: gaming_nvidia_modeset
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: gaming_nvidia_enabled | bool
+
+- name: Warn when nvidia-drm KMS is not active yet
+  ansible.builtin.debug:
+    msg: >-
+      nvidia-drm modeset is "{{ gaming_nvidia_modeset.stdout | default('not loaded') }}" (expected Y).
+      Gamescope will show a black screen until the host is rebooted with the new options.
+  when:
+    - gaming_nvidia_enabled | bool
+    - (gaming_nvidia_modeset.stdout | default('') | trim) != 'Y'

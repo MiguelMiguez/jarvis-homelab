@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Managed by Ansible (role gaming). ADR-0017.
+# Undoes jarvis-gaming-prepare from the state it recorded. Idempotent: safe to run any number of
+# times, with or without state. Runs as root:
+#   - ExecStopPost=+ of jarvis-gaming.service (Steam closed on the TV, `systemctl stop`, crash or
+#     failed start);
+#   - with --boot from jarvis-gaming-recover.service after a power cut mid-session (kernel tunables
+#     were already reset by the reboot, so only containers are restored).
+set -uo pipefail
+umask 077
+
+readonly STATE_DIR={{ gaming_state_dir | quote }}
+readonly OLLAMA_URL={{ gaming_ollama_url | quote }}
+readonly DOCKER=/usr/bin/docker
+readonly RETURN_VT={{ gaming_return_vt | int }}
+readonly WARM_MODEL={{ gaming_warm_ollama_model | quote }}
+readonly WARM_TIMEOUT={{ gaming_warm_ollama_timeout | int }}
+
+BOOT=no
+[ "${1:-}" = "--boot" ] && BOOT=yes
+status=0
+
+log() { printf 'jarvis-gaming-restore: %s\n' "$*"; }
+
+[ -d "$STATE_DIR" ] || exit 0
+# Anything recorded means a session (or a crashed one) is being undone; otherwise this is a no-op run.
+had_session=no
+[ -n "$(ls -A "$STATE_DIR" 2>/dev/null)" ] && had_session=yes
+# 1) Kernel/GPU tunables (skipped after a reboot: they are back to their boot values already).
+if [ -f "${STATE_DIR}/cpu-governor" ]; then
+  if [ "$BOOT" = "no" ]; then
+    previous="$(head -n 1 "${STATE_DIR}/cpu-governor")"
+    for gov in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do
+      printf '%s\n' "$previous" > "$gov" 2>/dev/null || log "could not restore ${gov}"
+    done
+    log "CPU governor restored: ${previous}"
+  fi
+  rm -f "${STATE_DIR}/cpu-governor"
+fi
+
+if [ -f "${STATE_DIR}/vm-swappiness" ]; then
+  if [ "$BOOT" = "no" ]; then
+    previous="$(head -n 1 "${STATE_DIR}/vm-swappiness")"
+    case "$previous" in
+      ''|*[!0-9]*) log "ignoring invalid saved vm.swappiness" ;;
+      *) sysctl -q -w "vm.swappiness=${previous}" || log "could not restore vm.swappiness" ;;
+    esac
+  fi
+  rm -f "${STATE_DIR}/vm-swappiness"
+fi
+
+if [ -f "${STATE_DIR}/nvidia-persistence" ]; then
+  if [ "$BOOT" = "no" ] && command -v nvidia-smi >/dev/null 2>&1; then
+    nvidia-smi -pm 0 >/dev/null 2>&1 || log "could not restore NVIDIA persistence mode"
+  fi
+  rm -f "${STATE_DIR}/nvidia-persistence"
+fi
+
+# 2) Restart exactly the containers that prepare stopped. Failed ones stay recorded for a retry.
+if [ -f "${STATE_DIR}/stopped-containers" ]; then
+  failed=()
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    if ! [[ "$name" =~ ^jarvis-[a-z0-9-]+$ ]]; then
+      log "ignoring unexpected state entry"
+      continue
+    fi
+    if ! "$DOCKER" inspect --type container "$name" >/dev/null 2>&1; then
+      if "$DOCKER" info >/dev/null 2>&1; then
+        log "container ${name} no longer exists; dropped"
+      else
+        failed+=("$name")
+      fi
+      continue
+    fi
+    if "$DOCKER" start "$name" >/dev/null; then
+      log "started ${name}"
+    else
+      failed+=("$name")
+    fi
+  done < "${STATE_DIR}/stopped-containers"
+
+  if [ -n "${failed[*]-}" ]; then
+    printf '%s\n' "${failed[@]}" > "${STATE_DIR}/stopped-containers.tmp" \
+      && mv -f "${STATE_DIR}/stopped-containers.tmp" "${STATE_DIR}/stopped-containers"
+    log "could not start: ${failed[*]} (kept for the next restore)"
+    status=1
+  else
+    rm -f "${STATE_DIR}/stopped-containers"
+  fi
+fi
+
+rm -f "${STATE_DIR}/active"
+
+if [ "$BOOT" = "no" ]; then
+  # 3) Optional: preload the default Ollama model so the first question after gaming is fast.
+  if [ -n "$WARM_MODEL" ] && [ "$had_session" = "yes" ]; then
+    deadline=$((SECONDS + WARM_TIMEOUT))
+    until curl -fsS --max-time 3 "${OLLAMA_URL}/api/version" >/dev/null 2>&1; do
+      if [ "$SECONDS" -ge "$deadline" ]; then break; fi
+      sleep 2
+    done
+    remaining=$((deadline - SECONDS))
+    [ "$remaining" -ge 5 ] || remaining=5
+    if jq -nc --arg model "$WARM_MODEL" '{model: $model}' \
+      | curl -fsS --max-time "$remaining" -H 'content-type: application/json' --data-binary @- \
+        "${OLLAMA_URL}/api/generate" >/dev/null 2>&1; then
+      log "Ollama model ${WARM_MODEL} preloaded"
+    else
+      log "could not preload Ollama model ${WARM_MODEL} (it loads on first use)"
+    fi
+  fi
+
+  # 4) Give the HDMI output back to the text console.
+  chvt "$RETURN_VT" 2>/dev/null || true
+fi
+
+exit "$status"

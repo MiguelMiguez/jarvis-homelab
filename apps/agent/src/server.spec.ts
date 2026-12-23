@@ -70,12 +70,34 @@ describe('jarvis-agent static catalog and Unix socket server', () => {
 
   it('systemctl actions only target the units allowed by the polkit rule', () => {
     const polkitUnits = new Set(['jarvis-backup.service', 'jarvis-backup-check.service', 'jarvis-gaming.service']);
+    // start/stop go through polkit (agent_polkit_verbs); is-active is a read-only property query.
+    const allowedVerbs = ['start', 'stop', 'is-active'];
     const systemctl = [...ACTION_CATALOG.values()].filter((s) => s.command.endsWith('/systemctl'));
     expect(systemctl.length).toBeGreaterThan(0);
     for (const spec of systemctl) {
-      expect(['start', 'stop']).toContain(spec.args[0]);
+      expect(allowedVerbs).toContain(spec.args[0]);
       expect(polkitUnits.has(spec.args[spec.args.length - 1] ?? '')).toBe(true);
     }
+  });
+
+  it('only read-only queries may tolerate non-zero exit codes', () => {
+    for (const spec of ACTION_CATALOG.values()) {
+      if (!spec.okExitCodes) continue;
+      expect(spec.command).toBe('/usr/bin/systemctl');
+      expect(spec.args[0]).toBe('is-active');
+      expect(spec.okExitCodes).toContain(0);
+    }
+  });
+
+  it('gaming:status reads the unit state without polkit and treats "inactive" (exit 3) as an answer', () => {
+    expect(ACTION_CATALOG.get('gaming:status')).toMatchObject({
+      command: '/usr/bin/systemctl',
+      args: ['is-active', 'jarvis-gaming.service'],
+      okExitCodes: [0, 3],
+    });
+    // start/stop never wait for the root helpers (prepare/restore can outlast the agent timeout).
+    expect(ACTION_CATALOG.get('gaming:start')?.args).toEqual(['start', '--no-block', 'jarvis-gaming.service']);
+    expect(ACTION_CATALOG.get('gaming:stop')?.args).toEqual(['stop', '--no-block', 'jarvis-gaming.service']);
   });
 
   // Unix domain sockets on a filesystem path are not available on Windows.

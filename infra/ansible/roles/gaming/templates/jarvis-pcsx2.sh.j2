@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Managed by Ansible (role gaming). ADR-0017.
+# PCSX2 entry for Steam Big Picture: add this file once with "Add a Non-Steam Game"
+# (infra/ansible/docs/procedures/gaming.md). Extra arguments (e.g. a game path) are passed through.
+set -euo pipefail
+exec /usr/bin/flatpak run {{ gaming_pcsx2_app_id }} -bigpicture -fullscreen "$@"

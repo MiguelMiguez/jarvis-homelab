@@ -1,0 +1,5 @@
+# Managed by Ansible (role gaming). ADR-0017.
+# hid_playstation: DualSense (PS5) driver. uinput: virtual devices for Steam Input and Sunshine.
+{% for module in gaming_kernel_modules %}
+{{ module }}
+{% endfor %}

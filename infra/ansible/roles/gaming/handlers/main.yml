@@ -1,0 +1,39 @@
+---
+# The role never reboots the host; kernel-level changes only print a reboot notice.
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Reload udev rules
+  ansible.builtin.command:
+    argv: [udevadm, control, --reload-rules]
+  changed_when: true
+  when: not ansible_check_mode
+  notify: Trigger udev
+
+- name: Trigger udev
+  ansible.builtin.command:
+    argv: [udevadm, trigger, --action=change, --subsystem-match=hidraw, --subsystem-match=misc]
+  changed_when: true
+  when: not ansible_check_mode
+
+- name: Restart bluetooth
+  ansible.builtin.systemd_service:
+    name: bluetooth.service
+    state: restarted
+  when: not ansible_check_mode
+
+- name: Rebuild initramfs
+  ansible.builtin.command:
+    argv: [update-initramfs, -u]
+  changed_when: true
+  when: not ansible_check_mode
+  notify: Notify manual reboot required for nvidia-drm
+
+- name: Notify manual reboot required for nvidia-drm
+  ansible.builtin.debug:
+    msg: >-
+      nvidia-drm KMS options changed (/etc/modprobe.d/jarvis-nvidia-drm.conf). Reboot manually in a
+      maintenance window (sudo systemctl reboot); then `cat /sys/module/nvidia_drm/parameters/modeset`
+      must print Y before starting Gaming Mode.

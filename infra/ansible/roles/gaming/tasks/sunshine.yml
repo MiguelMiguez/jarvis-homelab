@@ -1,0 +1,133 @@
+---
+# Sunshine runs ONLY inside the gaming session (started by jarvis-gaming-session, killed with it).
+# It is never a boot/user service, and its ports are only reachable from tailscale0 and the LAN.
+- name: Read UFW status (read-only)
+  ansible.builtin.command:
+    argv: [ufw, status]
+  register: gaming_ufw_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install and configure Sunshine
+  when: gaming_enable_sunshine | bool
+  block:
+    - name: Assert UFW is active before opening Sunshine ports (firewall role, base.yml)
+      ansible.builtin.assert:
+        that:
+          - gaming_ufw_status.rc == 0
+          - "'Status: active' in gaming_ufw_status.stdout"
+        fail_msg: >-
+          UFW is not active. Apply base.yml (role firewall) first: Sunshine is never installed on a
+          host without its deny-by-default firewall.
+        quiet: true
+
+    - name: Ensure the download directory exists
+      ansible.builtin.file:
+        path: "{{ gaming_sunshine_download_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download the pinned Sunshine .deb (SHA-256 verified) {{ gaming_sunshine_version }}
+      ansible.builtin.get_url:
+        url: "{{ gaming_sunshine_url }}"
+        dest: "{{ gaming_sunshine_download_dir }}/{{ gaming_sunshine_deb }}"
+        checksum: "sha256:{{ gaming_sunshine_sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # The postinst sets cap_sys_admin,cap_sys_nice+p on the binary (KMS capture) and installs its
+    # udev rules for uinput/uhid.
+    - name: Install Sunshine {{ gaming_sunshine_version }}
+      ansible.builtin.apt:
+        deb: "{{ gaming_sunshine_download_dir }}/{{ gaming_sunshine_deb }}"
+        state: present
+      when: not ansible_check_mode
+
+    - name: Read global enablement of the packaged Sunshine user unit (read-only)
+      ansible.builtin.command:
+        argv: [systemctl, --global, is-enabled, app-dev.lizardbyte.app.Sunshine.service]
+      register: gaming_sunshine_user_unit
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Keep the packaged Sunshine user unit disabled (Sunshine only lives inside Gaming Mode)
+      ansible.builtin.command:
+        argv: [systemctl, --global, disable, app-dev.lizardbyte.app.Sunshine.service]
+      changed_when: true
+      when:
+        - (gaming_sunshine_user_unit.stdout | default('') | trim) == 'enabled'
+        - not ansible_check_mode
+
+    - name: Ensure the Sunshine config directory exists (user-owned, parents included)
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ gaming_user }}"
+        group: "{{ gaming_user }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ gaming_user_home }}/.config", mode: "u+rwx" }
+        - { path: "{{ gaming_user_home }}/.config/sunshine", mode: "0700" }
+
+    - name: Install sunshine.conf (LAN-only web UI, NVENC, KMS capture, no UPnP)
+      ansible.builtin.template:
+        src: sunshine.conf.j2
+        dest: "{{ gaming_user_home }}/.config/sunshine/sunshine.conf"
+        owner: "{{ gaming_user }}"
+        group: "{{ gaming_user }}"
+        mode: "0600"
+
+# --- Firewall (UFW). Rules are added when enabled and removed when disabled. ------------------------
+- name: Manage Sunshine stream ports on the Tailscale interface (TCP)
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: "{{ gaming_sunshine_tailscale_interface }}"
+    proto: tcp
+    to_port: "{{ item | string }}"
+    comment: "jarvis-sunshine-ts-{{ item }}"
+    delete: "{{ not (gaming_enable_sunshine | bool) }}"
+  loop: "{{ gaming_sunshine_stream_tcp_ports + [gaming_sunshine_webui_port] }}"
+  when: gaming_ufw_status.rc == 0
+
+- name: Manage Sunshine stream ports on the Tailscale interface (UDP)
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: "{{ gaming_sunshine_tailscale_interface }}"
+    proto: udp
+    to_port: "{{ gaming_sunshine_stream_udp_ports }}"
+    comment: jarvis-sunshine-ts-udp
+    delete: "{{ not (gaming_enable_sunshine | bool) }}"
+  when: gaming_ufw_status.rc == 0
+
+# Web UI (pairing) is deliberately absent from the LAN rules.
+- name: Manage Sunshine stream ports from the LAN subnet (TCP)
+  community.general.ufw:
+    rule: allow
+    proto: tcp
+    from_ip: "{{ gaming_sunshine_lan_subnet }}"
+    to_port: "{{ item | string }}"
+    comment: "jarvis-sunshine-lan-{{ item }}"
+    delete: "{{ not (gaming_enable_sunshine | bool and gaming_sunshine_allow_lan | bool) }}"
+  loop: "{{ gaming_sunshine_stream_tcp_ports }}"
+  when:
+    - gaming_ufw_status.rc == 0
+    - gaming_sunshine_lan_subnet | length > 0
+
+- name: Manage Sunshine stream ports from the LAN subnet (UDP)
+  community.general.ufw:
+    rule: allow
+    proto: udp
+    from_ip: "{{ gaming_sunshine_lan_subnet }}"
+    to_port: "{{ gaming_sunshine_stream_udp_ports }}"
+    comment: jarvis-sunshine-lan-udp
+    delete: "{{ not (gaming_enable_sunshine | bool and gaming_sunshine_allow_lan | bool) }}"
+  when:
+    - gaming_ufw_status.rc == 0
+    - gaming_sunshine_lan_subnet | length > 0

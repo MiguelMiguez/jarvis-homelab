@@ -45,6 +45,8 @@ escucha en interfaces externas, y UFW decide qué interfaz puede llegar a cada p
 | ntfy | `127.0.0.1:8090` | `:8444` | ✔ | ✖ |
 | Jellyfin (futuro) | `127.0.0.1:8096` | `:8920` (TLS) / LAN `:8096` (HTTP) | ✔ | ✔ (excepción documentada) |
 | Frigate (futuro) | `127.0.0.1:8971` (UI autenticada) | a definir en Fase 10 | ✔ | ✖ |
+| Sunshine (opcional, solo durante Gaming Mode) | proceso del host, TCP 47984/47989/48010, UDP 47998–48000 | — (directo, no pasa por Caddy) | ✔ | ✔ (excepción documentada, solo streaming) |
+| Sunshine web UI (emparejamiento) | proceso del host, TCP 47990 | — | ✔ | ✖ |
 | Ollama | `127.0.0.1:11434` | — | ✖ | ✖ |
 | Wyoming STT / TTS | `127.0.0.1:10300` / `10200` | — | ✖ | ✖ |
 | PostgreSQL | red Docker interna | — | ✖ | ✖ |
@@ -53,6 +55,12 @@ escucha en interfaces externas, y UFW decide qué interfaz puede llegar a cada p
 Home Assistant usa `network_mode: host` porque el descubrimiento (mDNS/SSDP) lo requiere.
 Al estar en la red del host, **sí** queda sujeto a UFW (a diferencia de los puertos
 publicados por Docker, que lo evitan).
+
+Sunshine ([ADR-0017](../decisions/0017-gaming-mode-and-tv-output.md)) tampoco es un contenedor:
+es un proceso del host que solo existe mientras corre `jarvis-gaming.service`, escucha en todas
+las interfaces y depende de UFW para quedar limitado a `tailscale0` y la LAN. Tiene `upnp = disabled`
+(nunca pide al router abrir puertos) y su web UI acepta solo orígenes privados
+(`origin_web_ui_allowed = lan`).
 
 ### Por qué puertos y no subdominios
 Tailscale emite un certificado por máquina (`jarvis.<tailnet>.ts.net`), sin subdominios.
@@ -70,8 +78,14 @@ Política por defecto: `deny incoming`, `allow outgoing`.
 | Permitir | Subred LAN | 22 |
 | Permitir (Fase 6) | Subred LAN | UDP 5353 (mDNS), UDP 1900 (SSDP) — autodescubrimiento HA (Samsung Tizen, IoT) |
 | Permitir (futuro) | Subred LAN | 8096 (Jellyfin), 445 (Samba) |
+| Permitir (opcional, `gaming_enable_sunshine`) | `tailscale0` | TCP 47984, 47989, 47990 (web UI), 48010; UDP 47998–48000 — Sunshine/Moonlight (rol `gaming`, reglas `jarvis-sunshine-ts-*`) |
+| Permitir (opcional, `gaming_enable_sunshine` + `gaming_sunshine_allow_lan`) | Subred LAN | TCP 47984, 47989, 48010; UDP 47998–48000 — **sin** la web UI 47990 (reglas `jarvis-sunshine-lan-*`) |
 | Permitir | UDP 41641 entrante | Conexión directa WireGuard de Tailscale (opcional; sin él usa DERP) |
 | Denegar | Todo lo demás | — |
+
+Las reglas de Sunshine las crea el rol `gaming` (no el rol `firewall`) reutilizando
+`firewall_lan_subnet` y la interfaz `tailscale0`; exige que UFW ya esté activo y las **borra** si se
+deshabilita Sunshine. Nunca hay reglas desde "any" ni salida por el router.
 
 **Riesgo Docker + UFW:** Docker inserta reglas propias y los puertos publicados en
 `0.0.0.0` se saltean UFW. Mitigación: nunca publicar en `0.0.0.0` (regla en CLAUDE.md),
@@ -85,7 +99,7 @@ verificación con `ss -tlnp` tras cada despliegue y escaneo desde otro equipo de
 
 | Grupo | Acceso a `tag:homelab` |
 |---|---|
-| `owner` | 22, 443, 8443, 8444 (+ futuros) |
+| `owner` | 22, 443, 8443, 8444 (+ futuros; Sunshine 47984/47989/47990/48010 TCP y 47998–48000 UDP si se habilita) |
 | `family` | 443, 8443, 8920 (futuro) |
 | resto | nada |
 

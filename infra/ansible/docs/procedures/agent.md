@@ -15,16 +15,17 @@ Base: [ADR-0010](../../../../docs/decisions/0010-controlled-admin-operations.md)
 | `backup:run` | `systemctl start --no-block jarvis-backup.service` | regla polkit |
 | `backup:check` | `systemctl start --no-block jarvis-backup-check.service` | regla polkit |
 | `apt:list-upgrades` | `apt-get -s upgrade` (simulación) | ninguno |
-| `gaming:start` / `gaming:stop` | `systemctl start --no-block` / `stop jarvis-gaming.service` | regla polkit |
+| `gaming:start` / `gaming:stop` | `systemctl start --no-block` / `stop --no-block jarvis-gaming.service` | regla polkit |
+| `gaming:status` | `systemctl is-active jarvis-gaming.service` (solo lectura; exit `3` = "no activo" es una respuesta válida, `okExitCodes`) | ninguno (consulta de propiedades, sin polkit) |
 
 Contenedores reiniciables (`<id>`): `ollama`, `whisper`, `piper`, `searxng`, `homeassistant`, `ntfy`, `jellyfin`, `radarr`, `sonarr`, `prowlarr`, `qbittorrent`. **`api` no está** a propósito: reiniciarse a sí misma perdería el resultado de la aprobación y la auditoría. La lista del API (`RESTARTABLE_SERVICES` en `apps/api/src/tools/builtin/admin-tools.ts`) y la del agente deben ser idénticas; lo verifica un test del API.
 
-En el API, todas las tools `host.*` y `gaming.*` son **L2** (solo `admin`, aprobación humana) y **personales** (`personal = true`: nunca se ofrecen a LLMs cloud, ADR-0007).
+En el API, todas las tools `host.*` y `gaming.*` son **L2** (solo `admin`, aprobación humana) y **personales** (`personal = true`: nunca se ofrecen a LLMs cloud, ADR-0007). Única excepción: `gaming.status`, lectura **L0** (solo `admin`, personal). Lo que hace Gaming Mode en el host (detener contenedores, ajustar la CPU) lo hacen los helpers root de la propia unidad (`ExecStartPre=+` / `ExecStopPost=+`, rol `gaming`): el agente no gana permisos nuevos. Ver [gaming.md](./gaming.md).
 
 ## Requisitos
 
 - [docker](./docker.md) aplicado (el grupo `docker` debe existir) y [backup](./backup.md) si se quieren usar `backup:*`.
-- `playbooks/gaming.yml` solo si se quiere `gaming:*` (sin la unidad, `systemctl` falla y la tool devuelve el error).
+- `playbooks/gaming.yml` solo si se quiere `gaming:*` (sin la unidad, `systemctl` falla y la tool devuelve el error). Procedimiento: [gaming.md](./gaming.md).
 - **Checkout del repo en el servidor** en `agent_repo_dir` (por defecto `/opt/jarvis/repo`), con lo commiteado y **propiedad de `agent_build_user`** (por defecto `jarvis_admin_user`), que debe poder escribir `node_modules/` y `apps/agent/dist/`. Ningún playbook clona el repo; se copia igual que para construir la imagen del API:
 
   ```bash
@@ -65,7 +66,7 @@ En `--check` se omiten la descompresión de Node, el build y el arranque (depend
 
 ### Regla polkit
 
-Solo el usuario `jarvis-agent`, solo la acción `org.freedesktop.systemd1.manage-units`, solo `verb` `start`/`stop` y solo las unidades exactas `jarvis-backup.service`, `jarvis-backup-check.service` y `jarvis-gaming.service` (`action.lookup("unit")` / `action.lookup("verb")`). Todo lo demás cae en `NOT_HANDLED` → política por defecto (autenticación de admin, que el agente no tiene). `restart`, `enable`, `mask`, edición de unidades (`manage-unit-files`) y `daemon-reload` siguen prohibidos. Las listas viven en `agent_polkit_units` / `agent_polkit_verbs` y deben coincidir con el catálogo (test en `apps/agent/src/server.spec.ts`).
+Solo el usuario `jarvis-agent`, solo la acción `org.freedesktop.systemd1.manage-units`, solo `verb` `start`/`stop` y solo las unidades exactas `jarvis-backup.service`, `jarvis-backup-check.service` y `jarvis-gaming.service` (`action.lookup("unit")` / `action.lookup("verb")`). Todo lo demás cae en `NOT_HANDLED` → política por defecto (autenticación de admin, que el agente no tiene). `restart`, `enable`, `mask`, edición de unidades (`manage-unit-files`) y `daemon-reload` siguen prohibidos. `systemctl is-active` (`gaming:status`) solo lee propiedades por D-Bus y no pasa por polkit. Las listas viven en `agent_polkit_units` / `agent_polkit_verbs` y deben coincidir con el catálogo (test en `apps/agent/src/server.spec.ts`).
 
 ### Cómo llega la API al socket
 

@@ -68,4 +68,9 @@ Revisión de seguridad del agente obligatoria antes de habilitarlo.
   desde el contenedor; **la revisión de seguridad del agente sigue pendiente** (requisito de este
   ADR). Re-autenticación reciente (TOTP), rate limit específico de acciones y lockout no se
   revisaron en esta ola.
+- **Gaming Mode completo (2026-12-23, ADR-0017):** el catálogo suma `gaming:status`
+  (`systemctl is-active jarvis-gaming.service`, solo lectura, sin polkit; `okExitCodes: [0, 3]` permite
+  que "no activo" sea una respuesta y no un error, y solo se admite en consultas `is-active`, verificado
+  por test) y `gaming:stop` pasa a `--no-block`. El agente **no** gana permisos: detener/restaurar
+  contenedores y ajustar la CPU lo hacen helpers root de la propia unidad (`ExecStartPre=+`/`ExecStopPost=+`).
 - El **Estado** de este ADR sigue en *Propuesta*: aceptarlo es decisión del dueño tras la revisión.

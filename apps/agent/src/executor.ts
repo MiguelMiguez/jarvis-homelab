@@ -17,7 +17,8 @@ export type ActionRunner = (spec: ActionSpec, requestId: string) => Promise<Exec
 
 /**
  * Executes a catalog action via execFile with shell=false.
- * Output is capped to prevent memory spikes or log flooding.
+ * Output is capped to prevent memory spikes or log flooding. A non-zero exit listed in
+ * `spec.okExitCodes` counts as success (read-only queries); timeouts and signals never do.
  */
 export function runCatalogAction(spec: ActionSpec, requestId: string): Promise<ExecutionResult> {
   const started = performance.now();
@@ -39,13 +40,19 @@ export function runCatalogAction(spec: ActionSpec, requestId: string): Promise<E
             : error
               ? 1
               : 0;
+        const toleratedExit =
+          error !== null &&
+          !error.killed &&
+          typeof (error as { code?: unknown }).code === 'number' &&
+          (spec.okExitCodes ?? []).includes(exitCode);
+        const ok = !error || toleratedExit;
         resolve({
-          ok: !error,
+          ok,
           actionId: spec.id,
           requestId,
           exitCode,
           stdout: String(stdout ?? '').slice(0, MAX_OUTPUT_CHARS),
-          stderr: String(stderr ?? (error ? error.message : '')).slice(0, MAX_OUTPUT_CHARS),
+          stderr: String(stderr ?? (error && !ok ? error.message : '')).slice(0, MAX_OUTPUT_CHARS),
           durationMs,
         });
       },
