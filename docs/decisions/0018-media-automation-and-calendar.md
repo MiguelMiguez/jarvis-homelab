@@ -24,7 +24,8 @@ Se buscan dos capacidades automatizadas clave:
 - Rutas: descargas en curso en `/srv/fast/downloads` (SSD 120 GB); biblioteca final en
   `/srv/data/media/{movies,series}` (HDD 1 TB).
 - Flujo conversacional en `jarvis-api`:
-  1. Tool `media.request` (nivel L1) consulta/agrega el título en Radarr/Sonarr vía API.
+  1. Tool `media.request` (nivel L1; elevado a **L2 admin** por seguridad, ver *Estado de
+     implementación*) consulta/agrega el título en Radarr/Sonarr vía API.
   2. Webhook de Radarr/Sonarr al completar descarga → notifica por `ntfy` y, si el usuario
      lo pidió, dispara el servicio de Home Assistant para encender el TV **Samsung Tizen**
      y abrir Jellyfin (o iniciar reproducción).
@@ -50,3 +51,20 @@ Se buscan dos capacidades automatizadas clave:
 ## Consecuencias
 - Se agrega el módulo/adaptador `media` en `jarvis-api` en Fase 9.
 - `docs/architecture/network-architecture.md` incluye reglas LAN en UFW para el TV Samsung Tizen.
+
+## Estado de implementación
+- **Wave 3 (parte multimedia, 2026-12-23):** implementada en el repo y probada solo en desarrollo
+  (tests unitarios con servicios simulados): tools `media.search`, `media.request`, `media.status`,
+  `media.play_on_tv` (personales), webhook `POST /api/v1/webhooks/media` → aviso por `ntfy`,
+  servicios `radarr`, `sonarr`, `prowlarr` y `qbittorrent` (profile opcional `downloads`) en el stack
+  `media` y red compartida `jarvis-media` (`--internal`) entre la `api` y jellyfin/radarr/sonarr.
+- **Pendiente de verificación en el host:** tags de imagen, permisos `PUID/PGID` y directorios,
+  conectividad `api` ↔ *arr por `jarvis-media`, webhook real desde Radarr/Sonarr y encendido del TV.
+- El **Estado** de este ADR sigue en *Propuesta*: aceptarlo es decisión del dueño tras la verificación.
+- La parte de Google Calendar (sección 1) no forma parte de Wave 3.
+- **Endurecimiento de seguridad (2026-12-23):** `media.request` se elevó de L1 a **L2, solo `admin`**
+  (aprobación humana + re-autenticación, como `home.run_script`), porque dispara descargas en el host.
+  El webhook se autentica con un guard antes de validar el cuerpo (secreto de ≥ 32 caracteres
+  comparado por digest SHA-256, límite de 30 pedidos/min por IP, auditoría `media.webhook`) y Caddy
+  no lo expone (`404` en `/api/v1/webhooks/*`). El stack `media` separa la salida a Internet en dos
+  bridges: `jellyfin` (solo Jellyfin) y `arr` (radarr, sonarr, prowlarr, qbittorrent).

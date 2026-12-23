@@ -1,6 +1,8 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { AppConfigService } from '../config/app-config.service.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { isGamingModePausedWarning } from '../gaming/gaming-mode.constants.js';
+import { GamingModeStateService } from '../gaming/gaming-mode.state.js';
 import { HomeAssistantClient } from '../integrations/home-assistant/ha.client.js';
 import { NtfyClient } from '../integrations/notify/ntfy.client.js';
 import { DEFAULT_TIMEZONE } from '../profile/profile.service.js';
@@ -45,6 +47,7 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
     private readonly systemStatus: SystemStatusService,
     private readonly ntfy: NtfyClient,
     private readonly ha: HomeAssistantClient,
+    private readonly gaming: GamingModeStateService,
   ) {}
 
   onModuleInit(): void {
@@ -128,8 +131,8 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
   async checkHomelabHealth(): Promise<string[]> {
     if (!this.ntfy.configured) return [];
 
-    const status = await this.systemStatus.statusFor('admin');
-    const currentKeys = new Set(status.warnings);
+    const warnings = await this.currentWarnings();
+    const currentKeys = new Set(warnings);
 
     // Clear resolved warnings so future recurrences notify again.
     for (const key of this.activeWarningKeys) {
@@ -137,7 +140,7 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
     }
 
     const newlyFired: string[] = [];
-    for (const warning of status.warnings) {
+    for (const warning of warnings) {
       if (this.activeWarningKeys.has(warning)) continue;
       this.activeWarningKeys.add(warning);
       newlyFired.push(warning);
@@ -187,13 +190,13 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
       return false;
     }
 
-    const [reminders, status] = await Promise.all([
+    const [reminders, warnings] = await Promise.all([
       this.prisma.reminder.findMany({
         where: { status: 'pending', user: NOTIFIABLE_USER },
         orderBy: [{ dueAt: 'asc' }, { id: 'asc' }],
         take: 10,
       }),
-      this.systemStatus.statusFor('admin'),
+      this.currentWarnings(),
     ]);
 
     const sections: string[] = [];
@@ -223,8 +226,8 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    if (status.warnings.length > 0) {
-      sections.push(`Alertas del servidor (${status.warnings.length}):\n${status.warnings.map((w) => `• ${w}`).join('\n')}`);
+    if (warnings.length > 0) {
+      sections.push(`Alertas del servidor (${warnings.length}):\n${warnings.map((w) => `• ${w}`).join('\n')}`);
     } else {
       sections.push('Servidor: todo saludable.');
     }
@@ -237,5 +240,16 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
     });
     if (ok) this.lastBriefingDate = dateKey;
     return ok;
+  }
+
+  /**
+   * Homelab warnings, minus the "exited" containers that Gaming Mode stops on purpose while it is
+   * active (ADR-0017): they are restarted when the session ends, so alerting about them is noise.
+   */
+  private async currentWarnings(): Promise<string[]> {
+    const status = await this.systemStatus.statusFor('admin');
+    if (!status.warnings.some(isGamingModePausedWarning)) return status.warnings;
+    if (!(await this.gaming.isActive())) return status.warnings;
+    return status.warnings.filter((w) => !isGamingModePausedWarning(w));
   }
 }

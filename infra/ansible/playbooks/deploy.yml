@@ -14,7 +14,10 @@
     # Only these services may use the host network (Home Assistant discovery).
     deploy_host_network_allowlist: [homeassistant]
     # Internal networks shared across stacks; declared "external" in the compose files.
-    deploy_shared_networks: [jarvis-ai, jarvis-notify]
+    deploy_shared_networks: [jarvis-ai, jarvis-notify, jarvis-media]
+    # jarvis-agent group (roles/agent). The api container joins it (group_add: JARVIS_AGENT_GID)
+    # to use the agent Unix socket; its gid is rendered into the core .env automatically.
+    deploy_agent_group: jarvis-agent
 
   roles:
     - role: directories
@@ -49,6 +52,57 @@
       when:
         - item.rc is defined
         - item.rc != 0
+
+    # A pre-existing network created without --internal would silently give the api (and every
+    # other member) direct egress: fail instead of deploying on top of it.
+    - name: Read the Internal flag of shared Docker networks (read-only)
+      ansible.builtin.command: docker network inspect -f '{{ "{{" }}.Internal{{ "}}" }}' {{ item }}
+      register: deploy_network_internal
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      loop: "{{ deploy_shared_networks }}"
+      when: deploy_stacks | default([]) | length > 0
+
+    - name: Assert shared Docker networks are internal
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+          - item.stdout | trim == 'true'
+        fail_msg: >-
+          Shared network "{{ item.item }}" is missing or not internal (Internal={{ item.stdout | default('') | trim }}).
+          Recreate it with "docker network rm {{ item.item }}" and "docker network create --internal {{ item.item }}"
+          after stopping the stacks that use it.
+        quiet: true
+      loop: "{{ deploy_network_internal.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item | default('') }}"
+      when:
+        - item.rc is defined
+        # In check mode a missing network is not created yet; the real run creates it with --internal.
+        - not (ansible_check_mode and item.rc != 0)
+
+    # Created here too (idempotent, same definition as roles/agent) so core can be deployed before
+    # the agent: the gid is stable and the api simply finds no socket until agent.yml runs.
+    - name: Ensure the jarvis-agent system group exists
+      ansible.builtin.group:
+        name: "{{ deploy_agent_group }}"
+        system: true
+        state: present
+      when: "'core' in deploy_stacks | default([])"
+
+    - name: Read the jarvis-agent group id (read-only)
+      ansible.builtin.getent:
+        database: group
+        key: "{{ deploy_agent_group }}"
+        fail_key: false
+      check_mode: false
+      when: "'core' in deploy_stacks | default([])"
+
+    - name: Remember the jarvis-agent group id for the core .env (JARVIS_AGENT_GID)
+      ansible.builtin.set_fact:
+        deploy_agent_gid: "{{ (ansible_facts['getent_group'][deploy_agent_group] | default([None, ''], true))[1] | default('', true) }}"
+      when: "'core' in deploy_stacks | default([])"
 
     - name: Copy and check stacks
       ansible.builtin.include_tasks: tasks/copy_stack.yml

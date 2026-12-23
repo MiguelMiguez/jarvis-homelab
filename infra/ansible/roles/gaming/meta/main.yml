@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: jarvis-homelab
+  description: On-demand headless Gaming Mode (Gamescope + Steam + PCSX2 + DualSense + optional Sunshine).
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - all
+dependencies: []

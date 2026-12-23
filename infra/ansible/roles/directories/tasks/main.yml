@@ -1,14 +1,16 @@
 ---
-- name: Ensure JARVIS root directories exist
+- name: Ensure JARVIS root directories exist (root-owned)
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ item.path }}"
     state: directory
     owner: "{{ directories_owner }}"
     group: "{{ directories_owner }}"
-    mode: "0750"
+    mode: "{{ item.mode }}"
   loop:
-    - "{{ directories_jarvis_root }}"
-    - "{{ directories_jarvis_root }}/compose"
+    - { path: "{{ directories_jarvis_root }}", mode: "{{ directories_jarvis_root_mode }}" }
+    - { path: "{{ directories_jarvis_root }}/compose", mode: "{{ directories_jarvis_compose_mode }}" }
+  loop_control:
+    label: "{{ item.path }}"
 
 - name: Check whether appdata is a mount point (read-only)
   ansible.builtin.command: mountpoint -q {{ directories_appdata_root }}

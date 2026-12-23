@@ -1,0 +1,325 @@
+---
+# Role agent: jarvis-agent (ADR-0010). The agent is built on the Ansible controller (never on the
+# server), copied root-owned and verified against a sha256 manifest, and runs as a dedicated system
+# user without the docker group (ADR-0010 security review: H1, M1, L1/L2).
+
+# --- Variables -----------------------------------------------------------------------------------
+- name: Assert agent variables are safe
+  ansible.builtin.assert:
+    that:
+      - agent_restartable_containers | length > 0
+      - agent_restartable_containers | map(attribute='id') | select('match', '^[a-z0-9]+$') | list | length
+        == agent_restartable_containers | length
+      - agent_restartable_containers | map(attribute='id') | unique | list | length == agent_restartable_containers | length
+      - agent_restartable_containers | map(attribute='container') | select('match', '^jarvis-[a-z0-9]+-[a-z0-9-]+-[0-9]+$') | list | length
+        == agent_restartable_containers | length
+      - agent_restartable_containers | map(attribute='container') | select('match', '^jarvis-core-') | list | length == 0
+      - "'api' not in (agent_restartable_containers | map(attribute='id') | list)"
+      - "'docker' not in agent_supplementary_groups"
+      - agent_polkit_unit_verbs.keys() | select('match', '^jarvis-[a-z0-9-]+\\.service$') | list | length == agent_polkit_unit_verbs | length
+      - agent_restart_stop_timeout | int >= 1 and agent_restart_stop_timeout | int <= 45
+    fail_msg: >-
+      Invalid agent variables (roles/agent/defaults/main.yml): restartable ids must be [a-z0-9]+ and
+      unique, containers jarvis-<stack>-<svc>-N outside the core stack (never the api), no docker group,
+      polkit units jarvis-*.service only, and the docker stop timeout must fit the 60 s unit timeout.
+    quiet: true
+
+# --- Identity --------------------------------------------------------------------------------
+- name: Create jarvis-agent system group
+  ansible.builtin.group:
+    name: "{{ agent_group }}"
+    system: true
+    state: present
+
+# append: false also removes the docker membership granted by earlier versions of this role.
+- name: Create jarvis-agent system user (exact supplementary groups, never docker)
+  ansible.builtin.user:
+    name: "{{ agent_user }}"
+    group: "{{ agent_group }}"
+    groups: "{{ agent_supplementary_groups }}"
+    append: false
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    state: present
+
+- name: Read local groups (read-only)
+  ansible.builtin.getent:
+    database: group
+  check_mode: false
+
+- name: Assert jarvis-agent is not in the docker group
+  ansible.builtin.assert:
+    that:
+      - agent_user not in ((ansible_facts['getent_group']['docker'] | default(['', '', '']))[2] | default('', true) | split(','))
+    fail_msg: "{{ agent_user }} is still a member of docker (root-equivalent). Remove it: gpasswd -d {{ agent_user }} docker"
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Expose the jarvis-agent group id
+  ansible.builtin.set_fact:
+    agent_gid: "{{ (ansible_facts['getent_group'][agent_group] | default([None, ''], true))[1] }}"
+
+- name: Report the jarvis-agent group id
+  ansible.builtin.debug:
+    msg: >-
+      JARVIS_AGENT_GID={{ agent_gid | default('', true) }} (group {{ agent_group }}). deploy.yml renders it into
+      /opt/jarvis/compose/core/.env; re-run deploy.yml and recreate the api container after the first run.
+
+# --- Runtime directory and polkit -------------------------------------------------------------
+- name: Install tmpfiles.d entry for the runtime directory
+  ansible.builtin.template:
+    src: jarvis-agent.tmpfiles.conf.j2
+    dest: /etc/tmpfiles.d/jarvis-agent.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Create jarvis-agent runtime directory
+
+- name: Install polkitd
+  ansible.builtin.apt:
+    name: polkitd
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# polkitd watches rules.d and reloads on change: no restart needed.
+- name: Install polkit rule (exact unit -> verbs of the catalog, user jarvis-agent only)
+  ansible.builtin.template:
+    src: 50-jarvis-agent.rules.j2
+    dest: /etc/polkit-1/rules.d/50-jarvis-agent.rules
+    owner: root
+    group: root
+    mode: "0644"
+
+# --- Container restart helper (root, hardened oneshot template unit) --------------------------
+- name: Ensure /usr/local/libexec exists
+  ansible.builtin.file:
+    path: /usr/local/libexec
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the container restart helper (allowlist from agent_restartable_containers)
+  ansible.builtin.template:
+    src: jarvis-restart-container.sh.j2
+    dest: "{{ agent_restart_helper }}"
+    owner: root
+    group: root
+    mode: "0755"
+    validate: bash -n %s
+
+- name: Install the jarvis-restart@.service template unit
+  ansible.builtin.template:
+    src: jarvis-restart@.service.j2
+    dest: /etc/systemd/system/jarvis-restart@.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+# --- Node.js runtime (official tarball, pinned + SHA-256) -------------------------------------
+- name: Install xz-utils (Node.js tarball is .tar.xz)
+  ansible.builtin.apt:
+    name: xz-utils
+    state: present
+
+- name: Ensure Node.js download and install directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ agent_node_download_dir }}"
+    - "{{ agent_node_root }}"
+
+- name: Download Node.js {{ agent_node_version }}
+  ansible.builtin.get_url:
+    url: "https://nodejs.org/dist/v{{ agent_node_version }}/node-v{{ agent_node_version }}-linux-{{ agent_node_arch }}.tar.xz"
+    dest: "{{ agent_node_download_dir }}/node-v{{ agent_node_version }}-linux-{{ agent_node_arch }}.tar.xz"
+    checksum: "sha256:{{ agent_node_sha256[agent_node_arch] }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Unpack Node.js {{ agent_node_version }}
+  ansible.builtin.unarchive:
+    src: "{{ agent_node_download_dir }}/node-v{{ agent_node_version }}-linux-{{ agent_node_arch }}.tar.xz"
+    dest: "{{ agent_node_root }}"
+    remote_src: true
+    owner: root
+    group: root
+    creates: "{{ agent_node_bin }}"
+  when: not ansible_check_mode
+
+- name: Read Node.js version
+  ansible.builtin.command:
+    argv: ["{{ agent_node_bin }}", --version]
+  register: agent_node_version_out
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Assert Node.js >= 24
+  ansible.builtin.assert:
+    that:
+      - agent_node_version_out.stdout | trim | regex_replace('^v', '') is version('24.0.0', '>=')
+    fail_msg: "{{ agent_node_bin }} reports {{ agent_node_version_out.stdout | default('?') }}; jarvis-agent needs Node.js >= 24."
+    quiet: true
+  when: not ansible_check_mode
+
+# --- Build on the controller (or use a prebuilt dist), install root-owned, verify -------------
+# Whoever owns a parent directory can swap root-owned children: /opt/jarvis must be root-owned and
+# not group/world-writable (role directories, deploy.yml) before the agent code is installed there.
+- name: Read the parent of the agent install directory
+  ansible.builtin.stat:
+    path: "{{ agent_install_dir | dirname }}"
+  register: agent_install_parent
+
+- name: Assert the parent of the agent install directory is root-owned and not writable by others
+  ansible.builtin.assert:
+    that:
+      - agent_install_parent.stat.exists
+      - agent_install_parent.stat.pw_name == 'root'
+      - not agent_install_parent.stat.wgrp
+      - not agent_install_parent.stat.woth
+    fail_msg: >-
+      {{ agent_install_dir | dirname }} must exist, be owned by root and not be group/world-writable
+      (owner {{ agent_install_parent.stat.pw_name | default('missing') }}). Run deploy.yml (role directories) first.
+    quiet: true
+  when: not ansible_check_mode or agent_install_parent.stat.exists
+
+- name: Build, install and verify the agent
+  block:
+    - name: Build the agent on the Ansible controller
+      ansible.builtin.import_tasks: build.yml
+
+    - name: Ensure agent install directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ agent_install_dir }}"
+        - "{{ agent_install_dir }}/dist"
+
+    - name: Install compiled agent (dist/, root-owned 0644)
+      ansible.builtin.copy:
+        src: "{{ agent_dist_src }}/"
+        dest: "{{ agent_install_dir }}/dist/"
+        owner: root
+        group: root
+        mode: "0644"
+        directory_mode: "0755"
+      notify: Restart jarvis-agent
+
+    # package.json carries "type": "module", required to run dist/*.js as ESM.
+    - name: Install agent package.json
+      ansible.builtin.copy:
+        src: "{{ agent_package_json_src }}"
+        dest: "{{ agent_install_dir }}/package.json"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart jarvis-agent
+
+    - name: List installed dist/ files
+      ansible.builtin.find:
+        paths: "{{ agent_install_dir }}/dist"
+        recurse: true
+        file_type: file
+        hidden: true
+      register: agent_installed_files
+
+    # Stale files from an older build would still be importable: remove anything not in the manifest.
+    - name: Remove installed files that are not part of this build
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: >-
+        {{ agent_installed_files.files | map(attribute='path') | sort
+           | reject('in', agent_manifest.keys() | map('regex_replace', '^', agent_install_dir ~ '/dist/') | list)
+           | list }}
+      notify: Restart jarvis-agent
+
+    - name: Read sha256 of the installed files
+      ansible.builtin.stat:
+        path: "{{ agent_install_dir }}/dist/{{ item }}"
+        checksum_algorithm: sha256
+        get_checksum: true
+      loop: "{{ agent_manifest.keys() | sort }}"
+      register: agent_installed_sha256
+      when: not ansible_check_mode
+
+    - name: Assert the installed agent matches the controller build (sha256 manifest, root-owned)
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.checksum == agent_manifest[item.item]
+          - item.stat.pw_name == 'root'
+          - not item.stat.woth
+          - not item.stat.wgrp
+        fail_msg: "{{ agent_install_dir }}/dist/{{ item.item }} does not match the controller build or is not root-owned 0644."
+        quiet: true
+      loop: "{{ agent_installed_sha256.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: not ansible_check_mode
+
+    - name: Write the sha256 manifest (verify later with sha256sum -c)
+      ansible.builtin.copy:
+        content: |
+          {% for path, sha in agent_manifest | dictsort %}
+          {{ sha }}  {{ path }}
+          {% endfor %}
+        dest: "{{ agent_manifest_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Record which build is installed
+      ansible.builtin.copy:
+        content: "{{ agent_build_ref }}\n"
+        dest: "{{ agent_install_dir }}/build-ref"
+        owner: root
+        group: root
+        mode: "0644"
+
+  always:
+    - name: Remove the controller build directory
+      ansible.builtin.file:
+        path: "{{ agent_build_tmp.path }}"
+        state: absent
+      delegate_to: localhost
+      run_once: true
+      become: false
+      check_mode: false
+      changed_when: false
+      when: agent_build_tmp.path is defined
+
+# --- Service ------------------------------------------------------------------------------------
+- name: Install jarvis-agent systemd unit
+  ansible.builtin.template:
+    src: jarvis-agent.service.j2
+    dest: /etc/systemd/system/jarvis-agent.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart jarvis-agent
+
+- name: Flush handlers (daemon-reload before enabling)
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure jarvis-agent is enabled and running
+  ansible.builtin.systemd:
+    name: jarvis-agent.service
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode

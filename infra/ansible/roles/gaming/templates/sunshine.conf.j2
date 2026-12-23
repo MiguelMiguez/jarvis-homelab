@@ -1,0 +1,15 @@
+# Managed by Ansible (role gaming). ADR-0017. Changes made from the web UI are overwritten on the
+# next gaming.yml run: change the role variables instead.
+# Started only inside jarvis-gaming.service; reachable only from tailscale0 and the LAN (UFW).
+sunshine_name = {{ gaming_sunshine_name }}
+port = {{ gaming_sunshine_port }}
+# Web UI: loopback and private (LAN) origins only. UFW opens it to nobody by default (SSH tunnel to
+# 127.0.0.1:{{ gaming_sunshine_webui_port }}) or only to gaming_sunshine_admin_ips on tailscale0. Credentials
+# are provisioned from Ansible Vault (sunshine --creds).
+origin_web_ui_allowed = lan
+# Never ask the router to open ports.
+upnp = disabled
+address_family = ipv4
+# RTX 2060 hardware encoder; KMS capture of the gamescope output (binary has cap_sys_admin).
+encoder = nvenc
+capture = kms

@@ -8,9 +8,12 @@
       - ansible_user is defined
       - ansible_user in ssh_allow_users
       - ansible_user != 'root'
+      - ansible_user not in ssh_deny_users
+      - ssh_allow_users | intersect(ssh_deny_users) | length == 0
     fail_msg: >-
       Refusing to change sshd: port must stay 22, ansible_user must be defined in the inventory,
-      must not be root and must be listed in ssh_allow_users (current: {{ ssh_allow_users }}).
+      must not be root, must be listed in ssh_allow_users (current: {{ ssh_allow_users }}) and no
+      allowed user may be in ssh_deny_users (current: {{ ssh_deny_users }}).
     quiet: true
 
 - name: Install OpenSSH server

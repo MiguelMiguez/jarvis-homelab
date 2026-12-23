@@ -1,0 +1,17 @@
+# Managed by Ansible (role gaming). ADR-0017.
+# Boot-time recovery: if the host lost power (or crashed) during Gaming Mode, ExecStopPost never ran
+# and the stopped containers (restart: unless-stopped) would stay down forever. The state lives on
+# disk ({{ gaming_state_dir }}), so this unit restarts exactly the recorded containers.
+[Unit]
+Description=JARVIS Gaming Mode recovery (restore services of an interrupted session)
+After=docker.service
+Wants=docker.service
+ConditionDirectoryNotEmpty={{ gaming_state_dir }}
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/jarvis-gaming-restore --boot
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

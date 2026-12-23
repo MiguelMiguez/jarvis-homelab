@@ -1,0 +1,128 @@
+---
+# --- Gaming user ---------------------------------------------------------------------------------
+# Created with its exact groups in user.yml (no "input": device access comes from uaccess ACLs).
+
+# Linger starts user@<uid>.service at boot, so the user's PipeWire/WirePlumber (socket-activated user
+# units) and session D-Bus already exist when the kiosk session opens and survive between sessions.
+- name: Enable linger for the gaming user
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, "{{ gaming_user }}"]
+    creates: "/var/lib/systemd/linger/{{ gaming_user }}"
+
+- name: Read global enablement of the PipeWire user units (read-only)
+  ansible.builtin.command:
+    argv: [systemctl, --global, is-enabled, pipewire.socket, pipewire-pulse.socket, wireplumber.service]
+  register: gaming_pipewire_units
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# pipewire-pulse gives Steam (PulseAudio client) audio; WirePlumber picks the HDMI profile.
+- name: Enable the PipeWire user units for every user
+  ansible.builtin.command:
+    argv: [systemctl, --global, enable, pipewire.socket, pipewire-pulse.socket, wireplumber.service]
+  changed_when: true
+  when:
+    - gaming_pipewire_units.stdout_lines | default([]) | reject('equalto', 'enabled') | list | length > 0
+    - not ansible_check_mode
+
+# --- Data directories (never on an unverified disk, ADR-0004) ---------------------------------------
+- name: Verify /srv/data mountpoint and sentinel before creating game directories
+  ansible.builtin.shell: |
+    set -euo pipefail
+    mountpoint -q "{{ gaming_data_mount }}"
+    test -f "{{ gaming_data_mount }}/.jarvis-disk-id"
+  args:
+    executable: /bin/bash
+  changed_when: false
+  register: gaming_data_ready
+  failed_when: false
+  check_mode: false
+
+- name: Create game, ROM and PS2 BIOS directories on /srv/data (non-destructive)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ gaming_user }}"
+    group: "{{ gaming_user }}"
+    mode: "0755"
+  loop:
+    - "{{ gaming_games_dir }}"
+    - "{{ gaming_roms_dir }}"
+    - "{{ gaming_ps2_roms_dir }}"
+    - "{{ gaming_ps2_bios_dir }}"
+  when: gaming_data_ready.rc == 0
+
+- name: Report skipped game directories
+  ansible.builtin.debug:
+    msg: >-
+      {{ gaming_data_mount }} is not mounted or has no sentinel: game/ROM directories were not created.
+  when: gaming_data_ready.rc != 0
+
+# --- Root helpers and launcher ------------------------------------------------------------------
+- name: Ensure the Gaming Mode state directory exists (root only)
+  ansible.builtin.file:
+    path: "{{ gaming_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install Gaming Mode helpers
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - { src: jarvis-gaming-prepare.sh.j2, dest: /usr/local/libexec/jarvis-gaming-prepare }
+    - { src: jarvis-gaming-restore.sh.j2, dest: /usr/local/libexec/jarvis-gaming-restore }
+    - { src: jarvis-gaming-session.sh.j2, dest: /usr/local/libexec/jarvis-gaming-session }
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Remove the pre-ADR-0017-complete launcher
+  ansible.builtin.file:
+    path: /usr/local/libexec/jarvis-gaming-start
+    state: absent
+
+# --- polkit: the kiosk account may not power off/suspend the host or mount disks (L3) -------------
+# polkitd is also installed by the agent role; rules.d is reloaded automatically on change.
+- name: Install polkit rule denying login1/udisks2 actions to the gaming user
+  ansible.builtin.template:
+    src: 49-jarvis-gaming.rules.j2
+    dest: /etc/polkit-1/rules.d/49-jarvis-gaming.rules
+    owner: root
+    group: root
+    mode: "0644"
+
+# --- systemd units ------------------------------------------------------------------------------
+- name: Install jarvis-gaming.service and the boot-time recovery unit
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - jarvis-gaming.service
+    - jarvis-gaming-recover.service
+  notify: Reload systemd
+
+- name: Flush systemd reload before touching the units
+  ansible.builtin.meta: flush_handlers
+
+# Never enabled at boot: the server stays headless 24/7 and enters Gaming Mode only on demand.
+- name: Ensure jarvis-gaming.service is NOT enabled at boot
+  ansible.builtin.systemd_service:
+    name: jarvis-gaming.service
+    enabled: false
+  when: not ansible_check_mode
+
+# Restores containers stopped by a session interrupted by a power cut or a crash (state on disk).
+- name: Enable the boot-time Gaming Mode recovery unit
+  ansible.builtin.systemd_service:
+    name: jarvis-gaming-recover.service
+    enabled: true
+  when: not ansible_check_mode

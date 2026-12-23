@@ -97,6 +97,7 @@ export class AppConfigService {
             maxConcurrency: get('CLOUD_MAX_CONCURRENCY'),
           }
         : null,
+      gamingCloudFallback: get('GAMING_CLOUD_FALLBACK'),
     };
   }
 
@@ -139,6 +140,41 @@ export class AppConfigService {
       morningBriefingHour: this.config.get('MORNING_BRIEFING_HOUR', { infer: true }),
     };
   }
+
+  get media(): {
+    radarr: { baseUrl: string; apiKey: string } | null;
+    sonarr: { baseUrl: string; apiKey: string } | null;
+    jellyfin: { baseUrl: string; apiKey: string } | null;
+    samsungTvEntityId: string;
+    webhookSecret: string | null;
+  } {
+    const rUrl = this.config.get('RADARR_BASE_URL', { infer: true });
+    const rKey = this.config.get('RADARR_API_KEY', { infer: true });
+    const sUrl = this.config.get('SONARR_BASE_URL', { infer: true });
+    const sKey = this.config.get('SONARR_API_KEY', { infer: true });
+    const jUrl = this.config.get('JELLYFIN_BASE_URL', { infer: true });
+    const jKey = this.config.get('JELLYFIN_API_KEY', { infer: true });
+    return {
+      radarr: rUrl && rKey ? { baseUrl: rUrl, apiKey: rKey } : null,
+      sonarr: sUrl && sKey ? { baseUrl: sUrl, apiKey: sKey } : null,
+      jellyfin: jUrl && jKey ? { baseUrl: jUrl, apiKey: jKey } : null,
+      samsungTvEntityId: this.config.get('SAMSUNG_TV_ENTITY_ID', { infer: true }),
+      webhookSecret: this.config.get('MEDIA_WEBHOOK_SECRET', { infer: true }) ?? null,
+    };
+  }
+
+  get hostAgentSocketPath(): string | null {
+    return this.config.get('HOST_AGENT_SOCKET_PATH', { infer: true }) ?? null;
+  }
+
+  get gamingTvHdmiSource(): string {
+    return this.config.get('GAMING_TV_HDMI_SOURCE', { infer: true });
+  }
+
+  /** TV input restored by gaming.stop; null = leave the TV untouched. */
+  get gamingTvRestoreSource(): string | null {
+    return this.config.get('GAMING_TV_RESTORE_SOURCE', { infer: true }) ?? null;
+  }
 }
 
 export interface StreamTimeouts {
@@ -166,6 +202,8 @@ export interface AiConfig {
   ollama: { baseUrl: string; defaultModel: string; maxConcurrency: number; numCtx: number };
   /** null when CLOUD_ENABLED=false: the cloud provider is not even registered. */
   cloud: CloudProviderConfig | null;
+  /** Gaming Mode active: reroute standard local requests to `cloud` instead of holding (ADR-0017). */
+  gamingCloudFallback: boolean;
 }
 
 export interface SessionConfig {

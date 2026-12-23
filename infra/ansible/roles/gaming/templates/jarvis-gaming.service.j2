@@ -1,0 +1,48 @@
+# Managed by Ansible (role gaming). ADR-0017.
+# On demand only (never enabled at boot): jarvis-agent runs `systemctl start|stop|is-active` on it.
+# Kiosk session: PAM + TTYPath make logind register a seat0 session on tty{{ gaming_vt }} (DRM master,
+# device ACLs, XDG_RUNTIME_DIR) for {{ gaming_user }}. The "+" helpers run as root: the prepare step
+# frees GPU/IO (Ollama, containers) and tunes the CPU; the restore step undoes exactly that, also
+# when Steam is closed from the TV, the session crashes or the start itself fails.
+[Unit]
+Description=JARVIS Gaming Mode (Gamescope + Steam Big Picture on HDMI)
+After=systemd-user-sessions.service user@{{ gaming_user_uid }}.service docker.service bluetooth.service getty@tty{{ gaming_vt }}.service
+Wants=user@{{ gaming_user_uid }}.service
+Conflicts=getty@tty{{ gaming_vt }}.service
+
+[Service]
+Type=simple
+User={{ gaming_user }}
+PAMName=login
+TTYPath=/dev/tty{{ gaming_vt }}
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty{{ gaming_vt }}
+UtmpMode=user
+# Read by pam_systemd when the session is opened.
+Environment=XDG_SESSION_TYPE=wayland
+Environment=XDG_SESSION_CLASS=user
+Environment=XDG_SEAT=seat0
+Environment=XDG_VTNR={{ gaming_vt }}
+
+ExecStartPre=+/usr/local/libexec/jarvis-gaming-prepare
+ExecStart=/usr/local/libexec/jarvis-gaming-session
+ExecStopPost=+/usr/local/libexec/jarvis-gaming-restore
+TimeoutStartSec=180
+TimeoutStopSec=180
+Restart=no
+# Gamescope exits 143 when systemd stops it with SIGTERM.
+SuccessExitStatus=143
+
+# Priority over every other workload while the session runs. Nice is applied by systemd as root
+# before switching to {{ gaming_user }}, so no CAP_SYS_NICE is granted to the session.
+CPUWeight={{ gaming_cpu_weight }}
+IOWeight={{ gaming_io_weight }}
+Nice={{ gaming_nice }}
+
+[Install]
+WantedBy=multi-user.target

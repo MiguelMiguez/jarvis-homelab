@@ -1,0 +1,79 @@
+---
+# gamescope and steam-installer are in multiverse on Ubuntu 26.04 (verified with apt-cache policy).
+- name: Read enabled apt components (read-only)
+  ansible.builtin.command:
+    argv: [apt-cache, policy]
+  register: gaming_apt_policy
+  changed_when: false
+  check_mode: false
+
+- name: Enable the multiverse component
+  when: "'/multiverse ' not in gaming_apt_policy.stdout"
+  block:
+    - name: Install add-apt-repository
+      ansible.builtin.apt:
+        name: software-properties-common
+        state: present
+
+    # add-apt-repository edits the deb822 ubuntu.sources in place (Components: ... multiverse).
+    - name: Add multiverse to the Ubuntu sources
+      ansible.builtin.command:
+        argv: [add-apt-repository, --yes, --no-update, multiverse]
+      changed_when: true
+      when: not ansible_check_mode
+
+    - name: Refresh apt cache after enabling multiverse
+      ansible.builtin.apt:
+        update_cache: true
+      when: not ansible_check_mode
+
+- name: Install gamescope
+  ansible.builtin.apt:
+    name: gamescope
+    state: present
+  when: not ansible_check_mode or ('/multiverse ' in gaming_apt_policy.stdout)
+
+- name: Install Steam and its 32-bit dependencies
+  when: gaming_install_steam | bool
+  block:
+    - name: Read foreign dpkg architectures (read-only)
+      ansible.builtin.command:
+        argv: [dpkg, --print-foreign-architectures]
+      register: gaming_foreign_arch
+      changed_when: false
+      check_mode: false
+
+    # Steam's client is 32-bit: steam-libs-i386 and the NVIDIA 32-bit GL/Vulkan ICD need i386.
+    - name: Enable the i386 architecture
+      ansible.builtin.command:
+        argv: [dpkg, --add-architecture, i386]
+      changed_when: true
+      when: "'i386' not in gaming_foreign_arch.stdout_lines"
+
+    - name: Refresh apt cache after enabling i386
+      ansible.builtin.apt:
+        update_cache: true
+      when:
+        - "'i386' not in gaming_foreign_arch.stdout_lines"
+        - not ansible_check_mode
+
+    # No debconf preseed: the 26.04 steam-installer only ships notes (no license question) and apt runs
+    # non-interactively. Its "need-nvidia-i386" note names Debian's package; the Ubuntu equivalent
+    # libnvidia-gl-<branch>:i386 is installed below. The proprietary-client consent is asked by
+    # /usr/games/steam on first run (see gaming_steam_accept_install).
+    - name: Install Steam packages
+      ansible.builtin.apt:
+        name: "{{ gaming_steam_packages }}"
+        state: present
+      when: >-
+        not ansible_check_mode or
+        ('i386' in gaming_foreign_arch.stdout_lines and '/multiverse ' in gaming_apt_policy.stdout)
+
+    # Same branch as the pinned driver (Multi-Arch: same forces the exact same version as amd64).
+    - name: Install NVIDIA 32-bit GL/Vulkan libraries matching the driver
+      ansible.builtin.apt:
+        name: "libnvidia-gl-{{ gaming_nvidia_branch }}:i386"
+        state: present
+      when:
+        - gaming_nvidia_enabled | bool
+        - not ansible_check_mode or 'i386' in gaming_foreign_arch.stdout_lines

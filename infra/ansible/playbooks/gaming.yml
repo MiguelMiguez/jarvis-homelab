@@ -1,0 +1,6 @@
+---
+- name: Configure on-demand Gaming Mode (Phase 9, ADR-0017)
+  hosts: jarvis_servers
+  become: true
+  roles:
+    - gaming

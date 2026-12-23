@@ -1,0 +1,62 @@
+# Managed by Ansible (role agent). ADR-0010 (security review: L1/L2 hardening).
+[Unit]
+Description=JARVIS Host Agent (closed-catalog L2 action executor)
+After=network-online.target docker.service dbus.service polkit.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ agent_user }}
+Group={{ agent_group }}
+WorkingDirectory={{ agent_install_dir }}
+Environment=NODE_ENV=production
+Environment=JARVIS_AGENT_SOCKET={{ agent_socket_path }}
+ExecStart={{ agent_node_bin }} {{ agent_install_dir }}/dist/main.js
+# Owned by {{ agent_user }}:{{ agent_group }}; group x lets the api container (group_add) reach the socket.
+RuntimeDirectory={{ agent_runtime_dir | basename }}
+RuntimeDirectoryMode=0750
+# Keep the directory inode across restarts: the api container bind-mounts it, and a recreated
+# directory would leave the container looking at the old, empty one.
+RuntimeDirectoryPreserve=yes
+# Socket created as 0660 (the agent also chmods it after listen, as a safety net).
+UMask=0117
+Restart=on-failure
+RestartSec=5
+
+# --- Sandbox -------------------------------------------------------------------------------------
+# The agent only talks over Unix sockets: its own (RuntimeDirectory) and, through systemctl, the
+# D-Bus system bus (/run/dbus/system_bus_socket). Connecting to a socket file works on a read-only
+# mount (ProtectSystem=strict) and inside a private network namespace (PrivateNetwork=yes); polkit
+# identifies the caller through D-Bus peer credentials, unaffected by ProtectProc/PrivateDevices.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths={{ agent_runtime_dir }}
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+# No MemoryDenyWriteExecute: V8's JIT needs writable+executable memory.
+TasksMax=64
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

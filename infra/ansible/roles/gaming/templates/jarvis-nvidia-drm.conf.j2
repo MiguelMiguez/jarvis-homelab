@@ -1,0 +1,3 @@
+# Managed by Ansible (role gaming). ADR-0017.
+# Gamescope's DRM backend needs nvidia-drm kernel modesetting; fbdev gives a KMS console framebuffer.
+options nvidia-drm modeset={{ 1 if gaming_nvidia_drm_modeset | bool else 0 }}{{ ' fbdev=1' if gaming_nvidia_drm_fbdev | bool else '' }}

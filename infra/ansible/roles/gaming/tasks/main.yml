@@ -1,0 +1,29 @@
+---
+# Role gaming (ADR-0017). Steps are split by concern; every file is safe to re-run (idempotent)
+# and tolerates --check on a host where the packages are not installed yet.
+- name: Validate Gaming Mode variables
+  ansible.builtin.import_tasks: validate.yml
+
+- name: Create and check the dedicated gaming user
+  ansible.builtin.import_tasks: user.yml
+
+- name: Install base Gaming Mode packages
+  ansible.builtin.import_tasks: packages.yml
+
+- name: Configure the NVIDIA KMS display path
+  ansible.builtin.import_tasks: nvidia.yml
+
+- name: Install Steam (multiverse + i386)
+  ansible.builtin.import_tasks: steam.yml
+
+- name: Configure DualSense, Bluetooth and input devices
+  ansible.builtin.import_tasks: input.yml
+
+- name: Install PCSX2 (Flatpak)
+  ansible.builtin.import_tasks: pcsx2.yml
+
+- name: Configure the kiosk session, helpers and systemd units
+  ansible.builtin.import_tasks: session.yml
+
+- name: Configure Sunshine (on demand) and its firewall rules
+  ansible.builtin.import_tasks: sunshine.yml

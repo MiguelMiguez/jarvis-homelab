@@ -1,0 +1,37 @@
+---
+# Minimal graphics/audio stack: no desktop environment, no display manager (ADR-0017).
+# gamescope and steam-installer live in multiverse (Ubuntu 26.04); the component is enabled in steam.yml,
+# so the gamescope install is there too.
+- name: Install base Gaming Mode packages (headless, no GNOME/KDE)
+  ansible.builtin.apt:
+    name:
+      - pipewire
+      - pipewire-audio
+      - pipewire-pulse
+      - wireplumber
+      # pactl: machine-readable sink list for the HDMI default-sink selection.
+      - pulseaudio-utils
+      - bluez
+      - flatpak
+      - vulkan-tools
+      # chvt (switch to the gaming VT and back).
+      - kbd
+      # setcap, used by the Sunshine .deb postinst for KMS capture.
+      - libcap2-bin
+      - jq
+      - curl
+      # polkit rules for the gaming user (49-jarvis-gaming.rules).
+      - polkitd
+      # POSIX ACLs: Ansible's become_user to the unprivileged gaming user (Sunshine credentials).
+      - acl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# Without NVIDIA (development VM) Mesa's software Vulkan driver is the only way to smoke-test gamescope.
+# On the homelab the NVIDIA ICD (libnvidia-gl-<branch>) is the Vulkan path; Mesa is not installed on purpose.
+- name: Install Mesa Vulkan drivers when there is no NVIDIA GPU
+  ansible.builtin.apt:
+    name: mesa-vulkan-drivers
+    state: present
+  when: not gaming_nvidia_enabled | bool

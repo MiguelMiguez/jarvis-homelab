@@ -1,0 +1,24 @@
+// Managed by Ansible (role agent). ADR-0010.
+// Lets ONLY the {{ agent_user }} user run the exact verb(s) of each unit of the jarvis-agent catalog.
+// Anything else falls through to the polkit defaults (admin authentication, unavailable to it):
+// restart, enable, mask, unit-file edits and daemon-reload stay forbidden.
+polkit.addRule(function (action, subject) {
+  if (action.id !== 'org.freedesktop.systemd1.manage-units' || subject.user !== {{ agent_user | to_json }}) {
+    return polkit.Result.NOT_HANDLED;
+  }
+  var unitVerbs = {
+{% for unit, verbs in agent_polkit_unit_verbs | dictsort %}
+    {{ unit | to_json }}: {{ verbs | to_json }},
+{% endfor %}
+{% for entry in agent_restartable_containers %}
+    {{ ('jarvis-restart@' ~ entry.id ~ '.service') | to_json }}: ["start"]{{ '' if loop.last else ',' }}
+{% endfor %}
+  };
+  var unit = action.lookup('unit');
+  var verb = action.lookup('verb');
+  if (typeof unit === 'string' && typeof verb === 'string' &&
+      Object.prototype.hasOwnProperty.call(unitVerbs, unit) && unitVerbs[unit].indexOf(verb) !== -1) {
+    return polkit.Result.YES;
+  }
+  return polkit.Result.NOT_HANDLED;
+});

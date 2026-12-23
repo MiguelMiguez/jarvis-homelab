@@ -1,0 +1,56 @@
+---
+# DualSense (PS5) over Bluetooth: kernel hid-playstation driver, bluez, Steam Input / Sunshine uinput.
+- name: Load controller kernel modules at boot
+  ansible.builtin.template:
+    src: jarvis-gaming-modules.conf.j2
+    dest: /etc/modules-load.d/jarvis-gaming.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Load controller kernel modules now
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+  loop: "{{ gaming_kernel_modules }}"
+  when: not ansible_check_mode
+
+# Same policy as steam-devices: uaccess only, so the controller and /dev/uinput are reachable ONLY by
+# the user of the active seat session (the gaming user on its VT), Sunshine included (it runs
+# inside that session). No group/mode: nobody gets standing access to raw input (security review, M3).
+- name: Install udev rules for DualSense hidraw and /dev/uinput
+  ansible.builtin.template:
+    src: 70-jarvis-gaming-input.rules.j2
+    dest: /etc/udev/rules.d/70-jarvis-gaming-input.rules
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload udev rules
+
+- name: Check bluez configuration file
+  ansible.builtin.stat:
+    path: /etc/bluetooth/main.conf
+  register: gaming_bluez_conf
+
+- name: Tune bluez for the DualSense (dual mode, fast reconnect, adapter powered at boot)
+  community.general.ini_file:
+    path: /etc/bluetooth/main.conf
+    section: "{{ item.section }}"
+    option: "{{ item.option }}"
+    value: "{{ item.value }}"
+    create: false
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ gaming_bluetooth_main_conf }}"
+  loop_control:
+    label: "[{{ item.section }}] {{ item.option }}"
+  notify: Restart bluetooth
+  when: gaming_bluez_conf.stat.exists
+
+- name: Ensure Bluetooth is enabled and running
+  ansible.builtin.systemd_service:
+    name: bluetooth.service
+    enabled: true
+    state: started
+  when: not ansible_check_mode or gaming_bluez_conf.stat.exists

@@ -10,6 +10,7 @@ import {
   IsUrl,
   Matches,
   Max,
+  MaxLength,
   Min,
   MinLength,
   validateSync,
@@ -267,6 +268,69 @@ export class EnvironmentVariables {
   @Min(0)
   @Max(23)
   MORNING_BRIEFING_HOUR: number = 8;
+
+  // --- Media automation (Phase 9, ADR-0018) ---
+  @IsOptional()
+  // disallow_auth: credentials in the URL would end up in logs/errors; API keys go in headers.
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true, disallow_auth: true })
+  RADARR_BASE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  RADARR_API_KEY?: string;
+
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true, disallow_auth: true })
+  SONARR_BASE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  SONARR_API_KEY?: string;
+
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true, disallow_auth: true })
+  JELLYFIN_BASE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  JELLYFIN_API_KEY?: string;
+
+  @Matches(/^media_player\.[a-z0-9_]+$/)
+  SAMSUNG_TV_ENTITY_ID: string = 'media_player.samsung_tv';
+
+  // At least 32 non-whitespace characters (e.g. openssl rand -hex 32).
+  @IsOptional()
+  @IsString()
+  @Matches(/^\S{32,}$/)
+  MEDIA_WEBHOOK_SECRET?: string;
+
+  // --- Host agent & Gaming Mode (Phase 8 & 9, ADR-0010, ADR-0017) ---
+  @IsOptional()
+  @Matches(/^(\/(?!\.\.?(\/|$))[^/]+)+$/, {
+    message: 'HOST_AGENT_SOCKET_PATH must be an absolute path without . or .. segments',
+  })
+  HOST_AGENT_SOCKET_PATH?: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  GAMING_TV_HDMI_SOURCE: string = 'HDMI1';
+
+  /** Optional TV input selected again by gaming.stop (e.g. "TV"). Unset = the TV is left as is. */
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  GAMING_TV_RESTORE_SOURCE?: string;
+
+  /**
+   * While Gaming Mode is active the local model is paused (ADR-0017). true = standard (non-sensitive)
+   * requests that would use the local provider go to the cloud provider instead, when CLOUD_ENABLED.
+   * false (default) = JARVIS answers a short holding message; nothing is sent to the cloud.
+   */
+  @Transform(toOptionalBoolean)
+  @IsBoolean()
+  GAMING_CLOUD_FALLBACK: boolean = false;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

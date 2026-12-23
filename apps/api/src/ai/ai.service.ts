@@ -1,8 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { FixedWindowLimiter } from '../common/fixed-window-limiter.js';
 import { AppConfigService } from '../config/app-config.service.js';
+import { GAMING_MODE_HOLD_MESSAGE } from '../gaming/gaming-mode.constants.js';
+import { GamingModeStateService } from '../gaming/gaming-mode.state.js';
 import { LlmError, toLlmError } from './llm-error.js';
-import { LlmRouter } from './llm-router.js';
+import { LlmRouter, type RouteDecision, type RouteRequest } from './llm-router.js';
 import {
   LLM_PROVIDERS,
   type ChatChunk,
@@ -34,16 +36,29 @@ export interface AiChatInput {
    * never set it from request input.
    */
   continuation?: boolean;
+  /**
+   * The caller already resolved the route (ChatService, once per user message) and built the
+   * context for that provider: never move to another provider. A pinned local provider holds while
+   * Gaming Mode is active; anything else is used as given (no Gaming Mode reroute). Prevents a
+   * conversation that carries local-only personal context from switching to cloud mid-flight
+   * (ADR-0010 security review, H2). Internal use only; never set it from request input.
+   */
+  pinnedRoute?: boolean;
 }
 
 export type AiStreamEvent =
   | { type: 'start'; provider: string; model: string; locality: ProviderLocality }
   | ChatChunk;
 
+/** Pseudo provider/model reported (and stored on the assistant message) for the Gaming Mode hold answer. */
+export const GAMING_HOLD_PROVIDER = 'gaming-mode';
+export const GAMING_HOLD_MODEL = 'hold';
+
 /**
  * Single entry point for LLM calls. Order of checks (cheap and safe first):
- * per-user rate limit → provider selection and sensitivity policy → cloud monthly budget →
- * provider concurrency slot → guarded stream (timeouts) → usage recording (always).
+ * per-user rate limit → provider selection and sensitivity policy → Gaming Mode (hold or opt-in
+ * cloud reroute, ADR-0017) → cloud monthly budget → provider concurrency slot → guarded stream
+ * (timeouts) → usage recording (always).
  */
 @Injectable()
 export class AiService {
@@ -55,17 +70,54 @@ export class AiService {
     private readonly router: LlmRouter,
     private readonly usage: UsageService,
     private readonly config: AppConfigService,
+    private readonly gaming: GamingModeStateService,
   ) {
     this.userLimiter = new FixedWindowLimiter(config.ai.userRequestsPerMinute, 60_000);
     this.slots = new Map(providers.map((p) => [p.id, new Semaphore(p.maxConcurrency)]));
+  }
+
+  /**
+   * Provider for a request, including the Gaming Mode policy. Throws like LlmRouter.select
+   * (unknown provider, sensitive data to cloud). A rerouted request over the cloud budget holds
+   * instead of failing: the user did not choose the cloud.
+   */
+  async resolveRoute(request: RouteRequest): Promise<RouteDecision> {
+    const selected = this.router.select(request);
+    if (selected.locality !== 'local' || !(await this.gaming.isActive())) {
+      return { kind: 'provider', provider: selected, rerouted: false };
+    }
+    const decision = this.router.routeDuringGamingMode(request, this.config.ai.gamingCloudFallback);
+    if (decision.kind === 'provider' && decision.rerouted && !(await this.withinBudget(decision.provider))) {
+      return { kind: 'hold' };
+    }
+    return decision;
+  }
+
+  /**
+   * Route for a pinned request: the given provider or hold, never another provider. The sensitivity
+   * policy still applies (LlmRouter.select throws for sensitive data to cloud).
+   */
+  private async resolvePinnedRoute(request: RouteRequest): Promise<RouteDecision> {
+    const selected = this.router.select(request);
+    if (selected.locality === 'local' && (await this.gaming.isActive())) return { kind: 'hold' };
+    return { kind: 'provider', provider: selected, rerouted: false };
   }
 
   async *streamChat(input: AiChatInput): AsyncGenerator<AiStreamEvent> {
     if (!input.continuation && !this.userLimiter.tryConsume(input.userId)) {
       throw new LlmError('rate_limited', 'Too many AI requests, slow down', true);
     }
-    const provider = this.router.select({ providerId: input.providerId, sensitivity: input.sensitivity });
-    const model = input.model ?? provider.defaultModel;
+    const routeRequest: RouteRequest = { providerId: input.providerId, sensitivity: input.sensitivity };
+    const route = input.pinnedRoute ? await this.resolvePinnedRoute(routeRequest) : await this.resolveRoute(routeRequest);
+    if (route.kind === 'hold') {
+      // Gaming Mode: never load the local model. Nothing reaches a provider, so no usage row.
+      yield { type: 'start', provider: GAMING_HOLD_PROVIDER, model: GAMING_HOLD_MODEL, locality: 'local' };
+      yield { type: 'delta', text: GAMING_MODE_HOLD_MESSAGE };
+      yield { type: 'done', usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' };
+      return;
+    }
+    const provider = route.provider;
+    const model = input.model && !route.rerouted ? input.model : provider.defaultModel;
     await this.assertWithinBudget(provider);
 
     // Linked to the caller's signal, and aborted when the consumer stops iterating early.
@@ -141,5 +193,10 @@ export class AiService {
         `Monthly budget for ${provider.id} reached (${spent.toFixed(2)} / ${provider.monthlyBudgetUsd} USD)`,
       );
     }
+  }
+
+  private async withinBudget(provider: LlmProvider): Promise<boolean> {
+    if (!(provider instanceof CloudLlmProvider)) return true;
+    return (await this.usage.monthToDateCostUsd(provider.id)) < provider.monthlyBudgetUsd;
   }
 }

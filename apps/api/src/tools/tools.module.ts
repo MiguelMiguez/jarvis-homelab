@@ -1,8 +1,19 @@
 import { Module } from '@nestjs/common';
 import { AIProviderModule } from '../ai/ai.module.js';
+import { GamingModule } from '../gaming/gaming.module.js';
 import { IntegrationModule } from '../integrations/integration.module.js';
 import { ProfileModule } from '../profile/profile.module.js';
 import { SystemModule } from '../system/system.module.js';
+import {
+  ADMIN_TOOLS,
+  GamingStartTool,
+  GamingStatusTool,
+  GamingStopTool,
+  HostAptListUpgradesTool,
+  HostBackupCheckTool,
+  HostBackupRunTool,
+  HostRestartServiceTool,
+} from './builtin/admin-tools.js';
 import {
   HOME_TOOLS,
   HomeCalendarEventsTool,
@@ -11,6 +22,13 @@ import {
   HomeListEntitiesTool,
   HomeRunScriptTool,
 } from './builtin/home-tools.js';
+import {
+  MEDIA_TOOLS,
+  MediaPlayOnTvTool,
+  MediaRequestTool,
+  MediaSearchTool,
+  MediaStatusTool,
+} from './builtin/media-tools.js';
 import { NotifySendTool } from './builtin/notify-tools.js';
 import {
   CurrentTimeTool,
@@ -35,12 +53,14 @@ import { ToolsService } from './tools.service.js';
  * catalog, never through a shell or the Docker socket.
  */
 @Module({
-  imports: [AIProviderModule, SystemModule, ProfileModule, IntegrationModule],
+  imports: [AIProviderModule, SystemModule, ProfileModule, IntegrationModule, GamingModule],
   controllers: [ToolsController],
   providers: [
     ...BUILTIN_TOOLS,
     ...PERSONAL_TOOLS,
     ...HOME_TOOLS,
+    ...MEDIA_TOOLS,
+    ...ADMIN_TOOLS,
     WebSearchTool,
     NotifySendTool,
     {
@@ -62,6 +82,17 @@ import { ToolsService } from './tools.service.js';
         HomeCallServiceTool,
         HomeCalendarEventsTool,
         HomeRunScriptTool,
+        MediaSearchTool,
+        MediaRequestTool,
+        MediaStatusTool,
+        MediaPlayOnTvTool,
+        HostRestartServiceTool,
+        HostBackupRunTool,
+        HostBackupCheckTool,
+        HostAptListUpgradesTool,
+        GamingStartTool,
+        GamingStopTool,
+        GamingStatusTool,
         WebSearchTool,
         NotifySendTool,
       ],

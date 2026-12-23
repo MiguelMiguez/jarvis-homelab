@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AppConfigService } from '../config/app-config.service.js';
+import { GamingModule } from '../gaming/gaming.module.js';
 import { AiController } from './ai.controller.js';
 import { AiService } from './ai.service.js';
 import { LlmRouter } from './llm-router.js';
@@ -10,6 +11,7 @@ import { UsageService } from './usage.service.js';
 
 /** AIProviderModule: provider registry, routing policy, limits and usage metrics. */
 @Module({
+  imports: [GamingModule],
   controllers: [AiController],
   providers: [
     {

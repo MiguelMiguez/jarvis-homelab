@@ -1,6 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { AiService, type AiStreamEvent } from '../ai/ai.service.js';
-import { LlmRouter } from '../ai/llm-router.js';
 import type {
   ChatMessage,
   FinishReason,
@@ -105,7 +104,6 @@ export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ai: AiService,
-    private readonly router: LlmRouter,
     private readonly tools: ToolsService,
     private readonly registry: ToolRegistry,
     private readonly profile: ProfileService,
@@ -185,11 +183,13 @@ export class ChatService {
     let activeStream: AsyncGenerator<AiStreamEvent> | undefined;
     try {
       // Select provider upfront so personal context & personal tools are strictly local-only (ADR-0007).
-      const selectedProvider = this.router.select({
+      // Gaming Mode (ADR-0017) may hold the request or move it to cloud: decided here, once.
+      const route = await this.ai.resolveRoute({
         providerId: dto.provider,
         sensitivity: conversation.sensitivity,
       });
-      const isLocal = selectedProvider.locality === 'local';
+      const selectedProvider = route.kind === 'provider' ? route.provider : undefined;
+      const isLocal = selectedProvider?.locality === 'local';
 
       const [history, personalContext] = await Promise.all([
         this.prisma.message.findMany({
@@ -202,7 +202,7 @@ export class ChatService {
       ]);
 
       // Personal tools (explicit `personal` flag) are local-only, like the personal context.
-      const offeredTools = selectedProvider.capabilities.tools
+      const offeredTools = selectedProvider?.capabilities.tools
         ? this.registry.availableTo(user.role).filter((t) => isLocal || !t.personal)
         : [];
       const toolSpecs: LlmToolSpec[] = offeredTools.map((t) => ({
@@ -219,13 +219,17 @@ export class ChatService {
       activeStream = this.ai.streamChat({
         userId: user.id,
         conversationId,
-        providerId: dto.provider,
-        model: dto.model,
+        // The resolved provider (a Gaming Mode reroute keeps the context built above consistent).
+        providerId: selectedProvider?.id ?? dto.provider,
+        // A model name chosen for the local provider means nothing to the cloud one.
+        model: route.kind === 'provider' && route.rerouted ? undefined : dto.model,
         temperature: dto.temperature,
         messages: workingMessages,
         tools: toolSpecs.length > 0 ? toolSpecs : undefined,
         sensitivity: conversation.sensitivity,
         signal,
+        // Decided once above (context and tools were built for it): never reroute mid-flight.
+        pinnedRoute: true,
       });
       const first = await activeStream.next();
       if (first.done || first.value.type !== 'start') {
@@ -264,6 +268,7 @@ export class ChatService {
           dto,
           provider,
           model,
+          locality,
           workingMessages,
           toolSpecs,
           streamRef,
@@ -290,6 +295,8 @@ export class ChatService {
     dto: SendMessageDto;
     provider: string;
     model: string;
+    /** Locality of the provider chosen for this reply (pinned: it never changes mid-flight). */
+    locality: ProviderLocality;
     workingMessages: ChatMessage[];
     toolSpecs: LlmToolSpec[];
     streamRef: { current: AsyncGenerator<AiStreamEvent> | undefined };
@@ -318,6 +325,8 @@ export class ChatService {
             signal: ctx.signal,
             // Same user message: only the first call (in startReply) counts against the user rate limit.
             continuation: true,
+            // Same provider as the first call: a Gaming Mode change mid-loop holds, never reroutes.
+            pinnedRoute: true,
           });
           ctx.streamRef.current = stream;
         }
@@ -373,6 +382,7 @@ export class ChatService {
               user: ctx.user,
               source: 'llm',
               conversationId: ctx.conversationId,
+              providerLocality: ctx.locality,
             });
             if (outcome.status === 'succeeded') {
               yield {

@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import type { AiChatInput, AiStreamEvent } from '../ai/ai.service.js';
+import type { RouteDecision } from '../ai/llm-router.js';
 import type { LlmProvider } from '../ai/llm.types.js';
 import type { AuthenticatedUser } from '../auth/auth.constants.js';
 import { HomeAssistantClient } from '../integrations/home-assistant/ha.client.js';
@@ -30,8 +31,14 @@ function fakeProvider(locality: 'local' | 'cloud', id = locality === 'local' ? '
   };
 }
 
-function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][], extraTools: ToolDefinition[] = []) {
+function makeDeps(
+  locality: 'local' | 'cloud',
+  streams: AiStreamEvent[][],
+  extraTools: ToolDefinition[] = [],
+  routeOverride?: RouteDecision,
+) {
   const provider = fakeProvider(locality);
+  const route: RouteDecision = routeOverride ?? { kind: 'provider', provider, rerouted: false };
   let callIndex = 0;
   const capturedInputs: AiChatInput[] = [];
 
@@ -43,10 +50,7 @@ function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][], extra
         for (const e of events) yield e;
       })();
     }),
-  };
-
-  const router = {
-    select: vi.fn(() => provider),
+    resolveRoute: vi.fn(async () => route),
   };
 
   const conversationRow = {
@@ -140,7 +144,6 @@ function makeDeps(locality: 'local' | 'cloud', streams: AiStreamEvent[][], extra
   const service = new ChatService(
     prisma as never,
     ai as never,
-    router as never,
     tools as never,
     registry as never,
     profile as never,
@@ -186,6 +189,7 @@ describe('ChatService agent tool-calling loop', () => {
       user: USER,
       source: 'llm',
       conversationId: CONV_ID,
+      providerLocality: 'local',
     });
     expect(events.map((e) => e.type)).toEqual(['tool_call', 'tool_result', 'delta', 'done']);
     expect(events[1]).toMatchObject({ type: 'tool_result', status: 'succeeded', invocationId: 'inv-1' });
@@ -229,6 +233,56 @@ describe('ChatService agent tool-calling loop', () => {
     await collect(reply.events);
 
     expect(capturedInputs.map((i) => i.continuation)).toEqual([undefined, true, true]);
+  });
+
+  it('pins the provider decided at the start for every call of the reply (initial + continuations)', async () => {
+    const { service, tools, capturedInputs } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'tool_calls', calls: [{ id: 'c1', name: 'system.api_health', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'tool_calls' },
+      ],
+      // Gaming Mode turned on mid-conversation: the pinned local call holds instead of rerouting.
+      [
+        { type: 'start', provider: 'gaming-mode', model: 'hold', locality: 'local' },
+        { type: 'delta', text: 'JARVIS está en Gaming Mode…' },
+        { type: 'done', usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' },
+      ],
+    ]);
+    tools.invoke.mockResolvedValue({ invocationId: 'inv', toolId: 'system.api_health', status: 'succeeded', result: {} });
+
+    const reply = await service.startReply(USER, CONV_ID, { content: 'Estado' }, new AbortController().signal);
+    const events = await collect(reply.events);
+
+    expect(capturedInputs.map((i) => [i.providerId, i.model, i.pinnedRoute])).toEqual([
+      ['ollama', undefined, true],
+      ['ollama', 'qwen2.5:7b', true],
+    ]);
+    // The personal context built for the local provider never left it.
+    expect(capturedInputs[1]?.messages[0]?.content).toContain('Ingeniero y dueño del homelab');
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+  });
+
+  it('tells ToolsService the locality of the provider that proposed the call', async () => {
+    const stream = (provider: string): AiStreamEvent[][] => [
+      [
+        { type: 'start', provider, model: 'm', locality: 'cloud' },
+        { type: 'tool_calls', calls: [{ id: 'c1', name: 'system.api_health', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider, model: 'm', locality: 'cloud' },
+        { type: 'delta', text: 'ok' },
+        { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'stop' },
+      ],
+    ];
+    const { service, tools } = makeDeps('cloud', stream('openai'));
+    tools.invoke.mockResolvedValue({ invocationId: 'inv', toolId: 'system.api_health', status: 'succeeded', result: {} });
+
+    const reply = await service.startReply(USER, CONV_ID, { content: 'Hola', provider: 'openai' }, new AbortController().signal);
+    await collect(reply.events);
+
+    expect(tools.invoke).toHaveBeenCalledWith(expect.objectContaining({ source: 'llm', providerLocality: 'cloud' }));
   });
 
   it('caps oversized tool results before feeding them back to the model', async () => {
@@ -364,5 +418,55 @@ describe('ChatService agent tool-calling loop', () => {
     await collect((await local.service.startReply(USER, CONV_ID, { content: 'Hola' }, new AbortController().signal)).events);
     const localNames = local.capturedInputs[0]?.tools?.map((t) => t.name) ?? [];
     expect(localNames).toEqual(expect.arrayContaining(homeTools.map((t) => t.id)));
+  });
+});
+
+describe('ChatService during Gaming Mode (ADR-0017)', () => {
+  it('on hold: offers no tools, skips the personal context and stores the holding answer', async () => {
+    const holdStream: AiStreamEvent[] = [
+      { type: 'start', provider: 'gaming-mode', model: 'hold', locality: 'local' },
+      { type: 'delta', text: 'JARVIS está en Gaming Mode…' },
+      { type: 'done', usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' },
+    ];
+    const { service, profile, capturedInputs, prisma } = makeDeps('local', [holdStream], [], { kind: 'hold' });
+
+    const reply = await service.startReply(USER, CONV_ID, { content: 'Hola' }, new AbortController().signal);
+    const events = await collect(reply.events);
+
+    expect(reply.start).toEqual({ provider: 'gaming-mode', model: 'hold', locality: 'local' });
+    expect(profile.getPromptContext).not.toHaveBeenCalled();
+    expect(capturedInputs[0]?.tools).toBeUndefined();
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+    expect(prisma.message.create).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ role: 'assistant', content: 'JARVIS está en Gaming Mode…', provider: 'gaming-mode' }),
+    });
+  });
+
+  it('rerouted to cloud: sends the cloud provider id, no local model name and no personal data', async () => {
+    const cloudProvider = fakeProvider('cloud');
+    const { service, profile, capturedInputs } = makeDeps(
+      'local',
+      [
+        [
+          { type: 'start', provider: 'openai', model: 'gpt-4o-mini', locality: 'cloud' },
+          { type: 'delta', text: 'Respuesta cloud.' },
+          { type: 'done', usage: { promptTokens: 10, completionTokens: 5 }, finishReason: 'stop' },
+        ],
+      ],
+      [],
+      { kind: 'provider', provider: cloudProvider, rerouted: true },
+    );
+
+    const reply = await service.startReply(
+      USER,
+      CONV_ID,
+      { content: 'Hola', model: 'qwen2.5:7b' },
+      new AbortController().signal,
+    );
+    await collect(reply.events);
+
+    expect(capturedInputs[0]).toMatchObject({ providerId: 'openai', model: undefined, pinnedRoute: true });
+    expect(profile.getPromptContext).not.toHaveBeenCalled();
+    expect(capturedInputs[0]?.tools?.map((t) => t.name)).toEqual(['system.api_health']);
   });
 });

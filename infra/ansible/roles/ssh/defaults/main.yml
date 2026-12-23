@@ -6,6 +6,11 @@ ssh_port: 22
 ssh_allow_users:
   - "{{ jarvis_admin_user | default('jarvis') }}"
 
+# Accounts that must never log in over SSH, even if added to ssh_allow_users by mistake (DenyUsers is
+# evaluated before AllowUsers). Default: the Gaming Mode kiosk account (role gaming, ADR-0010 review H1).
+ssh_deny_users:
+  - "{{ gaming_user | default('jarvis-gaming') }}"
+
 ssh_permit_root_login: "no"
 ssh_password_authentication: false
 ssh_kbd_interactive_authentication: false

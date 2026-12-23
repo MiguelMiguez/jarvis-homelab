@@ -90,3 +90,13 @@ backup_restic_password: '{{ vault_backup_restic_password | default("") }}'
 # --- caddy (ADR-0005) ---
 caddy_enabled: true
 caddy_ts_domain: jarvis.tail698388.ts.net
+
+# --- gaming (ADR-0017, playbooks/gaming.yml; defaults in roles/gaming/defaults/main.yml) ---
+# Steam's 32-bit NVIDIA libraries derive from nvidia_driver_package (libnvidia-gl-580-server:i386).
+# Pin PCSX2 after the first install: copy the commit printed by the role (empty = never updated by Ansible).
+gaming_pcsx2_commit: ""
+# Sunshine/Moonlight streaming (only inside Gaming Mode; UFW: tailscale0 + firewall_lan_subnet).
+# Needs vault_sunshine_user / vault_sunshine_password. Web UI (47990): SSH tunnel by default; list the
+# owner's Tailscale IPs in gaming_sunshine_admin_ips to open it on tailscale0 for them only.
+gaming_enable_sunshine: false
+gaming_sunshine_admin_ips: []

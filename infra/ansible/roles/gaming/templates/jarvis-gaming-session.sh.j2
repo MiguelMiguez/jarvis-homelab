@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Managed by Ansible (role gaming). ADR-0017.
+# ExecStart of jarvis-gaming.service: runs as {{ gaming_user }} inside the logind seat0 session on
+# tty{{ gaming_vt }} (opened through PAM by systemd). Starts the optional Sunshine host, selects the HDMI
+# audio sink and runs Gamescope + Steam Big Picture until Steam exits or the unit is stopped. The
+# root-side cleanup (containers, governor, ...) is ExecStopPost, so it also runs if this script dies.
+set -uo pipefail
+
+readonly GAMESCOPE={{ gaming_gamescope_bin | quote }}
+readonly STEAM=/usr/games/steam
+readonly SINK_MATCH={{ gaming_audio_sink_match | quote }}
+
+log() { printf 'jarvis-gaming-session: %s\n' "$*"; }
+
+uid="$(id -u)"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/${uid}}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
+
+# The user manager (linger) owns XDG_RUNTIME_DIR, PipeWire and the session bus; wait briefly for it.
+for _ in $(seq 1 20); do
+  [ -S "${XDG_RUNTIME_DIR}/bus" ] && break
+  sleep 0.5
+done
+[ -d "$XDG_RUNTIME_DIR" ] || { log "missing ${XDG_RUNTIME_DIR} (is linger enabled?)"; exit 1; }
+
+SUNSHINE_PID=""
+SINK_PID=""
+cleanup() {
+  if [ -n "$SUNSHINE_PID" ]; then kill "$SUNSHINE_PID" 2>/dev/null || true; fi
+  if [ -n "$SINK_PID" ]; then kill "$SINK_PID" 2>/dev/null || true; fi
+}
+trap cleanup EXIT
+
+# --- Audio: make the TV (HDMI) the default PipeWire sink, best-effort -------------------------------
+# The HDMI sink appears once WirePlumber sees the TV (ELD); retry for ~30 s in the background.
+select_hdmi_sink() {
+  local sink
+  command -v pactl >/dev/null 2>&1 || { log "pactl not found; audio sink left unchanged"; return 0; }
+  for _ in $(seq 1 15); do
+    sink="$(pactl list short sinks 2>/dev/null | awk '{print $2}' | grep -E -i -m 1 -- "$SINK_MATCH" || true)"
+    if [ -n "$sink" ]; then
+      if pactl set-default-sink "$sink"; then log "default audio sink: ${sink}"; fi
+      return 0
+    fi
+    sleep 2
+  done
+  log "no PipeWire sink matches '${SINK_MATCH}' (check 'wpctl status'; runbook: sin audio)"
+}
+select_hdmi_sink &
+SINK_PID=$!
+
+{% if gaming_enable_sunshine | bool %}
+# --- Sunshine: only while this session lives (0 % NVENC use until a Moonlight client connects) ------
+if [ -x /usr/bin/sunshine ]; then
+  /usr/bin/sunshine "${HOME}/.config/sunshine/sunshine.conf" &
+  SUNSHINE_PID=$!
+  log "Sunshine started (pid ${SUNSHINE_PID})"
+else
+  log "gaming_enable_sunshine is true but /usr/bin/sunshine is missing; streaming disabled"
+fi
+
+{% endif %}
+{% if gaming_steam_accept_install | bool %}
+# --- Steam first run --------------------------------------------------------------------------------
+# /usr/games/steam asks "Install / Cancel" (default Cancel) with zenity before bootstrapping, which a
+# controller cannot answer on the TV. The owner accepted the install (gaming_steam_accept_install), so
+# the dialog is answered "yes" ONLY while Steam is not bootstrapped; later sessions use the real zenity.
+steam_bootstrapped() {
+  local dir
+  for dir in "${HOME}/.steam/debian-installation" "${HOME}/.steam"; do
+    if [ -x "${dir}/steam.sh" ] && [ -x "${dir}/ubuntu12_32/steam" ]; then return 0; fi
+  done
+  return 1
+}
+if ! steam_bootstrapped; then
+  shim_dir="${XDG_RUNTIME_DIR}/jarvis-gaming-firstrun"
+  mkdir -p "$shim_dir"
+  printf '#!/bin/sh\n# Steam first run only (gaming_steam_accept_install).\nexit 0\n' > "${shim_dir}/zenity"
+  chmod 0755 "${shim_dir}/zenity"
+  export PATH="${shim_dir}:${PATH}"
+  log "Steam is not bootstrapped yet: accepting its installer dialog (first run downloads ~300 MB)"
+fi
+
+{% endif %}
+# --- Gamescope + Steam Big Picture ------------------------------------------------------------------
+# One-time maintenance (runbook: add PCSX2 as a non-Steam game): with this flag file present Steam
+# opens its desktop UI inside gamescope (mouse/keyboard) instead of Big Picture. Delete it afterwards.
+STEAM_UI_ARGS=(-gamepadui)
+if [ -e "${HOME}/.config/jarvis-gaming/steam-desktop-ui" ]; then
+  STEAM_UI_ARGS=()
+  log "steam-desktop-ui flag present: starting the Steam desktop UI (remove the flag when done)"
+fi
+
+GAMESCOPE_ARGS=(
+  --backend drm
+  -w {{ gaming_render_width | int }} -h {{ gaming_render_height | int }}
+  -W {{ gaming_output_width | int }} -H {{ gaming_output_height | int }}
+  -r {{ gaming_refresh_rate | int }}
+  -F {{ gaming_upscale_filter | quote }}
+  -f
+  -e
+{% if gaming_adaptive_sync | bool %}
+  --adaptive-sync
+{% endif %}
+{% if gaming_preferred_output | length > 0 %}
+  -O {{ gaming_preferred_output | quote }}
+{% endif %}
+{% for arg in gaming_gamescope_extra_args %}
+  {{ arg | quote }}
+{% endfor %}
+)
+
+log "starting gamescope ${GAMESCOPE_ARGS[*]}"
+"$GAMESCOPE" "${GAMESCOPE_ARGS[@]}" -- "$STEAM" "${STEAM_UI_ARGS[@]}"
+rc=$?
+log "gamescope exited with status ${rc}"
+exit "$rc"

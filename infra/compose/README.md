@@ -15,10 +15,14 @@
 | [`ai`](./ai/compose.yaml) | `ollama`, `whisper`, `piper` | `llm`, `voice` | 3 (llm), 6 (voice) | 0007, 0008 |
 | [`home`](./home/compose.yaml) | `homeassistant` | `home` | 6 | 0009 |
 | [`notify`](./notify/compose.yaml) | `ntfy` | `notify` | 7 | 0012 |
-| [`media`](./media/compose.yaml) | `jellyfin` | `jellyfin` | 9 | 0018 |
+| [`media`](./media/compose.yaml) | `jellyfin`, `radarr`, `sonarr`, `prowlarr`, `qbittorrent` | `jellyfin`, `arr`, `downloads` | 9 | 0018 |
 | [`cameras`](./cameras/compose.yaml) | `frigate` | `frigate` | 10 | 0015 |
 
 **Fuera de alcance:** no hay compose para estos servicios hasta que su ADR pase a *Aceptada*.
+Excepción: la parte *arr de [ADR-0018](../../docs/decisions/0018-media-automation-and-calendar.md)
+(Radarr, Sonarr, Prowlarr, qBittorrent) ya tiene compose (Wave 3), implementado y probado solo en
+desarrollo y **pendiente de verificación en el host**; el ADR sigue en *Propuesta* hasta que el dueño
+lo acepte.
 
 | Servicio | Stack previsto | ADR (Propuesta) |
 |---|---|---|
@@ -80,6 +84,13 @@ flowchart LR
   subgraph notify
     NT[ntfy]
   end
+  subgraph media
+    JF[jellyfin]
+    RA[radarr]
+    SO[sonarr]
+    PR[prowlarr]
+    QB[qbittorrent]
+  end
   HA[homeassistant<br/>network_mode: host]
   CADDY[Caddy - host]
 
@@ -87,9 +98,13 @@ flowchart LR
   API -- core_docker-api internal --- DSP
   API -- jarvis-ai internal --- OLL & WH & PI
   API -- jarvis-notify internal --- NT
+  API -- jarvis-media internal --- JF & RA & SO
+  RA & SO -- media_arr --- PR & QB
+  JF -- media_jellyfin --> NET((Internet))
+  RA & SO & PR & QB -- media_arr --> NET
   HA -- 127.0.0.1:11434/10300/10200 --> OLL & WH & PI
   API -- host.docker.internal:8123 --> HA
-  CADDY -- 127.0.0.1 --> API & NT & HA
+  CADDY -- 127.0.0.1 --> API & NT & HA & JF
 ```
 
 | Red | Tipo | Miembros | Motivo |
@@ -99,6 +114,9 @@ flowchart LR
 | `jarvis-<stack>_default` | bridge | servicios que publican en loopback o descargan (modelos, metadatos) | Docker no publica puertos de contenedores conectados solo a redes `internal` |
 | `jarvis-ai` | **externa**, internal | api, ollama, whisper, piper | Comunicación entre stacks |
 | `jarvis-notify` | **externa**, internal | api, ntfy | Comunicación entre stacks |
+| `jarvis-media` | **externa**, internal | api, jellyfin, radarr, sonarr | Tools `media.*` (api → servicios) y webhook (radarr/sonarr → `http://api:3000`). prowlarr y qbittorrent **no** están acá |
+| `jarvis-media_jellyfin` | bridge | jellyfin | Salida a Internet (metadatos) y puerto en loopback. Aísla Jellyfin (expuesto en la LAN vía Caddy) de las *arr y del cliente torrent |
+| `jarvis-media_arr` | bridge | radarr, sonarr, prowlarr, qbittorrent | Salida a Internet (indexadores, trackers) y puertos en loopback. radarr/sonarr llegan a `http://prowlarr:9696` y `http://qbittorrent:8085` por esta red; la `api` y jellyfin no la ven |
 
 ### Redes compartidas (una sola vez por host)
 
@@ -108,6 +126,7 @@ En el servidor las crea Ansible (`deploy.yml`). En desarrollo, a mano:
 ```bash
 docker network create --internal jarvis-ai
 docker network create --internal jarvis-notify
+docker network create --internal jarvis-media
 ```
 
 **Home Assistant → API**: la API llega a HA por `host.docker.internal:8123` (gateway del host).
@@ -128,12 +147,17 @@ verificado.
 | `/srv/appdata/homeassistant` | M.2 | homeassistant → `/config` | Config, tokens, historial de HA | Crítico | Sí |
 | `/srv/appdata/ntfy` | M.2 | ntfy → `/var/lib/ntfy` | Usuarios, tokens, caché de mensajes | Crítico | Sí |
 | `/srv/appdata/jellyfin` | M.2 | jellyfin → `/config` | Usuarios, biblioteca indexada, metadatos | Importante | Sí |
+| `/srv/appdata/radarr` | M.2 | radarr → `/config` | Config, API key, base SQLite | Importante | Sí |
+| `/srv/appdata/sonarr` | M.2 | sonarr → `/config` | Config, API key, base SQLite | Importante | Sí |
+| `/srv/appdata/prowlarr` | M.2 | prowlarr → `/config` | Indexadores y sus credenciales | Importante | Sí |
+| `/srv/appdata/qbittorrent` | M.2 | qbittorrent → `/config` | Config y estado de torrents | Importante | Sí |
 | `/srv/appdata/frigate` | M.2 | frigate → `/config` | `config.yaml` + base SQLite de eventos | Importante | Sí |
 | `/srv/fast/ollama` | SSD | ollama → `/root/.ollama` | Modelos LLM | Reproducible | No (re-descargar) |
 | `/srv/fast/whisper` | SSD | whisper → `/config` | Modelos STT | Reproducible | No |
 | `/srv/fast/piper` | SSD | piper → `/data` | Voces TTS | Reproducible | No |
 | `/srv/fast/jellyfin-cache` | SSD | jellyfin → `/cache` | Caché de transcodificación e imágenes | Reproducible | No |
-| `/srv/data/media` | HDD 1 TB | jellyfin → `/media` (**ro**) | Biblioteca multimedia | Re-obtenible | No |
+| `/srv/fast/downloads` | SSD | radarr, sonarr, qbittorrent → `/downloads` | Descargas en curso | Volátil | No |
+| `/srv/data/media` | HDD 1 TB | jellyfin → `/media` (**ro**); radarr → `/movies` (`movies/`); sonarr → `/tv` (`series/`) | Biblioteca multimedia | Re-obtenible | No |
 | `/srv/data/frigate` | HDD 1 TB | frigate → `/media/frigate` | Grabaciones y snapshots | Privado, con retención | No (no entra en el disco de backup) |
 | `/var/run/docker.sock` | — | docker-socket-proxy (**ro**) | API Docker | — | — |
 | `/var/lib/jarvis` | M.2 | api → `/var/lib/jarvis` (**ro**) | `backup-status.json` del rol Ansible `backup` (sin secretos) | Estado derivado | No |
@@ -147,7 +171,7 @@ verificado.
 | Servicio | Usuario | Capabilities | Otros | Justificación |
 |---|---|---|---|---|
 | postgres | root → `postgres` (gosu) | `ALL` − + `CHOWN DAC_OVERRIDE FOWNER SETGID SETUID` | sin red externa | El entrypoint hace chown de `PGDATA` y baja de privilegios |
-| api | definido por la imagen (Fase 4) | `ALL` − | `read_only`, tmpfs `/tmp` | Proceso Node sin necesidades especiales |
+| api | `node` (uid 1000, imagen) + grupo suplementario `jarvis-agent` (`group_add`) | `ALL` − | `read_only`, tmpfs `/tmp`, `/run/jarvis-agent` `:ro` | Proceso Node sin necesidades especiales; el grupo solo da acceso al socket de `jarvis-agent` (catálogo cerrado, ADR-0010) |
 | docker-socket-proxy | root | por defecto de Docker | `read_only`, socket `:ro`, `POST=0` | HAProxy necesita leer el socket (root:docker) |
 | ollama | root | `ALL` − | — | Escribe en un bind mount de root; no necesita caps |
 | whisper | root → `PUID` (s6) | `ALL` − + `CHOWN DAC_OVERRIDE FOWNER SETGID SETUID` | — | El init s6 de linuxserver hace chown de `/config` y baja a `PUID` |
@@ -155,6 +179,7 @@ verificado.
 | homeassistant | root | por defecto de Docker | `network_mode: host` | Descubrimiento mDNS/SSDP; integraciones DHCP/ping usan `NET_RAW` |
 | ntfy | root | `ALL` − | `read_only` | — |
 | jellyfin | root | `ALL` − | biblioteca `:ro` | — |
+| radarr, sonarr, prowlarr, qbittorrent | root → `PUID` (s6) | `ALL` − + `CHOWN DAC_OVERRIDE FOWNER SETGID SETUID` | puertos solo en loopback | Igual que whisper: el init s6 de linuxserver hace chown de `/config` y baja a `PUID` |
 | frigate | root (s6) | por defecto de Docker | sin `privileged` | El ejemplo oficial marca `privileged` como "puede no ser necesario". La GPU entra por reserva NVIDIA; las cámaras IP no necesitan dispositivos del host |
 
 ## 7. GPU (RTX 2060 12 GB) — supuestos y verificaciones pendientes
@@ -186,6 +211,10 @@ Límites por defecto. Se configuran por `.env` y los consumos son estimados (sys
 | homeassistant | 1g | — | — |
 | ntfy | 128m | — | — |
 | jellyfin | 1536m | 2 | ~0,3 GB/stream |
+| radarr | 512m | 1 | — |
+| sonarr | 512m | 1 | — |
+| prowlarr | 256m | 1 | — |
+| qbittorrent | 512m | 1 | — |
 | frigate | 3g (incluye tmpfs de 1 GB) | 2 | ~1 GB |
 
 | Escenario | Profiles | RAM máx. (límites) |
@@ -194,10 +223,18 @@ Límites por defecto. Se configuran por `.env` y los consumos son estimados (sys
 | MVP (Fase 4–5) | `core: app` + `ai: llm` | ~5,5 GB |
 | Hogar + voz (Fase 6–7) | `core: app,panel` + `ai: llm,voice` + `home` + `notify` | ~8,7 GB |
 | + multimedia | lo anterior + `jellyfin` | ~10,2 GB |
-| + cámaras | lo anterior + `frigate` | ~13,2 GB → **no recomendado** con 16 GB (SO + Caddy + caché de página). Con Frigate activo, detener `media` o usar un LLM más chico |
+| + *arr (Wave 3) | lo anterior + `arr` + `downloads` | ~12 GB (los límites suman 1,75 GB; el uso real de *arr ronda 500–800 MB según ADR-0018) |
+| + cámaras | lo anterior (sin *arr) + `frigate` | ~13,2 GB → **no recomendado** con 16 GB (SO + Caddy + caché de página). Con Frigate activo, detener `media` (incluido `arr`/`downloads`) o usar un LLM más chico |
 
-Gaming Mode ([ADR-0017](../../docs/decisions/0017-gaming-mode-and-tv-output.md)) libera la VRAM
-deteniendo `ai`, `media` y `cameras` (`docker compose stop`).
+Gaming Mode ([ADR-0017](../../docs/decisions/0017-gaming-mode-and-tv-output.md)) libera la VRAM, la
+CPU y el disco deteniendo **solo los contenedores que estaban corriendo** de esta lista: `ollama`,
+`whisper` y `piper` (`ai`), `frigate` (`cameras`), `jellyfin` y `qbittorrent` (`media`), con
+`docker stop` desde `jarvis-gaming-prepare` (antes descarga los modelos de Ollama con `keep_alive: 0`).
+Al salir, `jarvis-gaming-restore` arranca exactamente esos (y al boot si hubo un corte de luz).
+Siguen activos `core`, `home`, `notify`, `searxng` y radarr/sonarr/prowlarr. Como Frigate se detiene,
+`gaming.start` avisa por ntfy que las cámaras quedan en pausa y `gaming.stop` que se restauran. La
+sesión corre como la cuenta dedicada `jarvis-gaming` (sin acceso a Docker). Detalle:
+[gaming.md](../ansible/docs/procedures/gaming.md#qué-se-detiene-y-qué-se-restaura).
 
 ## 9. Operación
 
@@ -249,6 +286,7 @@ cd infra/compose/<stack>
 cp .env.example .env            # completar las variables obligatorias con valores de desarrollo
 docker network create --internal jarvis-ai      # una vez
 docker network create --internal jarvis-notify  # una vez
+docker network create --internal jarvis-media   # una vez
 docker compose -f compose.yaml -f compose.dev.yaml --profile <p> up
 ```
 
@@ -270,7 +308,7 @@ Diferencias de `compose.dev.yaml` con producción:
 - **Qué hace:** API NestJS de JARVIS (`api`), sus migraciones (`migrate`, one-shot), su base de
   datos (`postgres`) y el acceso de solo lectura a la API Docker para el panel del homelab
   (`docker-socket-proxy`, `CONTAINERS=1`, `INFO=1`, `POST=0`).
-- **Dependencias:** redes externas `jarvis-ai` y `jarvis-notify` creadas. Imágenes
+- **Dependencias:** redes externas `jarvis-ai`, `jarvis-notify` y `jarvis-media` creadas. Imágenes
   `jarvis/api:<JARVIS_API_TAG>` y `jarvis/api-migrate:<JARVIS_API_TAG>` construidas **en el
   servidor** desde `apps/api/Dockerfile` (no se publican en ningún registry; ver
   [apps/api/README.md › Imagen Docker](../../apps/api/README.md#imagen-docker)).
@@ -283,6 +321,21 @@ Diferencias de `compose.dev.yaml` con producción:
   seguiría mostrando el inodo viejo (y, si el archivo no existe, Docker crearía un directorio con
   su nombre). No guardar secretos en `/var/lib/jarvis`. Si el rol `backup` no se aplicó, Docker crea
   el directorio vacío y la API informa `available: false`. Validado solo con `docker compose config`.
+- **Agente de host (Fase 8, [ADR-0010](../../docs/decisions/0010-controlled-admin-operations.md)):**
+  `api` monta `/run/jarvis-agent` en **solo lectura** (alcanza para `connect()` a un socket Unix; la
+  API no puede crear ni reemplazar archivos ahí) y se suma al grupo `jarvis-agent` con
+  `group_add: ${JARVIS_AGENT_GID}`. Permisos en el host: directorio `0750 jarvis-agent:jarvis-agent`
+  (systemd `RuntimeDirectory` + `tmpfiles.d`), socket `agent.sock` `0660`. `HOST_AGENT_SOCKET_PATH`
+  vale por defecto `/run/jarvis-agent/agent.sock`. `JARVIS_AGENT_GID` es **obligatorio** y lo escribe
+  `deploy.yml` en el `.env` (`getent group jarvis-agent`; crea el grupo si no existe, así `core` se
+  puede desplegar antes que el agente). Se monta el directorio y no el socket porque el agente lo
+  recrea en cada arranque; `RuntimeDirectoryPreserve=yes` mantiene el mismo inodo entre reinicios.
+  Sin el agente instalado, las tools `host.*` / `gaming.*` fallan con "No se pudo conectar al socket"
+  y el resto de la API sigue igual. El agente no está en el grupo `docker`: `host.restart_service`
+  reinicia los contenedores de la lista cerrada `agent_restartable_containers` (rol `agent`) a través
+  de la unidad root endurecida `jarvis-restart@<id>.service` (revisión de seguridad de ADR-0010), y
+  tarda hasta ~65 s en responder. Ver
+  [procedimiento agent.yml](../ansible/docs/procedures/agent.md). Validado solo con `docker compose config`.
 - **Iniciar:** `--profile db` (solo Postgres, paso 1 del plan) → `--profile migrate run --rm migrate`
   → `--profile app` (Postgres + API) → `--profile panel` (Fase 7).
 - **Detener:** `--profile app --profile panel stop`.
@@ -355,15 +408,62 @@ Diferencias de `compose.dev.yaml` con producción:
 
 ### media
 
-- **Qué hace:** servidor multimedia Jellyfin con transcodificación NVENC. La biblioteca se monta en
-  solo lectura.
-- **Dependencias:** `/srv/data` y `/srv/fast` montados, GPU (opcional: sin ella transcodifica en
-  CPU, limitado a 2 cores). Excepción LAN documentada en network-architecture (vía Caddy).
-- **Iniciar / detener:** `--profile jellyfin up -d` / `--profile jellyfin stop`.
-- **Actualizar:** §9.2. Jellyfin migra su base de datos al subir de versión: respaldar
-  `/srv/appdata/jellyfin` antes.
-- **Recuperar datos:** restaurar `/srv/appdata/jellyfin` desde restic (como en `home`). La
-  multimedia no tiene backup (re-obtenible) y la caché se regenera.
+- **Qué hace:** servidor multimedia Jellyfin con transcodificación NVENC (biblioteca montada en
+  solo lectura) y automatización *arr (Wave 3, ADR-0018): `radarr` (películas), `sonarr` (series),
+  `prowlarr` (indexadores) y, opcional, `qbittorrent` (descargas, sin VPN paga obligatoria).
+  JARVIS los usa con las tools `media.*` y recibe un webhook al completar cada importación.
+- **Estado:** implementado y probado en desarrollo (tests unitarios, servicios simulados);
+  **pendiente de verificación en el host** (tags de imagen, permisos `PUID/PGID`, GPU, webhook real).
+- **Profiles:** `jellyfin` (Jellyfin) | `arr` (radarr, sonarr, prowlarr) | `downloads` (qbittorrent).
+- **Dependencias:** `/srv/data` y `/srv/fast` montados, red externa `jarvis-media`, GPU (opcional: sin
+  ella Jellyfin transcodifica en CPU, limitado a 2 cores). Excepción LAN documentada en
+  network-architecture (vía Caddy). El rol `directories` todavía **no** crea
+  `/srv/appdata/{radarr,sonarr,prowlarr,qbittorrent}`, `/srv/fast/downloads` ni
+  `/srv/data/media/{movies,series}`: crearlos con dueño `PUID:PGID` antes del primer arranque.
+- **Redes:** jellyfin, radarr y sonarr se unen a `jarvis-media` (internal) para hablar con la `api`.
+  La salida a Internet y los puertos en loopback van por dos bridges separados: `jarvis-media_jellyfin`
+  (solo jellyfin) y `jarvis-media_arr` (radarr, sonarr, prowlarr, qbittorrent). prowlarr y
+  qbittorrent están **solo** en `arr`: la `api` y jellyfin no los alcanzan. En Radarr/Sonarr, el
+  cliente de descargas es `http://qbittorrent:8085` y Prowlarr es `http://prowlarr:9696` (por `arr`);
+  en Prowlarr, las apps Radarr/Sonarr son `http://radarr:7878` y `http://sonarr:8989`.
+- **Iniciar / detener:** `--profile jellyfin --profile arr up -d` (agregar `--profile downloads` solo
+  cuando haga falta) / `--profile jellyfin --profile arr --profile downloads stop`.
+- **Conectar la API (`core`):** en el `.env` de `core`, `RADARR_BASE_URL=http://radarr:7878`,
+  `SONARR_BASE_URL=http://sonarr:8989`, `JELLYFIN_BASE_URL=http://jellyfin:8096` y sus API keys
+  (Radarr/Sonarr: *Settings → General*; Jellyfin: *Dashboard → API Keys*). Sin URL **y** key, la tool
+  correspondiente responde "no está configurado".
+- **Webhook Radarr/Sonarr → JARVIS:** definir `MEDIA_WEBHOOK_SECRET` (mín. 32 caracteres sin
+  espacios, `openssl rand -hex 32`) en el `.env` de `core`. En Radarr y Sonarr: *Settings → Connect → + →
+  Webhook*:
+  - URL: `http://api:3000/api/v1/webhooks/media`, método `POST`. Solo se alcanza dentro de
+    `jarvis-media`: Caddy responde `404` a `/api/v1/webhooks/*`.
+  - Headers: `X-Media-Webhook-Secret: <MEDIA_WEBHOOK_SECRET>` y `x-jarvis-csrf: 1`.
+  - Eventos: **On Import** y **On Upgrade** (ambos llegan como `eventType: Download`; `isUpgrade`
+    los distingue). El resto de eventos (incluido *Test*) se aceptan sin notificar.
+  - La autenticación corre antes de validar el cuerpo. Sin secreto configurado la API responde `503`;
+    con secreto ausente o incorrecto, `401`; más de 30 pedidos por minuto desde la misma IP, `429`.
+    Cada llamada (aceptada o rechazada) queda en la auditoría como `media.webhook` (sin el secreto).
+    Al importar, la API envía un aviso por ntfy.
+- **`media.request` es L2:** agregar una película o serie dispara descargas, así que la tool es solo
+  `admin` y espera aprobación humana (pantalla Aprobaciones + re-autenticación), como `home.run_script`.
+- **Hardening (checklist, primer arranque y tras cada actualización):**
+  - [ ] Radarr y Sonarr: *Settings → General → Authentication Required* = **Enabled** (no
+    "Disabled for Local Addresses": dentro de las redes Docker todo es "local").
+  - [ ] Prowlarr: igual que Radarr/Sonarr.
+  - [ ] qBittorrent (*Options → Web UI*): desactivar **Bypass authentication for clients on localhost**
+    y **Bypass authentication for clients in whitelisted IP subnets**; cambiar la contraseña inicial.
+  - [ ] qBittorrent (*Options → Connection*): desactivar **UPnP / NAT-PMP** (no abrir puertos en el router).
+  - [ ] qBittorrent (*Options → BitTorrent*): limitar el seeding (ratio y/o tiempo) y que al alcanzarlo
+    pause o elimine el torrent.
+- **Hardlinks:** las descargas están en el SSD (`/srv/fast/downloads`) y la biblioteca en el HDD
+  (`/srv/data/media`): son **filesystems distintos**, así que Radarr/Sonarr no pueden hacer hardlink y
+  cada importación es una **copia** (I/O extra en el HDD y espacio duplicado hasta que qBittorrent
+  borra el torrent terminado). Aceptado por el tamaño del SSD (120 GB); limitar el seeding.
+- **Actualizar:** §9.2. Jellyfin y las *arr migran su base de datos al subir de versión: respaldar
+  `/srv/appdata/<servicio>` antes. Los tags de imagen están fijados literalmente en
+  `media/compose.yaml` (igual que Jellyfin): cambiarlos ahí tras verificar que existen.
+- **Recuperar datos:** restaurar `/srv/appdata/<servicio>` desde restic (como en `home`). La
+  multimedia y las descargas no tienen backup (re-obtenibles) y la caché se regenera.
 
 ### cameras
 
@@ -393,6 +493,10 @@ Cada `<stack>/.env.example` documenta todas sus variables. Obligatorias o secret
 | core | `SESSION_SECRET` | secreto, obligatorio | Vault |
 | core | `JARVIS_API_TAG` | obligatorio | Vault / variables del deploy |
 | core | `NTFY_TOKEN`, `HA_TOKEN` | secreto, opcional | Vault |
+| core | `RADARR_API_KEY`, `SONARR_API_KEY`, `JELLYFIN_API_KEY`, `MEDIA_WEBHOOK_SECRET` | secreto, opcional | Vault |
+| core | `JARVIS_AGENT_GID` | obligatorio (no secreto) | `deploy.yml` (`getent group jarvis-agent`); el Vault solo lo sobrescribe |
+| core | `HOST_AGENT_SOCKET_PATH`, `GAMING_TV_HDMI_SOURCE` | opcional | defaults del compose (`/run/jarvis-agent/agent.sock`, `HDMI1`) |
+| core | `GAMING_TV_RESTORE_SOURCE`, `GAMING_CLOUD_FALLBACK` | opcional | defaults del compose (vacío = no tocar el TV al salir; `false` = sin derivar a cloud durante Gaming Mode) |
 | notify | `NTFY_BASE_URL` | obligatorio | Vault |
 | cameras | `FRIGATE_RTSP_PASSWORD` | secreto, opcional | Vault |
 
