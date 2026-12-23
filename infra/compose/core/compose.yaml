@@ -130,7 +130,7 @@ services:
       JELLYFIN_API_KEY: ${JELLYFIN_API_KEY:-}
       SAMSUNG_TV_ENTITY_ID: ${SAMSUNG_TV_ENTITY_ID:-media_player.samsung_tv}
       MEDIA_WEBHOOK_SECRET: ${MEDIA_WEBHOOK_SECRET:-}
-      HOST_AGENT_SOCKET_PATH: ${HOST_AGENT_SOCKET_PATH:-}
+      HOST_AGENT_SOCKET_PATH: ${HOST_AGENT_SOCKET_PATH:-/run/jarvis-agent/agent.sock}
       GAMING_TV_HDMI_SOURCE: ${GAMING_TV_HDMI_SOURCE:-HDMI1}
       AUTOMATION_ENABLED: ${AUTOMATION_ENABLED:-true}
       MORNING_BRIEFING_HOUR: ${MORNING_BRIEFING_HOUR:-8}
@@ -141,6 +141,14 @@ services:
       # Read-only, whole directory: jarvis-backup replaces the file atomically (mv), which a
       # single-file bind mount would not follow (it keeps the old inode). Nothing secret lives here.
       - /var/lib/jarvis:/var/lib/jarvis:ro
+      # jarvis-agent (ADR-0010, infra/ansible role "agent"): directory holding the Unix socket.
+      # Whole directory, not the socket file: the agent recreates the socket on every start.
+      # Read-only is enough to connect() to a socket; the api cannot create or replace files here.
+      - /run/jarvis-agent:/run/jarvis-agent:ro
+    # Supplementary group jarvis-agent: x on /run/jarvis-agent (0750) and rw on agent.sock (0660).
+    # deploy.yml renders the host gid into .env (getent group jarvis-agent).
+    group_add:
+      - "${JARVIS_AGENT_GID:?JARVIS_AGENT_GID is required (gid of group jarvis-agent, rendered by deploy.yml)}"
     extra_hosts:
       # Home Assistant uses host networking (ADR-0009).
       - "host.docker.internal:host-gateway"

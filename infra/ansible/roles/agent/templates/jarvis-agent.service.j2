@@ -1,3 +1,4 @@
+# Managed by Ansible (role agent). ADR-0010.
 [Unit]
 Description=JARVIS Host Agent (closed-catalog L2 action executor)
 After=network-online.target docker.service
@@ -8,17 +9,22 @@ Type=simple
 User={{ agent_user }}
 Group={{ agent_group }}
 WorkingDirectory={{ agent_install_dir }}
+Environment=NODE_ENV=production
 Environment=JARVIS_AGENT_SOCKET={{ agent_socket_path }}
 ExecStart={{ agent_node_bin }} {{ agent_install_dir }}/dist/main.js
-RuntimeDirectory=jarvis-agent
+# Owned by {{ agent_user }}:{{ agent_group }}; group x lets the api container (group_add) reach the socket.
+RuntimeDirectory={{ agent_runtime_dir | basename }}
 RuntimeDirectoryMode=0750
+# Keep the directory inode across restarts: the api container bind-mounts it, and a recreated
+# directory would leave the container looking at the old, empty one.
+RuntimeDirectoryPreserve=yes
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/run/jarvis-agent
+ReadWritePaths={{ agent_runtime_dir }}
 
 [Install]
 WantedBy=multi-user.target

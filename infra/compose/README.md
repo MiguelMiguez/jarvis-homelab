@@ -171,7 +171,7 @@ verificado.
 | Servicio | Usuario | Capabilities | Otros | Justificación |
 |---|---|---|---|---|
 | postgres | root → `postgres` (gosu) | `ALL` − + `CHOWN DAC_OVERRIDE FOWNER SETGID SETUID` | sin red externa | El entrypoint hace chown de `PGDATA` y baja de privilegios |
-| api | definido por la imagen (Fase 4) | `ALL` − | `read_only`, tmpfs `/tmp` | Proceso Node sin necesidades especiales |
+| api | `node` (uid 1000, imagen) + grupo suplementario `jarvis-agent` (`group_add`) | `ALL` − | `read_only`, tmpfs `/tmp`, `/run/jarvis-agent` `:ro` | Proceso Node sin necesidades especiales; el grupo solo da acceso al socket de `jarvis-agent` (catálogo cerrado, ADR-0010) |
 | docker-socket-proxy | root | por defecto de Docker | `read_only`, socket `:ro`, `POST=0` | HAProxy necesita leer el socket (root:docker) |
 | ollama | root | `ALL` − | — | Escribe en un bind mount de root; no necesita caps |
 | whisper | root → `PUID` (s6) | `ALL` − + `CHOWN DAC_OVERRIDE FOWNER SETGID SETUID` | — | El init s6 de linuxserver hace chown de `/config` y baja a `PUID` |
@@ -314,6 +314,18 @@ Diferencias de `compose.dev.yaml` con producción:
   seguiría mostrando el inodo viejo (y, si el archivo no existe, Docker crearía un directorio con
   su nombre). No guardar secretos en `/var/lib/jarvis`. Si el rol `backup` no se aplicó, Docker crea
   el directorio vacío y la API informa `available: false`. Validado solo con `docker compose config`.
+- **Agente de host (Fase 8, [ADR-0010](../../docs/decisions/0010-controlled-admin-operations.md)):**
+  `api` monta `/run/jarvis-agent` en **solo lectura** (alcanza para `connect()` a un socket Unix; la
+  API no puede crear ni reemplazar archivos ahí) y se suma al grupo `jarvis-agent` con
+  `group_add: ${JARVIS_AGENT_GID}`. Permisos en el host: directorio `0750 jarvis-agent:jarvis-agent`
+  (systemd `RuntimeDirectory` + `tmpfiles.d`), socket `agent.sock` `0660`. `HOST_AGENT_SOCKET_PATH`
+  vale por defecto `/run/jarvis-agent/agent.sock`. `JARVIS_AGENT_GID` es **obligatorio** y lo escribe
+  `deploy.yml` en el `.env` (`getent group jarvis-agent`; crea el grupo si no existe, así `core` se
+  puede desplegar antes que el agente). Se monta el directorio y no el socket porque el agente lo
+  recrea en cada arranque; `RuntimeDirectoryPreserve=yes` mantiene el mismo inodo entre reinicios.
+  Sin el agente instalado, las tools `host.*` / `gaming.*` fallan con "No se pudo conectar al socket"
+  y el resto de la API sigue igual. Ver
+  [procedimiento agent.yml](../ansible/docs/procedures/agent.md). Validado solo con `docker compose config`.
 - **Iniciar:** `--profile db` (solo Postgres, paso 1 del plan) → `--profile migrate run --rm migrate`
   → `--profile app` (Postgres + API) → `--profile panel` (Fase 7).
 - **Detener:** `--profile app --profile panel stop`.
@@ -472,6 +484,8 @@ Cada `<stack>/.env.example` documenta todas sus variables. Obligatorias o secret
 | core | `JARVIS_API_TAG` | obligatorio | Vault / variables del deploy |
 | core | `NTFY_TOKEN`, `HA_TOKEN` | secreto, opcional | Vault |
 | core | `RADARR_API_KEY`, `SONARR_API_KEY`, `JELLYFIN_API_KEY`, `MEDIA_WEBHOOK_SECRET` | secreto, opcional | Vault |
+| core | `JARVIS_AGENT_GID` | obligatorio (no secreto) | `deploy.yml` (`getent group jarvis-agent`); el Vault solo lo sobrescribe |
+| core | `HOST_AGENT_SOCKET_PATH`, `GAMING_TV_HDMI_SOURCE` | opcional | defaults del compose (`/run/jarvis-agent/agent.sock`, `HDMI1`) |
 | notify | `NTFY_BASE_URL` | obligatorio | Vault |
 | cameras | `FRIGATE_RTSP_PASSWORD` | secreto, opcional | Vault |
 

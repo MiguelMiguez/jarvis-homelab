@@ -20,18 +20,24 @@ const DOCKER_BIN = '/usr/bin/docker';
 const SYSTEMCTL_BIN = '/usr/bin/systemctl';
 const APT_GET_BIN = '/usr/bin/apt-get';
 
+/**
+ * Containers that may be restarted. Ids must match RESTARTABLE_SERVICES in
+ * apps/api/src/tools/builtin/admin-tools.ts (asserted by the api test suite).
+ * The api container is intentionally excluded: restarting it from an api request would
+ * kill the caller and lose the approval result / audit trail.
+ */
 export const RESTARTABLE_CONTAINERS = [
   { id: 'ollama', container: 'jarvis-ai-ollama-1' },
   { id: 'whisper', container: 'jarvis-ai-whisper-1' },
   { id: 'piper', container: 'jarvis-ai-piper-1' },
   { id: 'searxng', container: 'jarvis-ai-searxng-1' },
-  { id: 'api', container: 'jarvis-core-api-1' },
   { id: 'homeassistant', container: 'jarvis-home-homeassistant-1' },
   { id: 'ntfy', container: 'jarvis-notify-ntfy-1' },
   { id: 'jellyfin', container: 'jarvis-media-jellyfin-1' },
   { id: 'radarr', container: 'jarvis-media-radarr-1' },
   { id: 'sonarr', container: 'jarvis-media-sonarr-1' },
   { id: 'prowlarr', container: 'jarvis-media-prowlarr-1' },
+  { id: 'qbittorrent', container: 'jarvis-media-qbittorrent-1' },
 ] as const;
 
 const RESTART_ACTIONS: readonly ActionSpec[] = RESTARTABLE_CONTAINERS.map((entry) => ({

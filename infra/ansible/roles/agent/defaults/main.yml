@@ -2,7 +2,41 @@
 # Role agent: host-side closed-catalog executor (Phase 8, ADR-0010).
 agent_user: jarvis-agent
 agent_group: jarvis-agent
-agent_install_dir: /opt/jarvis/repo/apps/agent
-agent_socket_path: /run/jarvis-agent/agent.sock
-agent_node_bin: /usr/bin/node
+# Membership in "docker" is root-equivalent: required for restart:<container> (ADR-0010, risks).
 agent_allow_docker_group: true
+
+# Runtime directory + socket. The api container bind-mounts the directory (compose core) and
+# joins agent_group through group_add (JARVIS_AGENT_GID, rendered by deploy.yml).
+agent_runtime_dir: /run/jarvis-agent
+agent_socket_path: "{{ agent_runtime_dir }}/agent.sock"
+
+# Source checkout (copied to the server by hand, see docs/procedures/agent.md) and build user.
+# The build runs as this non-root user, who must own (or be able to write) the checkout.
+agent_repo_dir: /opt/jarvis/repo
+agent_build_user: "{{ jarvis_admin_user }}"
+# Same pin as packageManager in the root package.json; corepack fetches it once per user cache.
+agent_pnpm_version: 12.30.1
+
+# Installed artifacts (root-owned, read-only for the service user: the agent cannot rewrite itself).
+agent_install_dir: /opt/jarvis/agent
+
+# Node.js runtime: official tarball, pinned version and SHA-256 (from nodejs.org SHASUMS256.txt).
+# Same major/minor as NODE_IMAGE in apps/api/Dockerfile. Kept outside /opt/jarvis (backed up by restic).
+agent_node_version: 24.24.0
+agent_node_arch: "{{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'x64' }}"
+agent_node_sha256:
+  x64: e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
+  arm64: 1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31
+agent_node_root: /usr/local/lib/jarvis-node
+agent_node_dir: "{{ agent_node_root }}/node-v{{ agent_node_version }}-linux-{{ agent_node_arch }}"
+agent_node_bin: "{{ agent_node_dir }}/bin/node"
+agent_node_download_dir: /var/cache/jarvis
+
+# Exact systemd units jarvis-agent may start/stop through polkit (must match apps/agent/src/catalog.ts).
+agent_polkit_units:
+  - jarvis-backup.service
+  - jarvis-backup-check.service
+  - jarvis-gaming.service
+agent_polkit_verbs:
+  - start
+  - stop

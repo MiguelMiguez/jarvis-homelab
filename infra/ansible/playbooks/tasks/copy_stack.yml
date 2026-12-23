@@ -20,9 +20,14 @@
   ansible.builtin.copy:
     content: |
       # Managed by Ansible (deploy.yml). Values come from Ansible Vault.
-      {% for key, value in (deploy_stack_env | default({})).get(deploy_stack, {}).items() %}
+      {% set deploy_env = (deploy_stack_env | default({})).get(deploy_stack, {}) %}
+      {% for key, value in deploy_env.items() %}
       {{ key }}={{ value }}
       {% endfor %}
+      {% if deploy_stack == 'core' and 'JARVIS_AGENT_GID' not in deploy_env and deploy_agent_gid | default('') | string | length > 0 %}
+      # gid of the jarvis-agent group on this host (getent), read by deploy.yml.
+      JARVIS_AGENT_GID={{ deploy_agent_gid }}
+      {% endif %}
     dest: "/opt/jarvis/compose/{{ deploy_stack }}/.env"
     owner: root
     group: root

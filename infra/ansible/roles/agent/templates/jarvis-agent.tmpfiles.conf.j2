@@ -1,0 +1,3 @@
+# Managed by Ansible (role agent). Creates the jarvis-agent runtime directory early at boot
+# (before docker.service), so the api bind mount always points at the directory the agent uses.
+d {{ agent_runtime_dir }} 0750 {{ agent_user }} {{ agent_group }} -

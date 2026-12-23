@@ -10,6 +10,12 @@ cada stack es manual y por fase ([ADR-0016](../../../../docs/decisions/0016-ansi
 Los stacks disponibles están en [`infra/compose/`](../../../compose/README.md). Ningún stack se
 despliega por defecto: `deploy_stacks: []` hasta habilitarlos por fase. `compose.dev.yaml` nunca se copia.
 
+Si `core` está en `deploy_stacks`, además crea el grupo de sistema `jarvis-agent` si no existe
+(idempotente, misma definición que el rol [agent](./agent.md)), lee su gid con `getent` y agrega
+`JARVIS_AGENT_GID=<gid>` al `.env` de `core` (obligatorio para `group_add` del `api`). Un valor en
+`vault_deploy_stack_env.core.JARVIS_AGENT_GID` tiene prioridad. Así `core` se puede desplegar antes
+que el agente; en ese caso las tools `host.*` / `gaming.*` fallan al conectar hasta aplicar `agent.yml`.
+
 ## Requisitos
 
 - [docker](./docker.md) aplicado.

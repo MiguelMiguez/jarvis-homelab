@@ -1,0 +1,14 @@
+// Managed by Ansible (role agent). ADR-0010.
+// Lets ONLY the {{ agent_user }} user start/stop the exact units of the jarvis-agent catalog.
+// Anything else falls through to the polkit defaults (admin authentication, unavailable to it).
+polkit.addRule(function (action, subject) {
+  if (action.id !== 'org.freedesktop.systemd1.manage-units' || subject.user !== '{{ agent_user }}') {
+    return polkit.Result.NOT_HANDLED;
+  }
+  var units = {{ agent_polkit_units | to_json }};
+  var verbs = {{ agent_polkit_verbs | to_json }};
+  if (units.indexOf(action.lookup('unit')) !== -1 && verbs.indexOf(action.lookup('verb')) !== -1) {
+    return polkit.Result.YES;
+  }
+  return polkit.Result.NOT_HANDLED;
+});

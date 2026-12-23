@@ -41,3 +41,31 @@ LLM) control total del host. Montar `docker.sock` en un contenedor equivale a ro
 
 ## Consecuencias
 Revisión de seguridad del agente obligatoria antes de habilitarlo.
+
+## Estado de implementación
+- **Wave 4 (2026-12-23):** implementada en el repo y probada solo en desarrollo (tests unitarios;
+  los que usan socket Unix se omiten en Windows y corren en Linux):
+  - `apps/agent`: servidor HTTP solo sobre socket Unix (`/run/jarvis-agent/agent.sock`, `0660`),
+    cuerpo exacto `{ actionId, requestId }` (otros campos → `400`, fuera de catálogo → `404`),
+    `execFile` sin shell, salida recortada a 8 KiB.
+  - Catálogo: `restart:<id>` para `ollama`, `whisper`, `piper`, `searxng`, `homeassistant`, `ntfy`,
+    `jellyfin`, `radarr`, `sonarr`, `prowlarr`, `qbittorrent`; `backup:run`, `backup:check`,
+    `apt:list-upgrades` (simulación) y `gaming:start` / `gaming:stop` (ADR-0017). **`api` quedó fuera**:
+    reiniciarse a sí misma perdería el resultado de la aprobación. Un test del API exige que su enum
+    y el catálogo del agente sean idénticos.
+  - API: tools `host.*` y `gaming.*` L2, solo `admin`, con aprobación humana y marcadas
+    `personal` (nunca se ofrecen a LLMs cloud, ADR-0007). `HostAgentClient` valida la forma de la
+    respuesta, la limita a 64 KiB y convierte un `500` con resultado de ejecución en
+    `execution_failed` con `exitCode` y un extracto de `stderr` (≤ 500 caracteres).
+  - Host (rol Ansible `agent`): usuario de sistema `jarvis-agent` (grupo `docker`), Node 24 fijado
+    con SHA-256, build no-root con `--frozen-lockfile --ignore-scripts`, código instalado como `root`
+    (el agente no puede reescribirse), unidad systemd endurecida y regla polkit que permite **solo**
+    `start`/`stop` de `jarvis-backup.service`, `jarvis-backup-check.service` y `jarvis-gaming.service`.
+  - El contenedor `api` monta `/run/jarvis-agent` en solo lectura y se suma al grupo `jarvis-agent`
+    (`group_add`, gid renderizado por `deploy.yml`). Procedimiento:
+    [agent.md](../../infra/ansible/docs/procedures/agent.md).
+- **Pendiente:** ejecutar `agent.yml` en el host y verificar polkit, `docker restart` y el acceso
+  desde el contenedor; **la revisión de seguridad del agente sigue pendiente** (requisito de este
+  ADR). Re-autenticación reciente (TOTP), rate limit específico de acciones y lockout no se
+  revisaron en esta ola.
+- El **Estado** de este ADR sigue en *Propuesta*: aceptarlo es decisión del dueño tras la revisión.

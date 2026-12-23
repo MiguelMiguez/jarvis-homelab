@@ -16,6 +16,7 @@
 > | `apps/api` + `apps/web` (chat, ciclo agente, perfil/memoria, recordatorios, tools L0/L1) | 4–5 | Implementado y testeado en dev; pendiente desplegar actualización en `jarvis` |
 > | Wave 2 en `apps/api`: `web.search` + SearXNG ([ADR-0024](./decisions/0024-local-web-search-searxng.md)), herramientas `home.*` (allowlist por dominio/servicio; scripts solo L2 con aprobación), voz por Wyoming (`/voice/*`), ntfy (`notify.send` solo admin) y jobs de automatización (recordatorios persistidos, alertas, resumen matutino) | 6–7 | Implementado y testeado en dev (unit/e2e, servicios simulados); **pendiente de despliegue y verificación** contra HA, whisper/piper, ntfy y SearXNG reales. Notificaciones solo para admins (tópico ntfy único) |
 > | Wave 3 multimedia ([ADR-0018](./decisions/0018-media-automation-and-calendar.md)): tools `media.*` personales (`search`, `request`, `status`, `play_on_tv`), webhook Radarr/Sonarr → ntfy (`POST /api/v1/webhooks/media`), compose *arr (`radarr`, `sonarr`, `prowlarr`, `qbittorrent` opcional) y red `jarvis-media` | 9 | Implementado y testeado en dev (unit, servicios simulados); **pendiente de despliegue y verificación** contra Radarr/Sonarr/Jellyfin reales y el TV Samsung. ADR-0018 sigue en *Propuesta* |
+> | Wave 4 agente de host y Gaming Mode ([ADR-0010](./decisions/0010-controlled-admin-operations.md), [ADR-0017](./decisions/0017-gaming-mode-and-tv-output.md)): `apps/agent` (catálogo estático por socket Unix, sin parámetros libres), tools L2 personales `host.*` (`restart_service`, `backup_run`, `backup_check`, `apt_list_upgrades`) y `gaming.*` (`start`, `stop`), roles Ansible `agent` (build no-root, systemd, regla polkit) y `gaming`, socket montado en `api` con `group_add` | 8–9 | Implementado y testeado en dev (unit, socket simulado; tests de socket omitidos en Windows); **sin aplicar en el host**: pendientes la corrida de `agent.yml`/`gaming.yml`, la revisión de seguridad del agente y el Gaming Mode completo de ADR-0017. ADR-0010 sigue en *Propuesta* |
 > | Stacks `home`, `ai` (`voice`), `notify`, `media`, `cameras` | 6–10 | Pendientes de despliegue en el host real con `/srv/*` |
 
 ## Resumen
@@ -84,6 +85,9 @@
 - `apps/agent` con catálogo estático; TOTP para admin; confirmación firmada; auditoría.
 - Catálogo inicial: reiniciar contenedores de una lista, disparar backup, `restic check`,
   `apt` en modo simulación (listar actualizaciones).
+- Estado: `apps/agent`, tools L2 `host.*` / `gaming.*` y rol Ansible `agent` implementados en dev
+  (Wave 4), sin aplicar en el host; revisión de seguridad pendiente
+  ([procedimiento](../infra/ansible/docs/procedures/agent.md)).
 - **Salida:** revisión de seguridad del agente; intento de acción fuera de catálogo rechazado.
 
 ## Fase 9 — Multimedia

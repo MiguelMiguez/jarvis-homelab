@@ -11,18 +11,22 @@ import {
   type ToolParametersSchema,
 } from '../tool.types.js';
 
+/**
+ * Must match RESTARTABLE_CONTAINERS ids in apps/agent/src/catalog.ts (asserted in admin-tools.spec.ts).
+ * `api` is intentionally absent: restarting itself would drop the approval result and the audit trail.
+ */
 export const RESTARTABLE_SERVICES = [
   'ollama',
   'whisper',
   'piper',
   'searxng',
-  'api',
   'homeassistant',
   'ntfy',
   'jellyfin',
   'radarr',
   'sonarr',
   'prowlarr',
+  'qbittorrent',
 ] as const;
 
 export type RestartableService = (typeof RESTARTABLE_SERVICES)[number];
@@ -44,6 +48,7 @@ export class HostRestartServiceTool implements ToolDefinition<HostRestartService
   readonly category = 'write' as const;
   readonly riskLevel = 'L2' as const;
   readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
@@ -74,6 +79,7 @@ export class HostBackupRunTool implements ToolDefinition<NoArguments> {
   readonly category = 'write' as const;
   readonly riskLevel = 'L2' as const;
   readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
   readonly parameters = NO_PARAMETERS;
   readonly argsType = NoArguments;
 
@@ -92,6 +98,7 @@ export class HostBackupCheckTool implements ToolDefinition<NoArguments> {
   readonly category = 'write' as const;
   readonly riskLevel = 'L2' as const;
   readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
   readonly parameters = NO_PARAMETERS;
   readonly argsType = NoArguments;
 
@@ -111,6 +118,7 @@ export class HostAptListUpgradesTool implements ToolDefinition<NoArguments> {
   readonly category = 'write' as const;
   readonly riskLevel = 'L2' as const;
   readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
   readonly parameters = NO_PARAMETERS;
   readonly argsType = NoArguments;
 
@@ -133,6 +141,7 @@ export class GamingStartTool implements ToolDefinition<NoArguments> {
   readonly category = 'write' as const;
   readonly riskLevel = 'L2' as const;
   readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
   readonly parameters = NO_PARAMETERS;
   readonly argsType = NoArguments;
   readonly timeoutMs = 30_000;
@@ -175,6 +184,7 @@ export class GamingStopTool implements ToolDefinition<NoArguments> {
   readonly category = 'write' as const;
   readonly riskLevel = 'L2' as const;
   readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
   readonly parameters = NO_PARAMETERS;
   readonly argsType = NoArguments;
 
