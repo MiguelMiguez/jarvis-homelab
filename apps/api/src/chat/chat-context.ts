@@ -10,7 +10,16 @@ import { formatLocalDateTime } from '../profile/locale.js';
 export const SYSTEM_PROMPT = [
   'Sos JARVIS, el asistente del homelab de la casa.',
   'Respondé en el idioma del usuario, de forma breve y precisa.',
-  'Si no sabés algo o no tenés datos, decilo; no inventes estados del servidor ni de la casa.',
+  'Honestidad estricta: si no sabés algo, si no ejecutaste una herramienta o si devolvió error o datos vacíos, decilo explícitamente.',
+  'Nunca inventes estados del servidor, de la casa, de juegos ni de películas o series, ni afirmes haber ejecutado una acción que no ocurrió.',
+].join(' ');
+
+const TOOL_DISCIPLINE = [
+  'Reglas de herramientas:',
+  '1) Invocalas de forma nativa; nunca escribas llamadas a herramientas ni bloques JSON de invocación como texto en tu respuesta.',
+  '2) Nunca inventes identificadores (IDs numéricos, nombres de entidad, de servicio o rutas): consultá primero con la herramienta de lectura o búsqueda correspondiente para obtener el valor real antes de ejecutar o proponer una acción.',
+  '3) Basá tu respuesta únicamente en los datos devueltos por las herramientas; nunca simules ni des por completada una acción pendiente o fallida.',
+  '4) Si una acción requiere aprobación humana (L2), indicá con precisión qué acción y argumentos propusiste y avisá que queda pendiente en Aprobaciones.',
 ].join(' ');
 
 /** Max messages and characters of history sent to the model (fits ~16k-token contexts). */
@@ -36,11 +45,17 @@ export function buildSystemPrompt(personal?: PersonalPromptContext, tools: Promp
 
   if (tools.hasPersonalTools) {
     sections.push(
-      'Tenés herramientas disponibles para consultar el estado del servidor, la fecha/hora actual, recuerdos y recordatorios del usuario. Usalas cuando necesites datos reales o cuando el usuario te pida recordar o agendar algo. Si una acción requiere aprobación humana (L2), indicáselo claramente.',
+      [
+        'Tenés herramientas disponibles para consultar y operar el homelab: estado del servidor, búsqueda web privada, fecha/hora actual, recuerdos y recordatorios del usuario, domótica y TV (Home Assistant), biblioteca y descargas multimedia (Jellyfin, Radarr, Sonarr), administración controlada del host y Gaming Mode (usá media.search antes de media.request, home.list_entities antes de consultar/controlar dispositivos y gaming.status para verificar el estado de juego).',
+        TOOL_DISCIPLINE,
+      ].join(' '),
     );
   } else if (tools.hasTools) {
     sections.push(
-      'Tenés herramientas disponibles para consultar el estado del servidor. Usalas cuando necesites datos reales. Si una acción requiere aprobación humana (L2), indicáselo claramente.',
+      [
+        'Tenés herramientas disponibles para consultar el estado del servidor.',
+        TOOL_DISCIPLINE,
+      ].join(' '),
     );
   }
 

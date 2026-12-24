@@ -80,10 +80,14 @@ describe('buildSystemPrompt', () => {
   };
 
   it('only mentions memories/reminders when personal tools are offered', () => {
-    expect(buildSystemPrompt(undefined, { hasTools: true, hasPersonalTools: true })).toContain('recordatorios');
+    const local = buildSystemPrompt(undefined, { hasTools: true, hasPersonalTools: true });
+    expect(local).toContain('recordatorios');
+    expect(local).toContain('Gaming Mode');
+    expect(local).toContain('Nunca inventes identificadores');
     const cloud = buildSystemPrompt(undefined, { hasTools: true, hasPersonalTools: false });
     expect(cloud).toContain('herramientas');
-    expect(cloud).not.toMatch(/recuerdos|recordatorios/);
+    expect(cloud).toContain('Nunca inventes identificadores');
+    expect(cloud).not.toMatch(/recuerdos|recordatorios|Home Assistant|Jellyfin|Gaming Mode/);
     expect(buildSystemPrompt()).toBe(SYSTEM_PROMPT);
   });
 
