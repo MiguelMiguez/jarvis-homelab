@@ -233,9 +233,9 @@ describe('SystemStatusService', () => {
           temperatureC: 58,
           powerOnHours: 100,
           wearPercent: null,
-          reallocatedSectors: 3,
-          pendingSectors: 0,
-          mediaErrors: null,
+          reallocatedSectors: 5,
+          pendingSectors: 1,
+          mediaErrors: 2,
         },
       ],
     });
@@ -248,12 +248,42 @@ describe('SystemStatusService', () => {
         'GPU temperature is 88°C',
         'CPU temperature is 87.5°C',
         'Disk data SMART health FAILED',
-        'Disk data reports SMART media or sector errors',
+        'Disk data has 1 pending SMART sector(s)',
+        'Disk data has 2 SMART media error(s)',
+        'Disk data has 5 reallocated SMART sectors',
         'Disk data temperature is 58°C',
         'SMART disk status is stale (3 h old)',
         'Host hardware telemetry is stale (240 s old)',
       ]),
     );
+  });
+
+  it('does not degrade on fewer than 5 historical reallocated SMART sectors when disk health passed', async () => {
+    const smart = sampleSmart({
+      disks: [
+        {
+          name: 'system',
+          label: 'SYSTEM',
+          mountPoint: '/',
+          byId: 'ata-wdc',
+          model: 'WDC WDS240G2G0B',
+          serial: 'SER',
+          protocol: 'sata',
+          powerMode: 'active',
+          health: 'passed',
+          temperatureC: 28,
+          powerOnHours: 19_897,
+          wearPercent: 0,
+          reallocatedSectors: 1,
+          pendingSectors: null,
+          mediaErrors: null,
+        },
+      ],
+    });
+
+    const status = await setup({ hardware: sampleHardware(), smart }).service.status();
+    expect(status.status).toBe('ok');
+    expect(status.warnings).toEqual([]);
   });
 
   it('statusFor hides backup repository and SMART serial/byId from non-admins, from the same cached data', async () => {

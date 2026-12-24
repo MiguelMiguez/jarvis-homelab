@@ -28,6 +28,7 @@ export const API_MEMORY_WARNING_PERCENT = 90;
 export const GPU_TEMP_WARNING_C = 85;
 export const CPU_TEMP_WARNING_C = 85;
 export const DISK_TEMP_WARNING_C = 55;
+export const SMART_REALLOCATED_WARNING_THRESHOLD = 5;
 const SECTION_TIMEOUT_MS = 4_000;
 
 export type Section<T> = ({ available: true } & T) | { available: false; reason: string };
@@ -215,8 +216,10 @@ export class SystemStatusService {
     if (s.smart.available) {
       for (const d of s.smart.disks) {
         if (d.health === 'failed') out.push(`Disk ${d.name} SMART health FAILED`);
-        if ((d.reallocatedSectors ?? 0) > 0 || (d.pendingSectors ?? 0) > 0 || (d.mediaErrors ?? 0) > 0) {
-          out.push(`Disk ${d.name} reports SMART media or sector errors`);
+        if ((d.pendingSectors ?? 0) > 0) out.push(`Disk ${d.name} has ${d.pendingSectors} pending SMART sector(s)`);
+        if ((d.mediaErrors ?? 0) > 0) out.push(`Disk ${d.name} has ${d.mediaErrors} SMART media error(s)`);
+        if ((d.reallocatedSectors ?? 0) >= SMART_REALLOCATED_WARNING_THRESHOLD) {
+          out.push(`Disk ${d.name} has ${d.reallocatedSectors} reallocated SMART sectors`);
         }
         if (d.temperatureC !== null && d.temperatureC >= DISK_TEMP_WARNING_C) {
           out.push(`Disk ${d.name} temperature is ${d.temperatureC}°C`);

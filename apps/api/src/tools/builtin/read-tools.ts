@@ -92,12 +92,76 @@ export class MyAiUsageTool implements ToolDefinition<MyUsageArgs> {
   }
 }
 
-/** L0: read-only server status (host, disks, SMART, GPU, temperatures, database, containers, Ollama, backups). Same data as GET /system/status. */
+const GIB = 1024 ** 3;
+const toGiB = (bytes: number): number => Math.round((bytes / GIB) * 10) / 10;
+
+/**
+ * Adds pre-computed GiB fields for LLM readability (small local models frequently miscount digits
+ * in 11-12 digit raw byte integers and confuse GB with TB), while keeping all original fields intact.
+ */
+function formatStatusForLlm(status: SystemStatusView) {
+  return {
+    ...status,
+    host: status.host.available
+      ? {
+          ...status.host,
+          memory: {
+            ...status.host.memory,
+            totalGiB: toGiB(status.host.memory.totalBytes),
+            availableGiB: toGiB(status.host.memory.availableBytes),
+          },
+          swap: status.host.swap
+            ? {
+                ...status.host.swap,
+                totalGiB: toGiB(status.host.swap.totalBytes),
+                usedGiB: toGiB(status.host.swap.usedBytes),
+                freeGiB: toGiB(status.host.swap.freeBytes),
+              }
+            : status.host.swap,
+        }
+      : status.host,
+    disks: status.disks.available
+      ? {
+          ...status.disks,
+          items: status.disks.items.map((d) => ({
+            ...d,
+            totalGiB: toGiB(d.totalBytes),
+            usedGiB: toGiB(d.usedBytes),
+            availableGiB: toGiB(d.availableBytes),
+          })),
+        }
+      : status.disks,
+    gpu: status.gpu.available
+      ? {
+          ...status.gpu,
+          vramTotalGiB: toGiB(status.gpu.vramTotalBytes),
+          vramUsedGiB: toGiB(status.gpu.vramUsedBytes),
+          vramFreeGiB: toGiB(status.gpu.vramFreeBytes),
+          processes: status.gpu.processes.map((p) => ({
+            ...p,
+            usedVramGiB: toGiB(p.usedVramBytes),
+          })),
+        }
+      : status.gpu,
+    ollama: status.ollama.available
+      ? {
+          ...status.ollama,
+          loadedModels: status.ollama.loadedModels.map((m) => ({
+            ...m,
+            sizeGiB: toGiB(m.sizeBytes),
+            vramGiB: toGiB(m.vramBytes),
+          })),
+        }
+      : status.ollama,
+  };
+}
+
+/** L0: read-only server status (host, disks, SMART, GPU, temperatures, database, containers, Ollama, backups). Same data as GET /system/status, with GiB helpers for LLM accuracy. */
 @Injectable()
 export class HomelabStatusTool implements ToolDefinition<NoArguments> {
   readonly id = 'homelab.status';
   readonly description =
-    'Estado completo del servidor: CPU, temperaturas, memoria y swap, todos los discos con espacio libre y salud SMART, GPU (VRAM, temperatura, uso, consumo y procesos), base de datos, contenedores, modelos en Ollama, backups y advertencias.';
+    'Estado completo del servidor: CPU, temperaturas, memoria y swap (en GiB), todos los discos con espacio en GiB y salud SMART, GPU (VRAM en GiB, temperatura, uso, consumo y procesos), base de datos, contenedores, modelos en Ollama, backups y advertencias.';
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -106,8 +170,8 @@ export class HomelabStatusTool implements ToolDefinition<NoArguments> {
 
   constructor(private readonly system: SystemStatusService) {}
 
-  execute(_args: NoArguments, context: ToolContext): Promise<SystemStatusView> {
-    return this.system.statusFor(context.user.role);
+  async execute(_args: NoArguments, context: ToolContext) {
+    return formatStatusForLlm(await this.system.statusFor(context.user.role));
   }
 }
 
