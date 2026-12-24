@@ -56,8 +56,9 @@ def _resolve_root_disk_by_id() -> str | None:
         if "[" in src:
             src = src.split("[", 1)[0]
         # Walk inverse lsblk dependency tree (LV -> PV partition -> whole NVMe/SATA disk).
+        # Note: omit -d (--nodeps) because it suppresses -s (--inverse) parent traversal.
         res = subprocess.run(
-            ["lsblk", "-ndo", "NAME,TYPE", "-s", src],
+            ["lsblk", "-nro", "NAME,TYPE", "-s", src],
             capture_output=True,
             text=True,
             timeout=5,
