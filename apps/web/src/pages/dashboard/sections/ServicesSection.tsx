@@ -2,18 +2,17 @@ import { Card } from '../../../components/Card';
 import { KeyValueList } from '../../../components/KeyValueList';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { Banner } from '../../../components/Banner';
-import type { BackupStatus, DatabaseSection, GpuSection } from '../../../interfaces';
+import type { BackupStatus, DatabaseSection } from '../../../interfaces';
 import { formatDateTime, formatDuration, formatNumber, formatRelative } from '../../../utils/format';
 import { UnavailableNotice } from './UnavailableNotice';
 
 interface ServicesSectionProps {
   database: DatabaseSection;
-  gpu: GpuSection;
   backups: BackupStatus;
 }
 
-/** Database, GPU and backups: small status cards. */
-export const ServicesSection = ({ database, gpu, backups }: ServicesSectionProps) => (
+/** Database and backups: small status cards (GPU has its own section). */
+export const ServicesSection = ({ database, backups }: ServicesSectionProps) => (
   <>
     <Card title="Base de datos" headingLevel={2}>
       {database.available ? (
@@ -24,14 +23,6 @@ export const ServicesSection = ({ database, gpu, backups }: ServicesSectionProps
         />
       ) : (
         <UnavailableNotice subject="Base de datos" reason={database.reason} />
-      )}
-    </Card>
-
-    <Card title="GPU" subtitle="Requiere el agente de host (Fase 8)" headingLevel={2}>
-      {gpu.available ? (
-        <StatusBadge dot label="Disponible" variant="success" />
-      ) : (
-        <UnavailableNotice subject="GPU" reason={gpu.reason} />
       )}
     </Card>
 

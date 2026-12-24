@@ -1,4 +1,7 @@
-/** Mirrors apps/api chat DTOs and the SSE contract of POST /conversations/:id/messages. */
+/**
+ * Mirrors apps/api chat DTOs and the SSE contract of POST /conversations/:id/messages and
+ * GET /conversations/:id/generation/stream (ADR-0025: generation runs server-side).
+ */
 
 import type { CursorPage } from './pagination.interface';
 
@@ -11,15 +14,40 @@ export type ConversationSensitivity = 'standard' | 'sensitive';
 export const MESSAGE_MAX_CHARS = 8_000;
 export const CONVERSATION_TITLE_MAX_LENGTH = 200;
 
+/**
+ * Persisted message state (ADR-0025). User messages are always `complete`; assistant replies go
+ * pending → streaming → complete | error | cancelled.
+ */
+export type MessageStatus = 'pending' | 'streaming' | 'complete' | 'error' | 'cancelled';
+/** Status of a generation still running server-side. */
+export type ActiveGenerationStatus = 'pending' | 'streaming';
+
+/** `errorCode` of a reply interrupted by an API restart. */
+export const INTERRUPTED_ERROR_CODE = 'interrupted';
+/** `error.code` of the stream (and `errorCode` of the message) after POST …/generation/cancel. */
+export const CANCELLED_ERROR_CODE = 'cancelled';
+
 export interface ChatMessage {
   id: string;
   role: MessageRole;
+  /** For pending/streaming replies: the text generated so far. */
   content: string;
+  status: MessageStatus;
+  /** error/cancelled: LlmError code, `interrupted` (API restart) or `cancelled`. */
+  errorCode: string | null;
+  errorMessage: string | null;
   provider: string | null;
   model: string | null;
   promptTokens: number | null;
   completionTokens: number | null;
   createdAt: string;
+}
+
+/** Reply being generated server-side right now (resume with GET …/generation/stream). */
+export interface ActiveGeneration {
+  /** null while waiting for a provider slot (nothing stored yet). */
+  messageId: string | null;
+  status: ActiveGenerationStatus;
 }
 
 export interface Conversation {
@@ -29,6 +57,13 @@ export interface Conversation {
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
+  activeGeneration: ActiveGeneration | null;
+}
+
+/** Row of GET /conversations. */
+export interface ConversationListEntry extends Conversation {
+  /** Status of the latest assistant message (null = none yet). */
+  lastAssistantStatus: MessageStatus | null;
 }
 
 export interface ConversationDetail extends Conversation {
@@ -36,7 +71,13 @@ export interface ConversationDetail extends Conversation {
   messages: ChatMessage[];
 }
 
-export type ConversationPage = CursorPage<Conversation>;
+export type ConversationPage = CursorPage<ConversationListEntry>;
+
+/** POST …/generation/cancel (200). 204 = nothing active. */
+export interface GenerationCancelResult {
+  messageId: string | null;
+  status: MessageStatus;
+}
 
 export interface ListConversationsQuery {
   archived?: boolean;
@@ -85,10 +126,21 @@ export interface ToolResultEventData {
   message?: string;
 }
 
-/** Event name -> payload, in emission order: user_message, start, (delta|tool_call|tool_result)*, done | error. */
+export interface StreamStartEventData {
+  provider: string;
+  model: string;
+  locality: ProviderLocality;
+  /** Assistant message being generated (additive field, ADR-0025). */
+  messageId?: string;
+}
+
+/**
+ * Event name -> payload, in emission order: user_message, start, (delta|tool_call|tool_result)*, done | error.
+ * Shared by POST …/messages and GET …/generation/stream (whose replay merges consecutive deltas).
+ */
 export interface ChatStreamEvents {
   user_message: ChatMessage;
-  start: { provider: string; model: string; locality: ProviderLocality };
+  start: StreamStartEventData;
   delta: { text: string };
   tool_call: ToolCallEventData;
   tool_result: ToolResultEventData;

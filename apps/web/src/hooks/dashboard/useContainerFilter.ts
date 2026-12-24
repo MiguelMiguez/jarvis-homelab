@@ -23,20 +23,11 @@ function matchesState(container: ContainerSummary, filter: ContainerStateFilter)
   }
 }
 
-/** Client-side text + state filter for the containers table. */
+/** Client-side state filter for the containers table (text search lives in the Table header). */
 export function useContainerFilter(items: readonly ContainerSummary[]) {
-  const [query, setQuery] = useState('');
   const [state, setState] = useState<ContainerStateFilter>('all');
 
-  const filtered = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    return items.filter((container) => {
-      if (!matchesState(container, state)) return false;
-      if (!term) return true;
-      return [container.name, container.image, container.project ?? '', container.service ?? '']
-        .some((field) => field.toLowerCase().includes(term));
-    });
-  }, [items, query, state]);
+  const filtered = useMemo(() => items.filter((container) => matchesState(container, state)), [items, state]);
 
-  return { query, setQuery, state, setState, filtered };
+  return { state, setState, filtered };
 }

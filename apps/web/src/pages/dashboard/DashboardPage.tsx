@@ -12,10 +12,14 @@ import { useSystemStatus } from '../../hooks/dashboard/useSystemStatus';
 import { formatTime } from '../../utils/format';
 import { ContainersSection } from './sections/ContainersSection';
 import { DisksSection } from './sections/DisksSection';
+import { GpuSection } from './sections/GpuSection';
 import { HostSection } from './sections/HostSection';
 import { OllamaSection } from './sections/OllamaSection';
 import { RecentActivity } from './sections/RecentActivity';
 import { ServicesSection } from './sections/ServicesSection';
+import { SmartSection } from './sections/SmartSection';
+import { SummarySection } from './sections/SummarySection';
+import { TemperaturesSection } from './sections/TemperaturesSection';
 import './DashboardPage.css';
 
 export const DashboardPage = () => {
@@ -61,7 +65,10 @@ export const DashboardPage = () => {
           {data.status === 'ok' ? (
             <Banner variant="success" title="Todos los sistemas operativos" />
           ) : (
-            <Banner variant="warning" title="Estado degradado">
+            <Banner
+              variant="warning"
+              title={data.warnings.length > 0 ? `Estado degradado · ${data.warnings.length} ${data.warnings.length === 1 ? 'aviso' : 'avisos'}` : 'Estado degradado'}
+            >
               {data.warnings.length > 0 ? (
                 <ul>
                   {data.warnings.map((warning) => (
@@ -75,12 +82,21 @@ export const DashboardPage = () => {
           )}
         </div>
 
+        <SummarySection status={data} />
+
         <HostSection host={data.host} />
 
         <div className="dashboard-page__grid">
           <DisksSection disks={data.disks} />
-          <ServicesSection database={data.database} gpu={data.gpu} backups={data.backups} />
+          <ServicesSection database={data.database} backups={data.backups} />
         </div>
+
+        <div className="dashboard-page__grid dashboard-page__grid--wide">
+          <GpuSection gpu={data.gpu} />
+          <TemperaturesSection temperatures={data.temperatures} />
+        </div>
+
+        <SmartSection smart={data.smart} />
 
         <ContainersSection containers={data.containers} />
 

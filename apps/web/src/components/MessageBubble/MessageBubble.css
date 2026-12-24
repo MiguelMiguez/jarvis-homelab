@@ -97,6 +97,15 @@
   font-size: var(--font-size-xs);
 }
 
+/* Markdown flows normally; whitespace only matters inside code blocks. */
+.message-bubble__content--markdown {
+  white-space: normal;
+}
+
+.message-bubble__content--markdown .message-bubble__caret {
+  vertical-align: middle;
+}
+
 .message-bubble__caret {
   display: inline-block;
   width: var(--spacing-xs);

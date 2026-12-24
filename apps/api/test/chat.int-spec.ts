@@ -181,6 +181,27 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
     });
   }
 
+  /** GET …/generation/stream that resolves once the replay delta arrived; keeps reading until the server ends it. */
+  function openResume(cookie: string, conversationId: string): Promise<{ text: () => string; ended: Promise<void> }> {
+    return new Promise((resolve, reject) => {
+      const req = httpRequest(`${baseUrl}/api/v1/conversations/${conversationId}/generation/stream`, {
+        method: 'GET',
+        headers: { Cookie: cookie },
+      });
+      req.on('response', (res) => {
+        let body = '';
+        const ended = new Promise<void>((done) => res.on('end', () => done()));
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          body += chunk;
+          if (body.includes('event: delta')) resolve({ text: () => body, ended });
+        });
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
   async function waitFor(check: () => Promise<boolean>, timeoutMs = 5_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -199,12 +220,17 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
 
     expect(res.headers['content-type']).toMatch(/^text\/event-stream/);
     const events = parseSse(res.body as string);
-    expect(events.map((e) => e.event)).toEqual(['user_message', 'start', 'delta', 'delta', 'done']);
-    expect(events[0]!.data).toMatchObject({ role: 'user', content: '¿Hola JARVIS?' });
-    expect(events[1]!.data).toEqual({ provider: 'ollama', model: 'fake-model', locality: 'local' });
-    expect(events[2]!.data).toEqual({ text: 'Hola' });
-    expect(events[4]!.data).toEqual({
-      messageId: expect.any(String),
+    // Deltas produced before the client attached are replayed merged: compare the text, not the count.
+    expect(events[0]!.event).toBe('user_message');
+    expect(events[1]!.event).toBe('start');
+    expect(events.at(-1)!.event).toBe('done');
+    expect(events.slice(2, -1).every((e) => e.event === 'delta')).toBe(true);
+    expect(events.slice(2, -1).map((e) => e.data.text).join('')).toBe('Hola mundo');
+    expect(events[0]!.data).toMatchObject({ role: 'user', content: '¿Hola JARVIS?', status: 'complete' });
+    expect(events[1]!.data).toEqual({ provider: 'ollama', model: 'fake-model', locality: 'local', messageId: expect.any(String) });
+    const done = events.at(-1)!;
+    expect(done.data).toEqual({
+      messageId: events[1]!.data.messageId,
       usage: { promptTokens: 21, completionTokens: 2 },
       finishReason: 'stop',
     });
@@ -223,9 +249,19 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
     const detail = await http().get(`/api/v1/conversations/${id}`).set('Cookie', cookie).expect(200);
     expect(detail.body.title).toBe('¿Hola JARVIS?');
     expect(detail.body.messages).toMatchObject([
-      { role: 'user', content: '¿Hola JARVIS?' },
-      { id: events[4]!.data.messageId, role: 'assistant', content: 'Hola mundo', provider: 'ollama', model: 'fake-model', completionTokens: 2 },
+      { role: 'user', content: '¿Hola JARVIS?', status: 'complete' },
+      {
+        id: done.data.messageId,
+        role: 'assistant',
+        content: 'Hola mundo',
+        status: 'complete',
+        errorCode: null,
+        provider: 'ollama',
+        model: 'fake-model',
+        completionTokens: 2,
+      },
     ]);
+    expect(detail.body.activeGeneration).toBeNull();
     await expect(prisma.llmUsage.findFirst({ where: { conversationId: id } })).resolves.toMatchObject({
       provider: 'ollama',
       outcome: 'success',
@@ -307,7 +343,7 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
     ).rejects.toThrow(/cannot be downgraded/);
   });
 
-  it('reports provider failures after the stream started as an SSE error, keeping only the user message', async () => {
+  it('reports provider failures after the stream started as an SSE error and stores the reply as error', async () => {
     const cookie = await newUser();
     const id = await newConversation(cookie);
     scenario = 'not_found';
@@ -317,23 +353,69 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
     const events = parseSse(res.body as string);
     expect(events.map((e) => e.event)).toEqual(['user_message', 'start', 'error']);
     expect(events[2]!.data).toMatchObject({ code: 'model_not_found', retryable: false });
-    await expect(prisma.message.findMany({ where: { conversationId: id } })).resolves.toMatchObject([{ role: 'user' }]);
+    await expect(
+      prisma.message.findMany({ where: { conversationId: id }, orderBy: { createdAt: 'asc' } }),
+    ).resolves.toMatchObject([
+      { role: 'user', status: 'complete' },
+      { role: 'assistant', status: 'error', errorCode: 'model_not_found', content: '' },
+    ]);
+    const list = await http().get('/api/v1/conversations').set('Cookie', cookie).expect(200);
+    expect(list.body.items[0]).toMatchObject({ id, activeGeneration: null, lastAssistantStatus: 'error' });
   });
 
-  it('stops the generation when the client disconnects, and frees the conversation', async () => {
+  it('keeps generating after the client disconnects; resume replays it; cancel stops it and frees the GPU', async () => {
     const cookie = await newUser();
+    const intruder = await newUser();
     const id = await newConversation(cookie);
     scenario = 'slow';
     const abortsBefore = ollamaAborts;
 
+    // Nothing running yet: resume and cancel answer 204.
+    await http().get(`/api/v1/conversations/${id}/generation/stream`).set('Cookie', cookie).expect(204);
+    await http().post(`/api/v1/conversations/${id}/generation/cancel`).set(CSRF).set('Cookie', cookie).expect(204);
+
     const stream = await openStream(cookie, id);
     // A second message while the first is still generating is refused.
-    await send(cookie, id, { content: 'otro' }).expect(409);
+    const busy = await send(cookie, id, { content: 'otro' }).expect(409);
+    expect(JSON.parse(busy.body as string)).toMatchObject({ code: 'generation_in_progress' });
     stream.disconnect();
+    await sleep(100);
+
+    // The disconnect did not reach the provider: the generation is still running and visible.
+    expect(ollamaAborts).toBe(abortsBefore);
+    const list = await http().get('/api/v1/conversations').set('Cookie', cookie).expect(200);
+    const item = list.body.items.find((c: { id: string }) => c.id === id);
+    expect(item.activeGeneration).toMatchObject({ messageId: expect.any(String), status: 'streaming' });
+    const detail = await http().get(`/api/v1/conversations/${id}`).set('Cookie', cookie).expect(200);
+    expect(detail.body.messages.at(-1)).toMatchObject({ role: 'assistant', status: 'streaming', content: 'Hola' });
+
+    // Other users cannot see or stop it.
+    await http().get(`/api/v1/conversations/${id}/generation/stream`).set('Cookie', intruder).expect(404);
+    await http().post(`/api/v1/conversations/${id}/generation/cancel`).set(CSRF).set('Cookie', intruder).expect(404);
+
+    // Resume: replay of the accumulated text, then the stream stays open (live).
+    const resumed = await openResume(cookie, id);
+    expect(parseSse(resumed.text())).toMatchObject([
+      { event: 'user_message' },
+      { event: 'start', data: { messageId: item.activeGeneration.messageId } },
+      { event: 'delta', data: { text: 'Hola' } },
+    ]);
+
+    const cancel = await http().post(`/api/v1/conversations/${id}/generation/cancel`).set(CSRF).set('Cookie', cookie).expect(200);
+    expect(cancel.body).toEqual({ messageId: item.activeGeneration.messageId, status: 'cancelled' });
+    await resumed.ended;
+    expect(parseSse(resumed.text()).at(-1)).toEqual({
+      event: 'error',
+      data: { code: 'cancelled', message: 'Generation cancelled', retryable: false },
+    });
 
     await waitFor(async () => ollamaAborts > abortsBefore);
     await waitFor(async () => (await prisma.llmUsage.count({ where: { conversationId: id, outcome: 'cancelled' } })) === 1);
-    await expect(prisma.message.count({ where: { conversationId: id, role: 'assistant' } })).resolves.toBe(0);
+    await expect(prisma.message.findFirst({ where: { conversationId: id, role: 'assistant' } })).resolves.toMatchObject({
+      status: 'cancelled',
+      errorCode: 'cancelled',
+      content: 'Hola',
+    });
 
     scenario = 'ok';
     await send(cookie, id, { content: 'de nuevo' }).expect(200);

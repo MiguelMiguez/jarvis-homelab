@@ -29,6 +29,7 @@ const COLUMNS: TableColumn<Approval>[] = [
     field: 'risk',
     headerName: 'Riesgo',
     minWidth: 140,
+    searchValue: (row) => RISK_BADGE[row.invocation.riskLevel].label,
     renderCell: (row) => {
       const badge = RISK_BADGE[row.invocation.riskLevel];
       return <StatusBadge size="sm" label={badge.label} variant={badge.variant} />;
@@ -39,6 +40,7 @@ const COLUMNS: TableColumn<Approval>[] = [
     field: 'expiresAt',
     headerName: 'Vence',
     minWidth: 130,
+    searchable: false,
     renderCell: (row) => (
       <time dateTime={row.expiresAt} title={formatDateTime(row.expiresAt)}>
         {formatRelative(row.expiresAt)}
@@ -49,6 +51,7 @@ const COLUMNS: TableColumn<Approval>[] = [
     field: 'status',
     headerName: 'Estado',
     minWidth: 130,
+    searchValue: (row) => APPROVAL_STATUS_BADGE[row.status].label,
     renderCell: (row) => {
       const badge = APPROVAL_STATUS_BADGE[row.status];
       return <StatusBadge size="sm" dot label={badge.label} variant={badge.variant} />;
@@ -97,6 +100,7 @@ export const ApprovalsPage = () => {
             columns={COLUMNS}
             loading={approvals.loading}
             onRowClick={(row) => setSelectedId(row.id)}
+            search={{ placeholder: 'Buscar herramienta, riesgo, origen o estado…' }}
             rowActions={[{ icon: Eye, label: 'Ver detalle', onClick: (row) => setSelectedId(row.id) }]}
             emptyLabel={status === 'pending' ? 'No hay acciones pendientes de aprobación' : 'Sin resultados'}
           />

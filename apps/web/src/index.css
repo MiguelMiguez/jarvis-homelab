@@ -132,12 +132,14 @@
   --gauge-size-sm: 6rem;
   --gauge-size-md: 8.5rem;
   --gauge-size-lg: 11rem;
+  --gauge-grid-min-column: 8rem;
   --chart-height-sm: 12rem;
   --chart-height-md: 18rem;
   --chart-height-lg: 26rem;
-  --table-height-sm: 20rem;
-  --table-height-md: 32rem;
-  --table-height-lg: 44rem;
+  --table-max-height: 600px;
+  --table-min-height: 12rem;
+  --table-search-min-width: 14rem;
+  --table-search-max-width: 24rem;
   --status-dot-size: 0.5rem;
   --empty-state-max-width: 32rem;
   --loader-size-sm: 1rem;

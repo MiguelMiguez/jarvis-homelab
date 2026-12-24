@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+import type { IndicatorConfig } from '../IndicatorDot';
 
 export interface SidebarItem {
   id: string;
@@ -9,6 +10,8 @@ export interface SidebarItem {
   /** Match only the exact path (for "/"). */
   end?: boolean;
   badge?: ReactNode;
+  /** Status dot over the icon (e.g. pending items); its label is read with the link name. */
+  indicator?: IndicatorConfig;
 }
 
 export interface SidebarSection {

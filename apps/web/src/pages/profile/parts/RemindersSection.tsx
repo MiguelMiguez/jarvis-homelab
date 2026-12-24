@@ -84,8 +84,8 @@ export const RemindersSection = ({
             ariaLabel="Recordatorios pendientes"
             rows={reminders}
             columns={COLUMNS}
-            height="auto"
             pageSizeOptions={[10, 25, 50]}
+            search={{ placeholder: 'Buscar recordatorio…' }}
             emptyLabel="No tenés recordatorios pendientes"
             rowActions={[
               {

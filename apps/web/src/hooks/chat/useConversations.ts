@@ -1,14 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Conversation, CreateConversationRequest, UpdateConversationRequest } from '../../interfaces';
+import type {
+  Conversation,
+  ConversationListEntry,
+  CreateConversationRequest,
+  UpdateConversationRequest,
+} from '../../interfaces';
 import { isAbortError } from '../../services/api';
 import { createConversation, listConversations, updateConversation } from '../../services/chat.service';
 import { getErrorMessage } from '../../utils/errors';
 
 const PAGE_SIZE = 30;
 
+/** Create/update answer a ConversationDto: keep the list-only field of the row it replaces. */
+function toListEntry(conversation: Conversation, previous?: ConversationListEntry): ConversationListEntry {
+  return { ...conversation, lastAssistantStatus: previous?.lastAssistantStatus ?? null };
+}
+
 /** Own conversations (most recently active first) with cursor "load more" and local mutations. */
 export function useConversations() {
-  const [items, setItems] = useState<Conversation[]>([]);
+  const [items, setItems] = useState<ConversationListEntry[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -62,7 +72,10 @@ export function useConversations() {
 
   /** Inserts or replaces a conversation and moves it to the top (most recent activity). */
   const upsert = useCallback((conversation: Conversation) => {
-    setItems((current) => [conversation, ...current.filter((item) => item.id !== conversation.id)]);
+    setItems((current) => {
+      const previous = current.find((item) => item.id === conversation.id);
+      return [toListEntry(conversation, previous), ...current.filter((item) => item.id !== conversation.id)];
+    });
   }, []);
 
   const create = useCallback(
@@ -76,7 +89,7 @@ export function useConversations() {
 
   const update = useCallback(async (id: string, body: UpdateConversationRequest) => {
     const conversation = await updateConversation(id, body);
-    setItems((current) => current.map((item) => (item.id === id ? conversation : item)));
+    setItems((current) => current.map((item) => (item.id === id ? toListEntry(conversation, item) : item)));
     return conversation;
   }, []);
 

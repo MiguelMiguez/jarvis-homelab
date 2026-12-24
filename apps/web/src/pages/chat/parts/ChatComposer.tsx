@@ -12,12 +12,19 @@ const SENSITIVITY_OPTIONS: readonly SegmentedOption<ConversationSensitivity>[] =
 const isSensitivity = (value: string): value is ConversationSensitivity =>
   SENSITIVITY_OPTIONS.some((option) => option.value === value);
 
+/** Composer hint while this conversation's reply is generating (other conversations stay usable). */
+export const BUSY_HINT =
+  'JARVIS está respondiendo en esta conversación. Podés cambiar de conversación: la respuesta no se pierde.';
+
 interface ChatComposerProps {
   draft: string;
   onDraftChange: (value: string) => void;
   onSubmit: () => void;
   onCancel: () => void;
+  /** A reply of this conversation is generating: send is disabled and the stop button shown. */
   busy: boolean;
+  /** Stop requested, waiting for the server. */
+  cancelling?: boolean;
   disabled: boolean;
   provider: string;
   onProviderChange: (value: string) => void;
@@ -45,6 +52,7 @@ export const ChatComposer = ({
   onSubmit,
   onCancel,
   busy,
+  cancelling = false,
   disabled,
   provider,
   onProviderChange,
@@ -102,6 +110,8 @@ export const ChatComposer = ({
       onCancel={onCancel}
       busy={busy}
       disabled={disabled}
+      cancelLabel={cancelling ? 'Deteniendo la respuesta…' : 'Detener respuesta'}
+      hint={busy ? BUSY_HINT : undefined}
       maxLength={MESSAGE_MAX_CHARS}
       leadingActions={[voiceInputAction(voice, onVoiceToggle, disabled)]}
       settings={{ fields: settings, summary: optionsSummary(provider, model), toggleLabel: 'Opciones del mensaje' }}

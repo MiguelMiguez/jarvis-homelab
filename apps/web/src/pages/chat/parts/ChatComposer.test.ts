@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { VoiceStatus } from '../../../interfaces';
-import { ChatComposer } from './ChatComposer';
+import { BUSY_HINT, ChatComposer } from './ChatComposer';
 import type { VoiceInputState } from './voiceActions';
 
 const noop = () => undefined;
@@ -45,6 +45,34 @@ describe('ChatComposer settings', () => {
     expect(html).toContain('>Proveedor<');
     expect(html).toContain('>Modelo<');
     expect(html).not.toContain('Sensibilidad de la nueva conversación');
+  });
+});
+
+describe('ChatComposer busy state', () => {
+  it('shows the stop button and explains that switching conversation keeps the reply', () => {
+    const html = renderToStaticMarkup(
+      createElement(ChatComposer, {
+        draft: 'pendiente',
+        onDraftChange: noop,
+        onSubmit: noop,
+        onCancel: noop,
+        busy: true,
+        cancelling: true,
+        disabled: false,
+        provider: 'ollama',
+        onProviderChange: noop,
+        providerOptions: [{ value: 'ollama', label: 'ollama' }],
+        model: '',
+        onModelChange: noop,
+        modelOptions: [],
+        modelsLoading: false,
+        voice: voice('idle'),
+        onVoiceToggle: noop,
+      }),
+    );
+    expect(html).toContain(BUSY_HINT);
+    expect(html).toContain('aria-label="Deteniendo la respuesta…"');
+    expect(html).not.toContain('aria-label="Enviar"');
   });
 });
 

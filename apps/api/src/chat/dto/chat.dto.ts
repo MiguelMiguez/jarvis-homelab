@@ -14,7 +14,8 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { ConversationSensitivity, MessageRole } from '../../generated/prisma/client.js';
+import { ConversationSensitivity, MessageRole, MessageStatus } from '../../generated/prisma/client.js';
+import type { ActiveGenerationStatus } from '../chat-generation.js';
 
 export const MESSAGE_MAX_CHARS = 8_000;
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -105,6 +106,20 @@ export class SendMessageDto {
   temperature?: number;
 }
 
+const ACTIVE_GENERATION_STATUSES: ActiveGenerationStatus[] = ['pending', 'streaming'];
+
+export class ActiveGenerationDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    nullable: true,
+    description: 'Assistant message being generated. null while waiting for a provider slot (nothing stored yet)',
+  })
+  messageId: string | null;
+
+  @ApiProperty({ enum: ACTIVE_GENERATION_STATUSES, description: 'pending = no output yet; streaming = producing output' })
+  status: ActiveGenerationStatus;
+}
+
 export class ConversationDto {
   @ApiProperty({ format: 'uuid' }) id: string;
   @ApiProperty() title: string;
@@ -112,12 +127,39 @@ export class ConversationDto {
   @ApiProperty({ format: 'date-time' }) createdAt: string;
   @ApiProperty({ format: 'date-time' }) updatedAt: string;
   @ApiPropertyOptional({ format: 'date-time', nullable: true }) archivedAt: string | null;
+
+  @ApiPropertyOptional({
+    type: ActiveGenerationDto,
+    nullable: true,
+    description: 'Reply being generated server-side right now (resume with GET …/generation/stream)',
+  })
+  activeGeneration: ActiveGenerationDto | null;
+}
+
+export class ConversationListItemDto extends ConversationDto {
+  @ApiPropertyOptional({
+    enum: MessageStatus,
+    nullable: true,
+    description: 'Status of the latest assistant message (null = none yet). Rows orphaned by a restart read as error',
+  })
+  lastAssistantStatus: MessageStatus | null;
 }
 
 export class MessageDto {
   @ApiProperty({ format: 'uuid' }) id: string;
   @ApiProperty({ enum: MessageRole }) role: MessageRole;
-  @ApiProperty() content: string;
+  @ApiProperty({ description: 'For pending/streaming replies: the text generated so far' }) content: string;
+
+  @ApiProperty({
+    enum: MessageStatus,
+    description: 'User messages are always complete. Assistant: pending → streaming → complete | error | cancelled',
+  })
+  status: MessageStatus;
+
+  @ApiPropertyOptional({ nullable: true, description: 'error/cancelled: LlmError code, `interrupted` (API restart) or `cancelled`' })
+  errorCode: string | null;
+
+  @ApiPropertyOptional({ nullable: true }) errorMessage: string | null;
   @ApiPropertyOptional({ nullable: true }) provider: string | null;
   @ApiPropertyOptional({ nullable: true }) model: string | null;
   @ApiPropertyOptional({ nullable: true }) promptTokens: number | null;
@@ -131,6 +173,17 @@ export class ConversationDetailDto extends ConversationDto {
 }
 
 export class ConversationPageDto {
-  @ApiProperty({ type: [ConversationDto] }) items: ConversationDto[];
+  @ApiProperty({ type: [ConversationListItemDto] }) items: ConversationListItemDto[];
   @ApiPropertyOptional({ format: 'uuid', nullable: true }) nextCursor: string | null;
+}
+
+export class GenerationCancelResultDto {
+  @ApiPropertyOptional({ format: 'uuid', nullable: true, description: 'null if cancelled while waiting for a provider slot' })
+  messageId: string | null;
+
+  @ApiProperty({
+    enum: MessageStatus,
+    description: 'cancelled; complete/error if it ended first; pending/streaming if still stopping after the wait',
+  })
+  status: MessageStatus;
 }

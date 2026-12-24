@@ -24,6 +24,7 @@ const TOOL_COLUMNS: TableColumn<Tool>[] = [
     field: 'category',
     headerName: 'Tipo',
     minWidth: 110,
+    searchValue: (row) => (row.category === 'read' ? 'Lectura' : 'Escritura'),
     renderCell: (row) => (
       <StatusBadge size="sm" label={row.category === 'read' ? 'Lectura' : 'Escritura'} variant={row.category === 'read' ? 'neutral' : 'info'} />
     ),
@@ -32,6 +33,7 @@ const TOOL_COLUMNS: TableColumn<Tool>[] = [
     field: 'riskLevel',
     headerName: 'Riesgo',
     minWidth: 140,
+    searchValue: (row) => RISK_BADGE[row.riskLevel].label,
     renderCell: (row) => <StatusBadge size="sm" label={RISK_BADGE[row.riskLevel].label} variant={RISK_BADGE[row.riskLevel].variant} />,
   },
   { field: 'requiredRoles', headerName: 'Roles', minWidth: 130, valueGetter: (row) => row.requiredRoles.join(', ') },
@@ -61,6 +63,7 @@ const INVOCATION_COLUMNS: TableColumn<ToolInvocation>[] = [
     headerName: 'Estado',
     minWidth: 190,
     sortable: false,
+    searchValue: (row) => INVOCATION_STATUS_BADGE[row.status].label,
     renderCell: (row) => {
       const badge = INVOCATION_STATUS_BADGE[row.status];
       return <StatusBadge size="sm" dot label={badge.label} variant={badge.variant} />;
@@ -114,8 +117,7 @@ export const ToolsPage = () => {
             rows={tools.data ?? []}
             columns={TOOL_COLUMNS}
             loading={tools.loading}
-            height="auto"
-            hideFooter
+            search={{ placeholder: 'Buscar herramienta, tipo, riesgo o rol…' }}
             emptyLabel="No hay herramientas disponibles para tu rol"
             rowActions={[{ icon: Play, label: 'Ejecutar', onClick: setToolToRun }]}
           />
@@ -152,6 +154,7 @@ export const ToolsPage = () => {
             onPaginationModelChange={invocations.setPaginationModel}
             hasNextPage={invocations.hasNextPage}
             pageSizeOptions={[25, 50, 100]}
+            search={{ placeholder: 'Buscar en esta página…', ariaLabel: 'Buscar en la página actual del historial' }}
             onRowClick={(row) => setDetailId(row.id)}
             rowActions={[{ icon: Eye, label: 'Ver detalle', onClick: (row) => setDetailId(row.id) }]}
             emptyLabel="Todavía no hay invocaciones"

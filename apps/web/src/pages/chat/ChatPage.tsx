@@ -30,8 +30,10 @@ export const ChatPage = () => {
     title: item.title,
     subtitle: formatRelative(item.updatedAt),
     badge: item.sensitivity === 'sensitive' ? { icon: Lock, label: 'Sensible' } : undefined,
+    status: chat.activityOf(item),
   }));
 
+  // Busy only for this conversation's own reply: the others (and "new") stay usable.
   const busy = thread.isStreaming || chat.creating;
   const pending = thread.pending;
 
@@ -69,7 +71,7 @@ export const ChatPage = () => {
             hasMore={conversations.hasMore}
             loadingMore={conversations.loadingMore}
             onLoadMore={conversations.loadMore}
-            primaryAction={{ label: 'Nueva conversación', icon: MessageSquarePlus, onClick: chat.startNew, disabled: busy }}
+            primaryAction={{ label: 'Nueva conversación', icon: MessageSquarePlus, onClick: chat.startNew, disabled: chat.creating }}
           />
         }
         header={
@@ -101,6 +103,7 @@ export const ChatPage = () => {
             onSubmit={() => void chat.submit()}
             onCancel={thread.cancel}
             busy={busy}
+            cancelling={thread.cancelling}
             disabled={Boolean(thread.error) || thread.loading}
             provider={models.provider}
             onProviderChange={models.setProvider}

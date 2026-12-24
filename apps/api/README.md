@@ -126,6 +126,7 @@ Plantilla local: [.env.example](./.env.example). En contenedores las define
 | `AI_IDLE_TIMEOUT_MS` | `30000` | Máximo sin recibir fragmentos |
 | `AI_TOTAL_TIMEOUT_MS` | `300000` | Duración máxima de una respuesta |
 | `AI_QUEUE_TIMEOUT_MS` | `60000` | Espera máxima por un lugar libre en el proveedor (luego `busy`) |
+| `CHAT_MAX_ACTIVE_GENERATIONS_PER_USER` | `3` | Respuestas del chat generándose a la vez por usuario (1–10, ADR-0025). Excedido → `429 too_many_generations` |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | En Compose: `http://ollama:11434` |
 | `OLLAMA_DEFAULT_MODEL` | `qwen2.5:7b` | **Supuesto** hasta el benchmark de la Fase 3 |
 | `OLLAMA_MAX_CONCURRENCY` | `1` | Generaciones simultáneas (una GPU) |
@@ -169,7 +170,7 @@ Los módulos leen la configuración solo a través de `AppConfigService` (tipado
 | `AuditModule` | ✅ Incremento 3 | Auditoría append-only: escritura, consulta y `GET /api/v1/audit` (admin) |
 | `AuthModule` | ✅ Incremento 4 | Sesiones, roles, CSRF, límites de login, step-up, alta del primer admin |
 | `AIProviderModule` | ✅ Incremento 5 | `LlmProvider`, Ollama, cloud abstracto + OpenAI-compatible, router, límites, métricas |
-| `ChatModule` | ✅ Incremento 6 | Conversaciones propias, sensibilidad de un solo sentido, mensajes con respuesta SSE |
+| `ChatModule` | ✅ Incremento 6 | Conversaciones propias, sensibilidad de un solo sentido, mensajes con respuesta SSE generada en segundo plano, persistida y reanudable (ADR-0025) |
 | `ToolsModule` | ✅ Incremento 7 | Lista permitida estática de herramientas tipadas, validación, niveles de riesgo, registro de resultados |
 | `ApprovalModule` | ✅ Incremento 8 | Aprobación humana de acciones L2: confirmación firmada, step-up, un solo uso, vencimiento |
 | `ProfileModule` | 🟡 En desarrollo | Perfil personal, recuerdos y recordatorios por usuario (`/api/v1/profile*`), contexto personal solo para modelos locales |
@@ -324,28 +325,45 @@ decimales), `avgLatencyMs`, `errorCount` (`outcome = error`). Los buckets sin pe
 | `GET` | `/api/v1/conversations/:id` | Conversación con sus últimos 200 mensajes |
 | `PATCH` | `/api/v1/conversations/:id` | `{ title?, archived?, sensitivity? }`. No hay borrado: se archiva |
 | `POST` | `/api/v1/conversations/:id/messages` | `{ content (1–8000), provider?, model?, temperature? }` → **SSE** |
+| `GET` | `/api/v1/conversations/:id/generation/stream` | Reanuda la respuesta en curso → **SSE** (reenvío + en vivo). Sin generación activa → `204` |
+| `POST` | `/api/v1/conversations/:id/generation/cancel` | Detiene la respuesta en curso → `200 { messageId, status }`. Sin generación activa → `204` (idempotente) |
 
-**Eventos SSE** (`text/event-stream`, `data` en JSON):
+**Generación en segundo plano** ([ADR-0025](../../docs/decisions/0025-chat-background-generation.md)):
+la respuesta la genera un trabajo del servidor (`ChatGenerationRegistry`, en memoria), no el pedido
+HTTP. Cerrar la conexión **no** la detiene: sigue, se guarda y se puede reanudar.
+
+**Eventos SSE** (`text/event-stream`, `data` en JSON; iguales en envío y reanudación):
 
 | Evento | `data` |
 |---|---|
-| `user_message` | Mensaje del usuario ya guardado |
-| `start` | `{ provider, model, locality }` |
-| `delta` (0..n) | `{ text }` |
+| `user_message` | Mensaje del usuario ya guardado (`MessageDto`) |
+| `start` | `{ provider, model, locality, messageId }` (`messageId` = mensaje del asistente en curso) |
+| `delta` (0..n) | `{ text }`. Al reanudar, el texto acumulado llega fusionado (un `delta` por tramo entre herramientas) |
+| `tool_call` (0..n) | `{ callId, toolId, arguments }` |
+| `tool_result` (0..n) | `{ callId, toolId, status: succeeded \| pending_approval \| failed, invocationId?, approvalId?, expiresAt?, errorCode?, message? }` |
 | `done` | `{ messageId, usage: { promptTokens, completionTokens }, finishReason }` |
-| `error` | `{ code, message, retryable }` (mismos códigos que `LlmError`) |
+| `error` | `{ code, message, retryable }` (códigos de `LlmError`; `cancelled` tras `…/cancel`) |
 
 Además, cada 15 s se envía un comentario `: ping` para que proxies no corten la conexión mientras
 el modelo carga.
 
+**Estado de los mensajes** (`MessageDto.status`): los del usuario siempre `complete`; los del
+asistente `pending` (aceptado, sin salida) → `streaming` → `complete` | `error` | `cancelled`, con
+`errorCode`/`errorMessage`. Las conversaciones incluyen `activeGeneration: { messageId, status } |
+null` (`messageId` es `null` mientras espera un lugar en el proveedor) y el listado suma
+`lastAssistantStatus` (estado del último mensaje del asistente, o `null`).
+
 | Regla | Detalle |
 |---|---|
-| Dueño | Toda consulta filtra por usuario. Conversación ajena o inexistente → `404` (no revela existencia). También para admin |
-| Rechazos antes del stream | Validación (`400`), `404`, archivada o con otra respuesta en curso (`409`), límites, sensibilidad (`403`), presupuesto (`429`), `busy` (`503`) → JSON normal. **Nada se guarda** |
-| Mensaje del usuario | Se guarda recién cuando el proveedor aceptó el pedido (evento `start`) |
-| Respuesta | Se guarda solo **completa** (con proveedor, modelo y tokens). Error o cancelación → evento `error` (o nada si el cliente se fue) y no se guarda una respuesta parcial; el mensaje del usuario queda para reintentar |
-| Desconexión | Si el cliente cierra la conexión se aborta la generación en el proveedor (libera la GPU) y el uso queda como `cancelled` |
-| Concurrencia | Una generación a la vez por conversación (`409`). En memoria: una sola instancia de API |
+| Dueño | Toda consulta filtra por usuario. Conversación ajena o inexistente → `404` (no revela existencia). También para admin, y también en `…/generation/*` |
+| Rechazos antes del stream | Validación (`400`), `404`, archivada (`409 conversation_archived`), otra respuesta en curso (`409 generation_in_progress`), demasiadas generaciones (`429 too_many_generations`), límites (`429 rate_limited`), sensibilidad (`403`), presupuesto (`429`), `busy` (`503`) → JSON normal con `code`. **Nada se guarda** |
+| Mensajes guardados | Cuando el proveedor aceptó el pedido (evento `start`) se guardan el del usuario y el del asistente (`pending`, vacío) |
+| Progreso | El texto parcial se guarda como máximo 1 vez/s o cada 2000 caracteres (y antes de cada herramienta). `GET /conversations/:id` superpone el texto en memoria, que puede ir adelante de la base |
+| Final | `complete` con proveedor, modelo y tokens; `error` con el código; `cancelled` conserva el parcial. Solo los `complete` vuelven al modelo como historial |
+| Desconexión | **No** aborta. La generación sigue; reanudar con `GET …/generation/stream` |
+| Cancelación | `POST …/generation/cancel` aborta la llamada al proveedor (libera la GPU; uso `cancelled`), el bucle de herramientas se detiene antes de la siguiente; espera hasta 3 s y devuelve `{ messageId, status }` (`cancelled`, o `complete`/`error` si terminó antes) |
+| Reinicio de la API | Al arrancar, las filas `pending`/`streaming` previas pasan a `error` con `errorCode: interrupted` (en segundo plano; si la base no responde, al leer igual se informan como `interrupted`) |
+| Concurrencia | Una generación por conversación; hasta `CHAT_MAX_ACTIVE_GENERATIONS_PER_USER` (3) por usuario. En memoria: **una sola instancia de API** |
 | Sensibilidad | `sensitive` ⇒ solo proveedores locales. **Un solo sentido**: no se puede volver a `standard` (la API responde `400` y un trigger de PostgreSQL lo impide igual) |
 | Contexto | [chat-context.ts](./src/chat/chat-context.ts): system prompt + últimos 40 mensajes `user`/`assistant` que entren en 24 000 caracteres (se descartan los más viejos) + el mensaje nuevo. El system prompt es solo la persona: **no es un control de seguridad** |
 | Modelos | `model` es libre dentro de un formato seguro; el proveedor responde `model_not_found` si no existe. Una lista de modelos permitidos llega con `SettingsModule` |
@@ -621,7 +639,7 @@ tokens) por usuario.
 | `test/ai.int-spec.ts` | Integración | Agregados de `llm_usage` por mes (meses anteriores no cuentan para el presupuesto); `/ai/providers` sin secretos; errores de proveedor con `code`; `/ai/usage` y `/ai/usage/timeseries` solo admin; serie por día y por hora (`to` exclusivo, errores, costo, latencia media) y rechazos `400` |
 | `test/ollama.live-spec.ts` | Live (opcional) | Contra Ollama real: modelo instalado, streaming con tokens, modelo inexistente, cancelación. No mide rendimiento (eso es el benchmark de la Fase 3) |
 | `src/chat/chat-context.spec.ts` | Unit | Orden del contexto, se excluyen mensajes `system`/`tool` guardados, presupuesto de caracteres y de mensajes, título, formato SSE |
-| `test/chat.int-spec.ts` | Integración (PostgreSQL + proveedores falsos por HTTP real) | Stream completo y persistencia (mensajes, título, uso); historial en el contexto; aislamiento entre usuarios (404) y validación sin guardar nada; **conversación sensible nunca llega al proveedor cloud** (0 pedidos) y la estándar sí; sensibilidad de un solo sentido (API + trigger); error del proveedor como evento SSE; desconexión aborta la generación, registra `cancelled`, no guarda respuesta parcial y libera la conversación; `409` concurrente; listado, paginación y archivado |
+| `test/chat.int-spec.ts` | Integración (PostgreSQL + proveedores falsos por HTTP real) | Stream completo y persistencia (mensajes con `status`, título, uso); historial en el contexto; aislamiento entre usuarios (404, también en `…/generation/*`) y validación sin guardar nada; **conversación sensible nunca llega al proveedor cloud** (0 pedidos) y la estándar sí; sensibilidad de un solo sentido (API + trigger); error del proveedor como evento SSE y fila `error`; **desconexión no aborta** (sigue `streaming`, visible en listado/detalle), reanudación con reenvío, cancelación (aborta el proveedor, uso `cancelled`, parcial guardado como `cancelled`), `204` sin generación; `409 generation_in_progress`; listado, paginación y archivado |
 | `src/tools/tool-registry.spec.ts` | Unit | Cada invariante rechaza la definición inválida (id, L3, read≠L0, write=L0, L2 abierto a members, schema abierto, schema ≠ DTO); duplicados; filtro por rol; las herramientas incluidas cumplen todo |
 | `test/tools.int-spec.ts` | Integración (con herramientas de prueba L1/L2) | Listado por rol; ejecución L0 guardada y auditada; argumentos inválidos (faltantes, extra, tipo, largo, array) sin ejecutar; prototype pollution (descartado por HTTP y rechazado para llamadores internos); fuera de lista y rol insuficiente auditados; **L2 nunca se ejecuta** (`pending_approval` + aprobación); L1 auditada antes y después; timeout, error (sin filtrar detalles) y resultado demasiado grande; invocaciones visibles solo para su dueño/admin; herramientas incluidas con base real |
 | `src/approvals/approval-signer.spec.ts` | Unit | JSON canónico; la confirmación verifica solo para el mismo sujeto (otra aprobación, invocación, herramienta, argumentos o vencimiento la invalidan); otro secreto y tokens mal formados |
@@ -640,7 +658,11 @@ tokens) por usuario.
 | `test/body-limit.e2e-spec.ts` | E2E | Cuerpo JSON > 100 kB → `413` en rutas comunes (incluida `/voice/synthesize`); `/voice/transcribe` acepta 1 MB (llega al guard de sesión, `401`) y rechaza > 4 MB |
 | `src/voice/voice-rate-limit.guard.spec.ts` | Unit | 10 pedidos/min por usuario y endpoint, luego `429 rate_limited`; contadores separados |
 | `src/tools/builtin/wave2-tools.spec.ts` | Unit | Invariantes de las herramientas Wave 2; todas las `home.*` son `personal`; `home.call_service` rechaza dominio `script`, servicios fuera de la lista, `entityId` faltante o de otro dominio, claves de destino/anidadas/inválidas en `data` (DTO y cliente, sin llamar a HA); `home.run_script` L2 solo admin; SearXNG y ntfy |
-| `src/chat/chat.service.spec.ts` | Unit | Bucle de herramientas; contexto y herramientas personales (incluidas todas las `home.*` reales) nunca van a un proveedor cloud |
+| `src/chat/chat.service.spec.ts` | Unit | Bucle de herramientas; contexto y herramientas personales (incluidas todas las `home.*` reales) nunca van a un proveedor cloud; generación en segundo plano: filas `user` + `assistant pending` ordenadas, desconexión sin abort con respuesta completa guardada, cancelación (proveedor abortado, parcial `cancelled`, también entre herramientas), reanudación (reenvío fusionado + deltas en vivo), detalle con texto en vivo, error del proveedor guardado, `409 generation_in_progress`, `429 too_many_generations`, `409 conversation_archived`, rechazo previo sin guardar nada |
+| `src/chat/chat-generation.spec.ts` | Unit | Log compacto y reenvío, liberación antes del evento final, suscriptor que falla aislado, solo `cancel()` aborta |
+| `src/chat/chat-generation.sse.spec.ts` | Unit | Desconexión del cliente no cancela; reenvío + en vivo hasta `done`; generación ya terminada |
+| `src/chat/assistant-message.writer.spec.ts` | Unit | *Throttling* por tiempo y por caracteres, `checkpoint` antes de herramientas, escritura final última y truncado, fallo parcial tolerado |
+| `src/chat/chat-generation-recovery.service.spec.ts` | Unit | Al arrancar marca `pending`/`streaming` previos como `error interrupted`; base caída no impide arrancar |
 | `src/automation/automation.service.spec.ts` | Unit | Recordatorio notificado una vez con `notifiedAt` persistido (también con otra instancia); sin inanición con 25 vencidos ya notificados; reintento si falla el envío; solo admins; resumen en la zona del perfil del admin y sin datos de members |
 | `src/profile/profile.service.spec.ts` | Unit | Locale, límites con bloqueo por usuario, origen auditado; `notifiedAt` se limpia al cambiar `dueAt` o reabrir |
 

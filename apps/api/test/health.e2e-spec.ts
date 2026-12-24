@@ -56,6 +56,26 @@ describe('System health (e2e)', () => {
     expect(res.body.paths).toHaveProperty('/api/health');
   });
 
+  it('documents the chat generation endpoints and status fields (ADR-0025)', async () => {
+    const res = await request(app.getHttpServer()).get('/api/docs/openapi.json').expect(200);
+    const { paths, components } = res.body as {
+      paths: Record<string, Record<string, { responses: Record<string, unknown> }>>;
+      components: { schemas: Record<string, { properties: Record<string, unknown> }> };
+    };
+
+    expect(Object.keys(paths['/api/v1/conversations/{id}/generation/stream']!.get!.responses)).toEqual(
+      expect.arrayContaining(['200', '204', '404']),
+    );
+    expect(Object.keys(paths['/api/v1/conversations/{id}/generation/cancel']!.post!.responses)).toEqual(
+      expect.arrayContaining(['200', '204', '404']),
+    );
+    expect(components.schemas.MessageDto!.properties).toHaveProperty('status');
+    expect(components.schemas.MessageDto!.properties).toHaveProperty('errorCode');
+    expect(components.schemas.ConversationDto!.properties).toHaveProperty('activeGeneration');
+    expect(components.schemas.ConversationListItemDto!.properties).toHaveProperty('lastAssistantStatus');
+    expect(components.schemas.GenerationCancelResultDto!.properties).toHaveProperty('status');
+  });
+
   it('describes the system status sections and the new endpoints with concrete schemas', async () => {
     const res = await request(app.getHttpServer()).get('/api/docs/openapi.json').expect(200);
     const { paths, components } = res.body as {

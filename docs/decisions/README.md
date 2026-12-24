@@ -46,6 +46,7 @@ Un ADR aceptado no se edita en su sustancia: si cambia la decisión se crea uno 
 | [0022](./0022-auxiliary-llm-ui-open-webui.md) | Interfaz auxiliar opcional para Ollama con Open WebUI | Propuesta |
 | [0023](./0023-orm-prisma.md) | Prisma como ORM del backend | Propuesta |
 | [0024](./0024-local-web-search-searxng.md) | Búsqueda web privada local con SearXNG | Propuesta |
+| [0025](./0025-chat-background-generation.md) | Generación del chat en segundo plano, persistida y reanudable | Propuesta |
 
 ## Decisiones pendientes
 

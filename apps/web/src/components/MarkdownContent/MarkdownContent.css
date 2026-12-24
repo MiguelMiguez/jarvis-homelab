@@ -1,0 +1,115 @@
+/* Normal flow text (no pre-wrap): spacing between blocks comes from margins. */
+.markdown-content {
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.markdown-content > *,
+.markdown-content__item > *,
+.markdown-content__blockquote > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.markdown-content > * + *,
+.markdown-content__blockquote > * + * {
+  margin-top: var(--spacing-sm);
+}
+
+.markdown-content__item > * + * {
+  margin-top: var(--spacing-xs);
+}
+
+.markdown-content__paragraph {
+  margin: 0;
+}
+
+.markdown-content__heading {
+  margin: 0;
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  letter-spacing: var(--letter-spacing-tight);
+  color: var(--color-text-primary);
+}
+
+.markdown-content__heading--1 {
+  font-size: var(--font-size-lg);
+}
+
+.markdown-content__heading--2 {
+  font-size: var(--font-size-md);
+}
+
+.markdown-content__heading--3,
+.markdown-content__heading--4,
+.markdown-content__heading--5,
+.markdown-content__heading--6 {
+  font-size: var(--font-size-sm);
+}
+
+.markdown-content > .markdown-content__heading + * {
+  margin-top: var(--spacing-xs);
+}
+
+.markdown-content__list {
+  margin: 0;
+  padding-left: var(--spacing-lg);
+}
+
+.markdown-content__item + .markdown-content__item {
+  margin-top: var(--spacing-xs);
+}
+
+.markdown-content__item::marker {
+  color: var(--color-text-muted);
+}
+
+.markdown-content__list--ordered > .markdown-content__item::marker {
+  font-variant-numeric: tabular-nums;
+}
+
+.markdown-content__strong {
+  font-weight: var(--font-weight-semibold);
+}
+
+.markdown-content__code {
+  padding: 0 var(--spacing-xs);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-bg-sunken);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.markdown-content__link {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: var(--spacing-2xs);
+}
+
+.markdown-content__link:hover {
+  color: var(--color-accent-hover);
+}
+
+.markdown-content__link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
+  outline-offset: var(--focus-ring-offset);
+  border-radius: var(--radius-xs);
+}
+
+.markdown-content__blockquote {
+  margin: 0;
+  padding-left: var(--spacing-md);
+  border-left: var(--border-width-accent) solid var(--color-border-strong);
+  color: var(--color-text-secondary);
+}
+
+.markdown-content__break {
+  margin: var(--spacing-xs) 0;
+  border: 0;
+  border-top: var(--border-width) solid var(--color-border);
+}

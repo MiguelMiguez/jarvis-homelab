@@ -14,6 +14,7 @@ const PROVIDER_COLUMNS: TableColumn<ProviderInfo>[] = [
     headerName: 'Proveedor',
     flex: 1,
     minWidth: 150,
+    searchValue: (row) => (row.isDefault ? `${row.id} Predeterminado` : row.id),
     renderCell: (row) => (
       <span className="ai-page__provider-id">
         <code>{row.id}</code>
@@ -25,6 +26,7 @@ const PROVIDER_COLUMNS: TableColumn<ProviderInfo>[] = [
     field: 'locality',
     headerName: 'Ubicación',
     minWidth: 110,
+    searchValue: (row) => (row.locality === 'local' ? 'Local' : 'Nube'),
     renderCell: (row) => (
       <StatusBadge size="sm" label={row.locality === 'local' ? 'Local' : 'Nube'} variant={row.locality === 'local' ? 'success' : 'info'} />
     ),
@@ -36,6 +38,10 @@ const PROVIDER_COLUMNS: TableColumn<ProviderInfo>[] = [
     flex: 1,
     minWidth: 200,
     sortable: false,
+    searchValue: (row) =>
+      [row.capabilities.streaming && 'Streaming', row.capabilities.tools && 'Tools', row.capabilities.vision && 'Visión']
+        .filter(Boolean)
+        .join(' '),
     renderCell: (row) => (
       <span className="ai-page__capabilities">
         {row.capabilities.streaming && <StatusBadge size="sm" label="Streaming" variant="neutral" />}
@@ -92,8 +98,7 @@ export const ProvidersSection = ({ providers, loading, error, onRetry, selectedI
             getRowId={getProviderId}
             loading={loading}
             onRowClick={(row) => onSelect(row.id)}
-            height="auto"
-            hideFooter
+            search={{ placeholder: 'Buscar proveedor…' }}
             emptyLabel="No hay proveedores habilitados"
           />
         )}
@@ -115,8 +120,8 @@ export const ProvidersSection = ({ providers, loading, error, onRetry, selectedI
             rows={models.data ?? []}
             columns={MODEL_COLUMNS}
             loading={models.loading}
-            height="sm"
             density="compact"
+            search={{ placeholder: 'Buscar modelo…' }}
             emptyLabel="El proveedor no informó modelos"
           />
         )}

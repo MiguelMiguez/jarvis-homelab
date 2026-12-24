@@ -138,6 +138,12 @@ export class EnvironmentVariables {
   @Max(600_000)
   AI_QUEUE_TIMEOUT_MS: number = 60_000;
 
+  /** Chat replies generating at the same time per user (server-side jobs, ADR-0025). */
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  CHAT_MAX_ACTIVE_GENERATIONS_PER_USER: number = 3;
+
   @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
   OLLAMA_BASE_URL: string = 'http://127.0.0.1:11434';
 

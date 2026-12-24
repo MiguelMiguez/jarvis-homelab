@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RawSseEvent } from '../interfaces';
 import { ApiError } from './api';
-import { SseLimitError, createSseParser, postSse } from './sse';
+import { SseLimitError, createSseParser, getSse, postSse } from './sse';
 
 function collect(chunks: string[]): RawSseEvent[] {
   const events: RawSseEvent[] = [];
@@ -104,5 +104,36 @@ describe('postSse', () => {
     const received: unknown[] = [];
     await postSse<{ delta: { text: string } }>('/stream', { onEvent: (event) => received.push(event) });
     expect(received).toEqual([{ event: 'delta', data: { text: 'hola' } }]);
+  });
+});
+
+describe('getSse', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('resolves false on 204 (nothing to stream) without events', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const onEvent = vi.fn();
+    await expect(getSse('/conversations/x/generation/stream', { onEvent })).resolves.toBe(false);
+    expect(onEvent).not.toHaveBeenCalled();
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(init.method).toBe('GET');
+  });
+
+  it('resolves true after replaying the stream', async () => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: delta\ndata: {"text":"todo junto"}\n\n: ping\n\n'));
+        controller.close();
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })),
+    );
+    const received: unknown[] = [];
+    await expect(getSse<{ delta: { text: string } }>('/s', { onEvent: (event) => received.push(event) })).resolves.toBe(true);
+    expect(received).toEqual([{ event: 'delta', data: { text: 'todo junto' } }]);
   });
 });

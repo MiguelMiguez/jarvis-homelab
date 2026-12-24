@@ -30,6 +30,7 @@ const COLUMNS: TableColumn<AuditEvent>[] = [
     headerName: 'Resultado',
     minWidth: 120,
     sortable: false,
+    searchValue: (row) => AUDIT_OUTCOME_BADGE[row.outcome].label,
     renderCell: (row) => {
       const badge = AUDIT_OUTCOME_BADGE[row.outcome];
       return <StatusBadge size="sm" dot label={badge.label} variant={badge.variant} />;
@@ -126,11 +127,11 @@ export const AuditPage = () => {
             paginationModel={audit.paginationModel}
             onPaginationModelChange={audit.setPaginationModel}
             hasNextPage={audit.hasNextPage}
-            pageSizeOptions={[50, 100, 200]}
+            pageSizeOptions={[25, 50, 100]}
+            search={{ placeholder: 'Buscar en esta página…', ariaLabel: 'Buscar en la página actual de eventos' }}
             onRowClick={setSelected}
             rowActions={[{ icon: Eye, label: 'Ver detalle', onClick: setSelected }]}
             density="compact"
-            height="lg"
             emptyLabel="No hay eventos con estos filtros"
           />
         )}

@@ -1,4 +1,4 @@
-import { LogOut, RefreshCw } from 'lucide-react';
+import { Bell, BellOff, LogOut, RefreshCw } from 'lucide-react';
 import { Suspense, useCallback, useMemo, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../auth/useAuth';
@@ -8,13 +8,16 @@ import { ErrorBoundary } from '../../components/ErrorBoundary';
 import { ErrorState } from '../../components/ErrorState';
 import { Header } from '../../components/Header';
 import { IconButton } from '../../components/IconButton';
+import type { IndicatorConfig } from '../../components/IndicatorDot';
 import { Layout } from '../../components/Layout';
 import { Loader } from '../../components/Loader';
 import { Sidebar, type SidebarSection } from '../../components/Sidebar';
 import { StatusBadge } from '../../components/StatusBadge';
 import { ThemeToggle } from '../../components/ThemeToggle';
 import { APP_NAME, APP_TAGLINE, BRAND_ICON, NAV_SECTIONS } from '../../config/navigation';
+import { ChatGenerationProvider } from '../../context/ChatGenerationProvider';
 import { usePendingApprovalsCount } from '../../hooks/approvals/useApprovals';
+import { useApprovalAlert } from '../../hooks/approvals/useApprovalAlert';
 import { useNotification } from '../../hooks/useNotification';
 import { useTheme } from '../../hooks/useTheme';
 import { filterNavSections } from '../../utils/navigation';
@@ -23,6 +26,7 @@ import './AppShell.css';
 
 const SIDEBAR_ID = 'app-sidebar';
 const ROLE_LABELS = { admin: 'Admin', member: 'Miembro' } as const;
+const PENDING_APPROVALS_LABEL = 'Aprobaciones pendientes';
 
 /** Fallback for a section that failed to load or render; the shell stays usable. */
 const SectionError = ({ error, onRetry }: { error: Error; onRetry: () => void }) =>
@@ -59,15 +63,23 @@ export const AppShell = () => {
   const [loggingOut, setLoggingOut] = useState(false);
 
   const pendingApprovals = usePendingApprovalsCount(user?.role === 'admin');
+  const approvalAlert = useApprovalAlert(pendingApprovals);
+  const { hasPending, pulseKey } = approvalAlert;
+  const approvalsIndicator = useMemo<IndicatorConfig | undefined>(
+    () => (hasPending ? { tone: 'danger', label: PENDING_APPROVALS_LABEL, pulseKey } : undefined),
+    [hasPending, pulseKey],
+  );
   const sections: SidebarSection[] = useMemo(
     () =>
       filterNavSections(NAV_SECTIONS, user?.role).map((section) => ({
         ...section,
         items: section.items.map((item) =>
-          item.id === 'approvals' && pendingApprovals ? { ...item, badge: <CountBadge count={pendingApprovals} /> } : item,
+          item.id === 'approvals' && pendingApprovals
+            ? { ...item, badge: <CountBadge count={pendingApprovals} />, indicator: approvalsIndicator }
+            : item,
         ),
       })),
-    [user?.role, pendingApprovals],
+    [user?.role, pendingApprovals, approvalsIndicator],
   );
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
 
@@ -84,7 +96,7 @@ export const AppShell = () => {
   };
 
   return (
-    <>
+    <ChatGenerationProvider>
       <Layout
         sidebarId={SIDEBAR_ID}
         sidebarOpen={sidebarOpen}
@@ -102,8 +114,17 @@ export const AppShell = () => {
             onMenuToggle={() => setSidebarOpen((open) => !open)}
             menuExpanded={sidebarOpen}
             menuControls={SIDEBAR_ID}
+            menuIndicator={approvalsIndicator}
             actions={
               <>
+                {user?.role === 'admin' && (
+                  <IconButton
+                    icon={approvalAlert.soundEnabled ? Bell : BellOff}
+                    label="Sonido de nuevas aprobaciones"
+                    pressed={approvalAlert.soundEnabled}
+                    onClick={approvalAlert.toggleSound}
+                  />
+                )}
                 <ThemeToggle theme={theme} onToggle={toggleTheme} />
                 {user && (
                   <div className="app-shell__user">
@@ -138,6 +159,6 @@ export const AppShell = () => {
         onConfirm={() => void handleLogout()}
         onCancel={() => setConfirmLogout(false)}
       />
-    </>
+    </ChatGenerationProvider>
   );
 };

@@ -1,7 +1,6 @@
 import { Lock } from 'lucide-react';
 import type { PageHeaderBadge } from '../../../components/PageHeader';
-import type { PendingReply } from '../../../hooks/chat/useChatThread';
-import type { ConversationSensitivity } from '../../../interfaces';
+import type { ConversationSensitivity, PendingReply } from '../../../interfaces';
 import { SENSITIVITY_BADGE } from '../../../utils/labels';
 
 /** Conversation header badges: sensitivity + reply progress. */
@@ -17,10 +16,12 @@ export function chatHeaderBadges(sensitivity: ConversationSensitivity, pending: 
     },
   ];
   if (pending?.status === 'connecting') {
-    badges.push({ id: 'progress', size: 'sm', dot: true, label: 'Procesando…', variant: 'info' });
+    const label = pending.cancelling ? 'Deteniendo…' : pending.resumed ? 'Reanudando…' : 'Procesando…';
+    badges.push({ id: 'progress', size: 'sm', dot: true, label, variant: 'info' });
   }
   if (pending?.status === 'streaming') {
-    badges.push({ id: 'progress', size: 'sm', dot: true, label: `Generando · ${pending.model ?? ''}`.trim(), variant: 'accent' });
+    const label = pending.cancelling ? 'Deteniendo…' : `Generando · ${pending.model ?? ''}`.trim();
+    badges.push({ id: 'progress', size: 'sm', dot: true, label, variant: 'accent' });
   }
   return badges;
 }

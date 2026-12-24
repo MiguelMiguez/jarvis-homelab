@@ -109,11 +109,15 @@ export function useApprovalActions() {
 
 const BADGE_INTERVAL_MS = 60_000;
 
-/** Pending approvals count for the sidebar badge (admin only, light polling + app events). */
+/**
+ * Pending approvals count for the sidebar badge and the new-approval alert (admin only, light
+ * polling + app events). Keeps polling while the tab is hidden so the chime/title still update.
+ */
 export function usePendingApprovalsCount(enabled: boolean): number | null {
   const { data, refresh } = usePolling(async (signal) => (await listApprovals('pending', { signal })).length, {
     intervalMs: BADGE_INTERVAL_MS,
     enabled,
+    pauseWhenHidden: false,
     errorFallback: '',
   });
   useEffect(() => onAppEvent('approvals:changed', refresh), [refresh]);

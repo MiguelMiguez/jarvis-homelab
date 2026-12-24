@@ -1,18 +1,24 @@
 import { DataGrid, type GridColDef } from '@mui/x-data-grid';
 import { esES } from '@mui/x-data-grid/locales';
+import { Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { BREAKPOINT_MAX_QUERIES } from '../../config/breakpoints';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { cx } from '../../utils/classNames';
+import { Input } from '../Input';
 import { getColumnVisibilityModel } from './columnVisibility';
-import type { TableColumn, TableProps, TableRowAction, TableRowModel } from './types';
+import { MAX_PAGE_SIZE, sanitizePageSizeOptions } from './pagination';
+import { filterRowsByQuery, getRowSearchText } from './tableSearch';
+import type { TableColumn, TablePaginationModel, TableProps, TableRowAction, TableRowModel } from './types';
 import './Table.css';
 
 const ACTIONS_FIELD = '__actions';
 const ACTION_COLUMN_WIDTH_PER_ITEM = 44;
 const ACTION_COLUMN_PADDING = 16;
-const DEFAULT_PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
 const BASE_LOCALE_TEXT = esES.components.MuiDataGrid.defaultProps.localeText;
+
+const defaultNoResultsLabel = (query: string) => `Sin resultados para «${query}»`;
 
 function toGridColumn<T extends TableRowModel>(column: TableColumn<T>): GridColDef<T> {
   const { valueGetter, renderCell, ellipsis, mono } = column;
@@ -77,8 +83,10 @@ function toActionsColumn<T extends TableRowModel>(actions: readonly TableRowActi
 }
 
 /**
- * MUI X DataGrid wrapper. Data, pagination and states come from props; colors come from the
+ * MUI X DataGrid wrapper. Data, pagination, search and states come from props; colors come from the
  * MUI theme built from CSS variables (theme/MuiThemeBridge) plus Table.css overrides.
+ * Always: max height with internal scroll, pagination footer, and (unless `search={false}`) a
+ * header search box.
  */
 export const Table = <T extends TableRowModel>({
   ariaLabel,
@@ -91,13 +99,13 @@ export const Table = <T extends TableRowModel>({
   hasNextPage,
   paginationModel,
   onPaginationModelChange,
-  pageSizeOptions = DEFAULT_PAGE_SIZE_OPTIONS,
+  pageSizeOptions,
   onRowClick,
   rowActions,
   emptyLabel = 'Sin registros',
   density = 'standard',
-  height = 'md',
-  hideFooter = false,
+  search = {},
+  headerActions,
   className,
 }: TableProps<T>) => {
   const gridColumns: GridColDef<T>[] = columns.map((column) => toGridColumn(column));
@@ -107,23 +115,72 @@ export const Table = <T extends TableRowModel>({
   const columnVisibilityModel = getColumnVisibilityModel(columns, { sm: belowSm, md: belowMd });
   const serverMode = paginationMode === 'server';
   const unknownTotal = serverMode && rowCount === undefined;
-  // Without a footer there is no pagination UI: show up to the MUI DataGrid Community cap (100)
-  // instead of truncating lists like the Tools catalog to pageSizeOptions[0] (10).
-  const effectivePageSizeOptions = hideFooter && !pageSizeOptions.includes(100) ? [...pageSizeOptions, 100] : pageSizeOptions;
-  const initialPageSize = hideFooter ? 100 : (effectivePageSizeOptions[0] ?? 25);
+  const effectivePageSizeOptions = sanitizePageSizeOptions(pageSizeOptions);
+
+  // Pagination is controlled by the parent when it passes a model; otherwise kept here so a new
+  // search query can jump back to the first page.
+  const [innerModel, setInnerModel] = useState<TablePaginationModel>(() => ({
+    page: 0,
+    pageSize: effectivePageSizeOptions[0] ?? MAX_PAGE_SIZE,
+  }));
+  const effectiveModel = paginationModel ?? innerModel;
+  const changePaginationModel = (model: TablePaginationModel) => {
+    if (!paginationModel) setInnerModel(model);
+    onPaginationModelChange?.(model);
+  };
+
+  const searchConfig = search === false ? null : search;
+  const [innerQuery, setInnerQuery] = useState('');
+  const query = searchConfig?.value ?? innerQuery;
+  const trimmedQuery = query.trim();
+  const clientFiltering = searchConfig !== null && searchConfig.mode !== 'server';
+  const getSearchText = searchConfig?.getSearchText;
+  const searchFields = searchConfig?.fields;
+
+  const visibleRows = useMemo(() => {
+    if (!clientFiltering) return rows;
+    const getText = getSearchText ?? ((row: T) => getRowSearchText(row, columns, searchFields));
+    return filterRowsByQuery(rows, query, getText);
+  }, [clientFiltering, rows, query, columns, getSearchText, searchFields]);
+
+  const changeQuery = (next: string) => {
+    if (searchConfig?.value === undefined) setInnerQuery(next);
+    searchConfig?.onChange?.(next);
+    // Client pagination pages over the filtered rows: start again from the first page. In server
+    // mode the query only filters the loaded page (or the parent refetches), so the page is kept.
+    if (!serverMode && effectiveModel.page !== 0) changePaginationModel({ ...effectiveModel, page: 0 });
+  };
+
+  const noMatches = trimmedQuery !== '' && (rows.length > 0 || searchConfig?.mode === 'server');
+  const noRowsLabel = noMatches
+    ? (searchConfig?.noResultsLabel ?? defaultNoResultsLabel)(trimmedQuery)
+    : emptyLabel;
 
   return (
-    <div
-      className={cx(
-        'table',
-        `table--height-${height}`,
-        onRowClick && 'table--clickable',
-        className,
+    <div className={cx('table', onRowClick && 'table--clickable', className)}>
+      {(searchConfig || headerActions) && (
+        <div className="table__header">
+          {searchConfig && (
+            <search className="table__search">
+              <Input
+                type="search"
+                size="sm"
+                icon={Search}
+                value={query}
+                placeholder={searchConfig.placeholder ?? 'Buscar…'}
+                aria-label={searchConfig.ariaLabel ?? 'Buscar en la tabla'}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(event) => changeQuery(event.target.value)}
+              />
+            </search>
+          )}
+          {headerActions && <div className="table__header-actions">{headerActions}</div>}
+        </div>
       )}
-    >
       <DataGrid<T>
         aria-label={ariaLabel}
-        rows={rows}
+        rows={visibleRows}
         columns={gridColumns}
         columnVisibilityModel={columnVisibilityModel}
         getRowId={getRowId}
@@ -132,10 +189,9 @@ export const Table = <T extends TableRowModel>({
         paginationMode={paginationMode}
         rowCount={serverMode ? (unknownTotal ? -1 : rowCount) : undefined}
         paginationMeta={unknownTotal ? { hasNextPage: hasNextPage ?? false } : undefined}
-        paginationModel={paginationModel}
-        onPaginationModelChange={onPaginationModelChange}
+        paginationModel={effectiveModel}
+        onPaginationModelChange={changePaginationModel}
         pageSizeOptions={effectivePageSizeOptions}
-        initialState={paginationModel ? undefined : { pagination: { paginationModel: { page: 0, pageSize: initialPageSize } } }}
         onRowClick={onRowClick ? (params) => onRowClick(params.row) : undefined}
         onCellKeyDown={
           onRowClick
@@ -144,8 +200,7 @@ export const Table = <T extends TableRowModel>({
               }
             : undefined
         }
-        localeText={{ ...BASE_LOCALE_TEXT, noRowsLabel: emptyLabel }}
-        hideFooter={hideFooter}
+        localeText={{ ...BASE_LOCALE_TEXT, noRowsLabel }}
         disableColumnMenu
         disableRowSelectionOnClick
       />

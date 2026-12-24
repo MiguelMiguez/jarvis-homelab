@@ -34,4 +34,23 @@ describe('ConversationList', () => {
     expect(html).toContain('button--full-width');
     expect(html).toContain('disabled=""');
   });
+
+  it('renders item status inside the select button: spinner for generating, dot otherwise', () => {
+    const html = render({
+      items: [
+        { id: '1', title: 'Uno', status: { kind: 'generating', label: 'Generando respuesta' } },
+        { id: '2', title: 'Dos', status: { kind: 'unread', label: 'Respuesta nueva' } },
+        { id: '3', title: 'Tres', status: { kind: 'cancelled', label: 'Cancelada' } },
+        { id: '4', title: 'Cuatro' },
+      ],
+    });
+    expect(html.match(/conversation-list__spinner/g)).toHaveLength(1);
+    expect(html).toContain('<span class="sr-only">Generando respuesta</span>');
+    expect(html).toContain('indicator-dot--accent');
+    expect(html).toContain('<span class="sr-only">Respuesta nueva</span>');
+    expect(html).toContain('indicator-dot--neutral');
+    expect(html.match(/conversation-list__status /g)).toHaveLength(3);
+    // The label is part of the button's accessible name.
+    expect(html).toMatch(/<button[^>]*conversation-list__select[^>]*>(?:(?!<\/button>).)*Generando respuesta/);
+  });
 });

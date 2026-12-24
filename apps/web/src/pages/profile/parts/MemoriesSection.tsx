@@ -112,8 +112,8 @@ export const MemoriesSection = ({
             ariaLabel="Recuerdos guardados"
             rows={memories}
             columns={COLUMNS}
-            height="auto"
             pageSizeOptions={[10, 25, 50]}
+            search={{ placeholder: 'Buscar recuerdo, categoría u origen…' }}
             emptyLabel="Sin recuerdos guardados"
             rowActions={[{ icon: Trash2, label: 'Eliminar recuerdo', tone: 'danger', onClick: onRequestDelete }]}
           />

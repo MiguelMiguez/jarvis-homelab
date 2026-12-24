@@ -2,6 +2,7 @@ import { Mic, Square, Volume2 } from 'lucide-react';
 import type { IconButtonAction } from '../../../components/IconButton';
 import type { MessageSpeechControls, VoiceController } from '../../../interfaces';
 import { formatRecordingLimit } from '../../../utils/audio';
+import { markdownToPlainText } from '../../../utils/markdown';
 
 export type VoiceInputState = Pick<VoiceController, 'status' | 'sttSupported' | 'sttUnavailableReason' | 'maxRecordingMs'>;
 
@@ -40,7 +41,10 @@ export function voiceInputAction(voice: VoiceInputState, onToggle: () => void, d
   }
 }
 
-/** Read-aloud action for one assistant message, or none when TTS is unavailable / nothing to read. */
+/**
+ * Read-aloud action for one assistant message, or none when TTS is unavailable / nothing to read.
+ * The spoken text has markdown syntax stripped (no "asterisco asterisco", fences or URLs).
+ */
 export function speakMessageActions(
   speech: MessageSpeechControls | undefined,
   id: string,
@@ -55,7 +59,7 @@ export function speakMessageActions(
       label: speaking ? 'Detener lectura' : 'Escuchar',
       pressed: speaking,
       disabled: speech.disabled && !speaking,
-      onClick: () => speech.onToggle(id, text),
+      onClick: () => speech.onToggle(id, markdownToPlainText(text)),
     },
   ];
 }

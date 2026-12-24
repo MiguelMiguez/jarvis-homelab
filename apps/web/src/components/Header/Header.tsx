@@ -1,5 +1,6 @@
 import { Menu } from 'lucide-react';
 import { cx } from '../../utils/classNames';
+import { IndicatorDot } from '../IndicatorDot';
 import type { HeaderProps } from './types';
 import './Header.css';
 
@@ -10,6 +11,7 @@ export const Header = ({
   menuLabel = 'Abrir navegación',
   menuExpanded,
   menuControls,
+  menuIndicator,
   className,
 }: HeaderProps) => (
   <header className={cx('header', className)}>
@@ -19,11 +21,18 @@ export const Header = ({
           type="button"
           className="header__menu"
           onClick={onMenuToggle}
-          aria-label={menuLabel}
+          aria-label={menuIndicator?.label ? `${menuLabel} (${menuIndicator.label})` : menuLabel}
           aria-expanded={menuExpanded}
           aria-controls={menuControls}
         >
           <Menu aria-hidden="true" />
+          {menuIndicator && (
+            <IndicatorDot
+              tone={menuIndicator.tone}
+              pulseKey={menuIndicator.pulseKey}
+              className="header__menu-indicator"
+            />
+          )}
         </button>
       )}
       {title && <div className="header__title">{title}</div>}

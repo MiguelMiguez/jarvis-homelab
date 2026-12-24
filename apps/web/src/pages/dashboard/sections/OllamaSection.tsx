@@ -50,8 +50,7 @@ export const OllamaSection = ({ ollama }: { ollama: OllamaSectionData }) => (
         rows={ollama.loadedModels}
         columns={COLUMNS}
         density="compact"
-        height="auto"
-        hideFooter
+        search={{ placeholder: 'Buscar modelo…' }}
       />
     )}
   </Card>

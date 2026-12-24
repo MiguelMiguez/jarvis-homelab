@@ -1,13 +1,22 @@
+import { HttpException } from '@nestjs/common';
 import { vi } from 'vitest';
 import type { AiChatInput, AiStreamEvent } from '../ai/ai.service.js';
 import type { RouteDecision } from '../ai/llm-router.js';
 import type { LlmProvider } from '../ai/llm.types.js';
 import type { AuthenticatedUser } from '../auth/auth.constants.js';
+import type { Message } from '../generated/prisma/client.js';
 import { HomeAssistantClient } from '../integrations/home-assistant/ha.client.js';
 import { HOME_TOOLS } from '../tools/builtin/home-tools.js';
 import { ToolError } from '../tools/tool-error.js';
 import { NoArguments, NO_PARAMETERS, type ToolDefinition } from '../tools/tool.types.js';
-import { ChatService, MAX_TOOL_MESSAGE_CHARS, TOOL_MESSAGE_TRUNCATION_MARKER, type ReplyEvent } from './chat.service.js';
+import { ChatGenerationRegistry } from './chat-generation.registry.js';
+import type { ChatGeneration, ChatStreamEvent } from './chat-generation.js';
+import {
+  ChatService,
+  MAX_TOOL_MESSAGE_CHARS,
+  TOOL_MESSAGE_TRUNCATION_MARKER,
+  toMessageDto,
+} from './chat.service.js';
 
 const USER: AuthenticatedUser = {
   id: '01950000-0000-7000-8000-000000000001',
@@ -17,6 +26,9 @@ const USER: AuthenticatedUser = {
 };
 
 const CONV_ID = '01950000-0000-7000-8000-000000000010';
+const CONV_B = '01950000-0000-7000-8000-000000000011';
+
+type StreamFactory = (input: AiChatInput) => AsyncGenerator<AiStreamEvent>;
 
 function fakeProvider(locality: 'local' | 'cloud', id = locality === 'local' ? 'ollama' : 'openai'): LlmProvider {
   return {
@@ -31,11 +43,71 @@ function fakeProvider(locality: 'local' | 'cloud', id = locality === 'local' ? '
   };
 }
 
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+async function flush(times = 5): Promise<void> {
+  for (let i = 0; i < times; i++) await tick();
+}
+
+/**
+ * Provider stream driven by the test: events are pushed one by one; it stays open until `end()`
+ * and rejects with an AbortError once the request signal is aborted (like the real adapters).
+ */
+function manualStream(start: AiStreamEvent = { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' }) {
+  const queue: AiStreamEvent[] = [start];
+  let ended = false;
+  let wake: (() => void) | undefined;
+  let closed = false;
+  const notify = () => {
+    wake?.();
+    wake = undefined;
+  };
+  const factory: StreamFactory = (input) =>
+    (async function* () {
+      try {
+        for (;;) {
+          if (input.signal.aborted) {
+            const error = new Error('aborted');
+            error.name = 'AbortError';
+            throw error;
+          }
+          const next = queue.shift();
+          if (next) {
+            yield next;
+            continue;
+          }
+          if (ended) return;
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+            input.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+        }
+      } finally {
+        closed = true;
+      }
+    })();
+  return {
+    factory,
+    push(...events: AiStreamEvent[]) {
+      queue.push(...events);
+      notify();
+    },
+    end(usage = { promptTokens: 7, completionTokens: 3 }) {
+      queue.push({ type: 'done', usage, finishReason: 'stop' });
+      ended = true;
+      notify();
+    },
+    get closed() {
+      return closed;
+    },
+  };
+}
+
 function makeDeps(
   locality: 'local' | 'cloud',
-  streams: AiStreamEvent[][],
+  streams: (AiStreamEvent[] | StreamFactory)[],
   extraTools: ToolDefinition[] = [],
   routeOverride?: RouteDecision,
+  maxActiveGenerationsPerUser = 3,
 ) {
   const provider = fakeProvider(locality);
   const route: RouteDecision = routeOverride ?? { kind: 'provider', provider, rerouted: false };
@@ -45,9 +117,10 @@ function makeDeps(
   const ai = {
     streamChat: vi.fn((input: AiChatInput) => {
       capturedInputs.push({ ...input, messages: [...input.messages] });
-      const events = streams[callIndex++] ?? [];
+      const source = streams[callIndex++] ?? [];
+      if (typeof source === 'function') return source(input);
       return (async function* () {
-        for (const e of events) yield e;
+        for (const e of source) yield e;
       })();
     }),
     resolveRoute: vi.fn(async () => route),
@@ -60,9 +133,10 @@ function makeDeps(
     sensitivity: 'standard' as const,
     createdAt: new Date(),
     updatedAt: new Date(),
-    archivedAt: null,
+    archivedAt: null as Date | null,
   };
 
+  let messageSeq = 0;
   const prisma = {
     conversation: {
       findFirst: vi.fn(async () => conversationRow),
@@ -70,17 +144,20 @@ function makeDeps(
     },
     message: {
       findMany: vi.fn(async () => []),
-      create: vi.fn(async ({ data }: { data: { role: string; content: string } }) => ({
-        id: '01950000-0000-7000-8000-000000000099',
+      create: vi.fn(async ({ data }: { data: Partial<Message> & { role: string; content: string } }) => ({
+        id: `01950000-0000-7000-8000-0000000001${String(++messageSeq).padStart(2, '0')}`,
         conversationId: CONV_ID,
-        role: data.role,
-        content: data.content,
-        provider: provider.id,
-        model: 'test-model',
-        promptTokens: 10,
-        completionTokens: 5,
+        status: 'complete',
+        errorCode: null,
+        errorMessage: null,
+        provider: null,
+        model: null,
+        promptTokens: null,
+        completionTokens: null,
         createdAt: new Date(),
+        ...data,
       })),
+      update: vi.fn(async () => ({})),
     },
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
   };
@@ -141,21 +218,37 @@ function makeDeps(
     })),
   };
 
+  const generations = new ChatGenerationRegistry({ chat: { maxActiveGenerationsPerUser } } as never);
+
   const service = new ChatService(
     prisma as never,
     ai as never,
     tools as never,
     registry as never,
     profile as never,
+    generations,
   );
 
-  return { service, ai, tools, profile, prisma, capturedInputs };
+  /** Data of the last message.update call (the final state of the assistant row). */
+  const lastUpdate = () => (prisma.message.update.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
+
+  return { service, ai, tools, profile, prisma, capturedInputs, generations, conversationRow, lastUpdate };
 }
 
-async function collect(events: AsyncGenerator<ReplyEvent>): Promise<ReplyEvent[]> {
-  const out: ReplyEvent[] = [];
-  for await (const e of events) out.push(e);
-  return out;
+/** Everything a client attached from now on receives, until the terminal event. */
+function collect(generation: ChatGeneration): Promise<ChatStreamEvent[]> {
+  return new Promise((resolve) => {
+    const out: ChatStreamEvent[] = [];
+    generation.subscribe((e) => {
+      out.push(e);
+      if (e.event === 'done' || e.event === 'error') resolve(out);
+    });
+  });
+}
+
+/** Reply events only (without the user_message/start preamble). */
+async function replyEvents(generation: ChatGeneration): Promise<ChatStreamEvent[]> {
+  return (await collect(generation)).filter((e) => e.event !== 'user_message' && e.event !== 'start');
 }
 
 describe('ChatService agent tool-calling loop', () => {
@@ -180,8 +273,8 @@ describe('ChatService agent tool-calling loop', () => {
       result: { localFormatted: '12:00' },
     });
 
-    const reply = await service.startReply(USER, CONV_ID, { content: '¿Qué hora es?' }, new AbortController().signal);
-    const events = await collect(reply.events);
+    const generation = await service.startReply(USER, CONV_ID, { content: '¿Qué hora es?' });
+    const events = await replyEvents(generation);
 
     expect(tools.invoke).toHaveBeenCalledWith({
       toolId: 'system.current_time',
@@ -191,11 +284,11 @@ describe('ChatService agent tool-calling loop', () => {
       conversationId: CONV_ID,
       providerLocality: 'local',
     });
-    expect(events.map((e) => e.type)).toEqual(['tool_call', 'tool_result', 'delta', 'done']);
-    expect(events[1]).toMatchObject({ type: 'tool_result', status: 'succeeded', invocationId: 'inv-1' });
+    expect(events.map((e) => e.event)).toEqual(['tool_call', 'tool_result', 'delta', 'done']);
+    expect(events[1]).toMatchObject({ event: 'tool_result', data: { status: 'succeeded', invocationId: 'inv-1' } });
     expect(events[3]).toMatchObject({
-      type: 'done',
-      usage: { promptTokens: 55, completionTokens: 13 },
+      event: 'done',
+      data: { messageId: generation.messageId, usage: { promptTokens: 55, completionTokens: 13 } },
     });
     // Second LLM call received the tool result message
     expect(capturedInputs[1]?.messages.some((m) => m.role === 'tool' && m.content.includes('12:00'))).toBe(true);
@@ -229,8 +322,7 @@ describe('ChatService agent tool-calling loop', () => {
     ]);
     tools.invoke.mockResolvedValue({ invocationId: 'inv', toolId: 'system.api_health', status: 'succeeded', result: {} });
 
-    const reply = await service.startReply(USER, CONV_ID, { content: 'Estado' }, new AbortController().signal);
-    await collect(reply.events);
+    await collect(await service.startReply(USER, CONV_ID, { content: 'Estado' }));
 
     expect(capturedInputs.map((i) => i.continuation)).toEqual([undefined, true, true]);
   });
@@ -251,8 +343,7 @@ describe('ChatService agent tool-calling loop', () => {
     ]);
     tools.invoke.mockResolvedValue({ invocationId: 'inv', toolId: 'system.api_health', status: 'succeeded', result: {} });
 
-    const reply = await service.startReply(USER, CONV_ID, { content: 'Estado' }, new AbortController().signal);
-    const events = await collect(reply.events);
+    const events = await replyEvents(await service.startReply(USER, CONV_ID, { content: 'Estado' }));
 
     expect(capturedInputs.map((i) => [i.providerId, i.model, i.pinnedRoute])).toEqual([
       ['ollama', undefined, true],
@@ -260,7 +351,7 @@ describe('ChatService agent tool-calling loop', () => {
     ]);
     // The personal context built for the local provider never left it.
     expect(capturedInputs[1]?.messages[0]?.content).toContain('Ingeniero y dueño del homelab');
-    expect(events.at(-1)).toMatchObject({ type: 'done' });
+    expect(events.at(-1)).toMatchObject({ event: 'done' });
   });
 
   it('tells ToolsService the locality of the provider that proposed the call', async () => {
@@ -279,8 +370,7 @@ describe('ChatService agent tool-calling loop', () => {
     const { service, tools } = makeDeps('cloud', stream('openai'));
     tools.invoke.mockResolvedValue({ invocationId: 'inv', toolId: 'system.api_health', status: 'succeeded', result: {} });
 
-    const reply = await service.startReply(USER, CONV_ID, { content: 'Hola', provider: 'openai' }, new AbortController().signal);
-    await collect(reply.events);
+    await collect(await service.startReply(USER, CONV_ID, { content: 'Hola', provider: 'openai' }));
 
     expect(tools.invoke).toHaveBeenCalledWith(expect.objectContaining({ source: 'llm', providerLocality: 'cloud' }));
   });
@@ -305,8 +395,7 @@ describe('ChatService agent tool-calling loop', () => {
       result: { blob: 'x'.repeat(30_000) },
     });
 
-    const reply = await service.startReply(USER, CONV_ID, { content: 'Estado' }, new AbortController().signal);
-    await collect(reply.events);
+    await collect(await service.startReply(USER, CONV_ID, { content: 'Estado' }));
 
     const toolMessage = capturedInputs[1]?.messages.find((m) => m.role === 'tool');
     expect(toolMessage?.content).toHaveLength(MAX_TOOL_MESSAGE_CHARS);
@@ -335,14 +424,13 @@ describe('ChatService agent tool-calling loop', () => {
       expiresAt: '2026-12-22T16:10:00Z',
     });
 
-    const reply = await service.startReply(USER, CONV_ID, { content: 'Reiniciá ollama' }, new AbortController().signal);
-    const events = await collect(reply.events);
+    const events = await replyEvents(await service.startReply(USER, CONV_ID, { content: 'Reiniciá ollama' }));
 
     expect(events[1]).toMatchObject({
-      type: 'tool_result',
-      status: 'pending_approval',
-      approvalId: 'apr-1',
+      event: 'tool_result',
+      data: { status: 'pending_approval', approvalId: 'apr-1', expiresAt: '2026-12-22T16:10:00Z' },
     });
+    expect(events.at(-1)).toMatchObject({ event: 'done' });
   });
 
   it('recovers gracefully when a tool throws ToolError', async () => {
@@ -361,15 +449,13 @@ describe('ChatService agent tool-calling loop', () => {
 
     tools.invoke.mockRejectedValueOnce(new ToolError('tool_not_found', 'Unknown tool'));
 
-    const reply = await service.startReply(USER, CONV_ID, { content: 'Hacé algo' }, new AbortController().signal);
-    const events = await collect(reply.events);
+    const events = await replyEvents(await service.startReply(USER, CONV_ID, { content: 'Hacé algo' }));
 
     expect(events[1]).toMatchObject({
-      type: 'tool_result',
-      status: 'failed',
-      errorCode: 'tool_not_found',
+      event: 'tool_result',
+      data: { status: 'failed', errorCode: 'tool_not_found' },
     });
-    expect(events[2]).toEqual({ type: 'delta', text: 'Esa herramienta no existe.' });
+    expect(events[2]).toEqual({ event: 'delta', data: { text: 'Esa herramienta no existe.' } });
   });
 
   it('never injects personal profile/memories or personal tools when using a cloud provider', async () => {
@@ -381,13 +467,7 @@ describe('ChatService agent tool-calling loop', () => {
       ],
     ]);
 
-    const reply = await service.startReply(
-      USER,
-      CONV_ID,
-      { content: 'Hola', provider: 'openai' },
-      new AbortController().signal,
-    );
-    await collect(reply.events);
+    await collect(await service.startReply(USER, CONV_ID, { content: 'Hola', provider: 'openai' }));
 
     expect(profile.getPromptContext).not.toHaveBeenCalled();
     expect(capturedInputs[0]?.messages[0]?.content).not.toContain('Ingeniero');
@@ -410,12 +490,12 @@ describe('ChatService agent tool-calling loop', () => {
       { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'stop' },
     ];
     const cloud = makeDeps('cloud', [stream], homeTools);
-    await collect((await cloud.service.startReply(USER, CONV_ID, { content: 'Hola', provider: 'openai' }, new AbortController().signal)).events);
+    await collect(await cloud.service.startReply(USER, CONV_ID, { content: 'Hola', provider: 'openai' }));
     const cloudNames = cloud.capturedInputs[0]?.tools?.map((t) => t.name) ?? [];
     expect(cloudNames.some((n) => n.startsWith('home.'))).toBe(false);
 
     const local = makeDeps('local', [stream], homeTools);
-    await collect((await local.service.startReply(USER, CONV_ID, { content: 'Hola' }, new AbortController().signal)).events);
+    await collect(await local.service.startReply(USER, CONV_ID, { content: 'Hola' }));
     const localNames = local.capturedInputs[0]?.tools?.map((t) => t.name) ?? [];
     expect(localNames).toEqual(expect.arrayContaining(homeTools.map((t) => t.id)));
   });
@@ -428,18 +508,22 @@ describe('ChatService during Gaming Mode (ADR-0017)', () => {
       { type: 'delta', text: 'JARVIS está en Gaming Mode…' },
       { type: 'done', usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' },
     ];
-    const { service, profile, capturedInputs, prisma } = makeDeps('local', [holdStream], [], { kind: 'hold' });
+    const { service, profile, capturedInputs, prisma, lastUpdate } = makeDeps('local', [holdStream], [], { kind: 'hold' });
 
-    const reply = await service.startReply(USER, CONV_ID, { content: 'Hola' }, new AbortController().signal);
-    const events = await collect(reply.events);
+    const generation = await service.startReply(USER, CONV_ID, { content: 'Hola' });
+    const events = await collect(generation);
 
-    expect(reply.start).toEqual({ provider: 'gaming-mode', model: 'hold', locality: 'local' });
+    expect(events[1]).toEqual({
+      event: 'start',
+      data: { provider: 'gaming-mode', model: 'hold', locality: 'local', messageId: generation.messageId },
+    });
     expect(profile.getPromptContext).not.toHaveBeenCalled();
     expect(capturedInputs[0]?.tools).toBeUndefined();
-    expect(events.at(-1)).toMatchObject({ type: 'done' });
+    expect(events.at(-1)).toMatchObject({ event: 'done' });
     expect(prisma.message.create).toHaveBeenLastCalledWith({
-      data: expect.objectContaining({ role: 'assistant', content: 'JARVIS está en Gaming Mode…', provider: 'gaming-mode' }),
+      data: expect.objectContaining({ role: 'assistant', status: 'pending', provider: 'gaming-mode' }),
     });
+    expect(lastUpdate()).toMatchObject({ content: 'JARVIS está en Gaming Mode…', status: 'complete' });
   });
 
   it('rerouted to cloud: sends the cloud provider id, no local model name and no personal data', async () => {
@@ -457,16 +541,274 @@ describe('ChatService during Gaming Mode (ADR-0017)', () => {
       { kind: 'provider', provider: cloudProvider, rerouted: true },
     );
 
-    const reply = await service.startReply(
-      USER,
-      CONV_ID,
-      { content: 'Hola', model: 'qwen2.5:7b' },
-      new AbortController().signal,
-    );
-    await collect(reply.events);
+    await collect(await service.startReply(USER, CONV_ID, { content: 'Hola', model: 'qwen2.5:7b' }));
 
     expect(capturedInputs[0]).toMatchObject({ providerId: 'openai', model: undefined, pinnedRoute: true });
     expect(profile.getPromptContext).not.toHaveBeenCalled();
     expect(capturedInputs[0]?.tools?.map((t) => t.name)).toEqual(['system.api_health']);
+  });
+});
+
+describe('ChatService server-side generation (ADR-0025)', () => {
+  it('stores the user message and a pending assistant row (ordered after it) once the provider accepts', async () => {
+    const stream = manualStream();
+    const { service, prisma } = makeDeps('local', [stream.factory]);
+
+    const generation = await service.startReply(USER, CONV_ID, { content: 'Hola' });
+
+    const [userCall, assistantCall] = prisma.message.create.mock.calls.map(([arg]) => arg.data);
+    expect(userCall).toMatchObject({ role: 'user', content: 'Hola' });
+    expect(assistantCall).toMatchObject({ role: 'assistant', content: '', status: 'pending', provider: 'ollama' });
+    expect((assistantCall!.createdAt as Date).getTime()).toBeGreaterThan((userCall!.createdAt as Date).getTime());
+    expect(generation.status).toBe('pending');
+    expect(generation.messageId).toBeTruthy();
+    // History fed to the model only contains finished turns.
+    expect(prisma.message.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { conversationId: CONV_ID, status: 'complete' } }));
+
+    stream.end();
+    await generation.settled;
+  });
+
+  it('keeps generating and persists the full reply after every client detaches (disconnect does not abort)', async () => {
+    const stream = manualStream();
+    const { service, lastUpdate } = makeDeps('local', [stream.factory]);
+
+    const generation = await service.startReply(USER, CONV_ID, { content: 'Contá hasta tres' });
+    const received: ChatStreamEvent[] = [];
+    const detach = generation.subscribe((e) => received.push(e));
+    stream.push({ type: 'delta', text: 'uno ' });
+    await flush();
+    detach(); // the HTTP client went away
+
+    stream.push({ type: 'delta', text: 'dos ' }, { type: 'delta', text: 'tres' });
+    stream.end({ promptTokens: 4, completionTokens: 3 });
+    await generation.settled;
+
+    expect(generation.signal.aborted).toBe(false);
+    expect(received.map((e) => e.event)).toEqual(['user_message', 'start', 'delta']);
+    expect(generation.outcome).toBe('complete');
+    expect(lastUpdate()).toMatchObject({
+      content: 'uno dos tres',
+      status: 'complete',
+      errorCode: null,
+      promptTokens: 4,
+      completionTokens: 3,
+    });
+  });
+
+  it('cancel aborts the provider call, stores the partial answer as cancelled and ends the stream', async () => {
+    const stream = manualStream();
+    const { service, lastUpdate, generations } = makeDeps('local', [stream.factory]);
+
+    const generation = await service.startReply(USER, CONV_ID, { content: 'Escribí un poema largo' });
+    const events = collect(generation);
+    stream.push({ type: 'delta', text: 'Había una vez' });
+    await flush();
+
+    const result = await service.cancelGeneration(USER, CONV_ID);
+
+    expect(result).toEqual({ messageId: generation.messageId, status: 'cancelled' });
+    expect(generation.signal.aborted).toBe(true);
+    expect(stream.closed).toBe(true);
+    expect(lastUpdate()).toMatchObject({ content: 'Había una vez', status: 'cancelled', errorCode: 'cancelled' });
+    expect((await events).at(-1)).toEqual({
+      event: 'error',
+      data: { code: 'cancelled', message: 'Generation cancelled', retryable: false },
+    });
+    // The conversation is free again; a second cancel is a no-op.
+    expect(generations.get(CONV_ID)).toBeUndefined();
+    await expect(service.cancelGeneration(USER, CONV_ID)).resolves.toBeNull();
+  });
+
+  it('cancel between tool calls stops the loop before the next tool runs', async () => {
+    const { service, tools, lastUpdate } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'delta', text: 'Reviso. ' },
+        {
+          type: 'tool_calls',
+          calls: [
+            { id: 'c1', name: 'system.api_health', arguments: {} },
+            { id: 'c2', name: 'system.api_health', arguments: {} },
+          ],
+        },
+        { type: 'done', usage: { promptTokens: 1, completionTokens: 1 }, finishReason: 'tool_calls' },
+      ],
+    ]);
+    let generation: ChatGeneration | undefined;
+    tools.invoke.mockImplementation(async () => {
+      generation?.cancel();
+      return { invocationId: 'inv', toolId: 'system.api_health', status: 'succeeded', result: {} };
+    });
+
+    generation = await service.startReply(USER, CONV_ID, { content: 'Estado' });
+    await generation.settled;
+
+    expect(tools.invoke).toHaveBeenCalledTimes(1);
+    expect(generation.outcome).toBe('cancelled');
+    expect(lastUpdate()).toMatchObject({ content: 'Reviso. ', status: 'cancelled' });
+  });
+
+  it('resume replays the accumulated reply (merged) and tool activity, then live deltas until done', async () => {
+    const first = manualStream();
+    const second = manualStream();
+    const { service, tools } = makeDeps('local', [first.factory, second.factory]);
+    tools.invoke.mockResolvedValue({ invocationId: 'inv-1', toolId: 'system.api_health', status: 'succeeded', result: {} });
+
+    const generation = await service.startReply(USER, CONV_ID, { content: 'Estado del server' });
+    first.push({ type: 'delta', text: 'Dejame ' }, { type: 'delta', text: 'revisar. ' });
+    first.push({ type: 'tool_calls', calls: [{ id: 'c1', name: 'system.api_health', arguments: {} }] });
+    first.end({ promptTokens: 1, completionTokens: 1 });
+    await flush();
+    second.push({ type: 'delta', text: 'Todo ' }, { type: 'delta', text: 'bien' });
+    await flush();
+
+    // A client (re)attaches mid-reply.
+    const active = await service.findActiveGeneration(USER, CONV_ID);
+    expect(active).toBe(generation);
+    const resumed = collect(active!);
+    second.push({ type: 'delta', text: '.' });
+    second.end();
+    const events = await resumed;
+
+    expect(events.map((e) => e.event)).toEqual([
+      'user_message',
+      'start',
+      'delta',
+      'tool_call',
+      'tool_result',
+      'delta',
+      'delta',
+      'done',
+    ]);
+    expect(events[0]).toMatchObject({ data: { role: 'user', content: 'Estado del server' } });
+    expect(events[2]).toEqual({ event: 'delta', data: { text: 'Dejame revisar. ' } });
+    expect(events[5]).toEqual({ event: 'delta', data: { text: 'Todo bien' } });
+    expect(events[6]).toEqual({ event: 'delta', data: { text: '.' } });
+    expect(generation.content).toBe('Dejame revisar. Todo bien.');
+    // Finished: nothing left to resume.
+    await expect(service.findActiveGeneration(USER, CONV_ID)).resolves.toBeUndefined();
+  });
+
+  it('get() overlays the live text and status on the in-progress assistant row', async () => {
+    const stream = manualStream();
+    const { service, prisma } = makeDeps('local', [stream.factory]);
+    const generation = await service.startReply(USER, CONV_ID, { content: 'Hola' });
+    stream.push({ type: 'delta', text: 'Hola, ' });
+    await flush();
+
+    const row = (await prisma.message.create.mock.results[1]!.value) as Message;
+    prisma.message.findMany.mockResolvedValueOnce([{ ...row, content: '' }] as never);
+    const detail = await service.get(USER, CONV_ID);
+
+    expect(detail.activeGeneration).toEqual({ messageId: generation.messageId, status: 'streaming' });
+    expect(detail.messages[0]).toMatchObject({ id: generation.messageId, status: 'streaming', content: 'Hola, ' });
+
+    stream.end();
+    await generation.settled;
+  });
+
+  it('reports provider failures as an error event and stores the row as error with its code', async () => {
+    const { service, lastUpdate } = makeDeps('local', [
+      async function* () {
+        yield { type: 'start', provider: 'ollama', model: 'm', locality: 'local' } as AiStreamEvent;
+        yield { type: 'delta', text: 'Parcial' } as AiStreamEvent;
+        const { LlmError } = await import('../ai/llm-error.js');
+        throw new LlmError('timeout', 'Provider timed out', true);
+      },
+    ]);
+
+    const events = await collect(await service.startReply(USER, CONV_ID, { content: 'Hola' }));
+
+    expect(events.at(-1)).toEqual({ event: 'error', data: { code: 'timeout', message: 'Provider timed out', retryable: true } });
+    expect(lastUpdate()).toMatchObject({ content: 'Parcial', status: 'error', errorCode: 'timeout', errorMessage: 'Provider timed out' });
+  });
+
+  it('refuses a second send in the same conversation (409 generation_in_progress)', async () => {
+    const stream = manualStream();
+    const { service } = makeDeps('local', [stream.factory]);
+    const generation = await service.startReply(USER, CONV_ID, { content: 'uno' });
+
+    const error = await service.startReply(USER, CONV_ID, { content: 'dos' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(HttpException);
+    expect((error as HttpException).getStatus()).toBe(409);
+    expect((error as HttpException).getResponse()).toMatchObject({ code: 'generation_in_progress' });
+
+    stream.end();
+    await generation.settled;
+  });
+
+  it('caps concurrent generations per user (429 too_many_generations) and frees the slot when one ends', async () => {
+    const a = manualStream();
+    const b = manualStream();
+    const { service, generations } = makeDeps('local', [a.factory, b.factory], [], undefined, 1);
+    const generation = await service.startReply(USER, CONV_ID, { content: 'uno' });
+
+    const error = await service.startReply(USER, CONV_B, { content: 'dos' }).catch((e: unknown) => e);
+    expect((error as HttpException).getStatus()).toBe(429);
+    expect((error as HttpException).getResponse()).toMatchObject({ code: 'too_many_generations' });
+    expect(generations.countForUser(USER.id)).toBe(1);
+
+    a.end();
+    await generation.settled;
+    const next = await service.startReply(USER, CONV_B, { content: 'dos' });
+    b.end();
+    await next.settled;
+  });
+
+  it('refuses archived conversations with code conversation_archived, reserving nothing', async () => {
+    const { service, conversationRow, generations } = makeDeps('local', []);
+    conversationRow.archivedAt = new Date();
+
+    const error = await service.startReply(USER, CONV_ID, { content: 'hola' }).catch((e: unknown) => e);
+    expect((error as HttpException).getStatus()).toBe(409);
+    expect((error as HttpException).getResponse()).toMatchObject({ code: 'conversation_archived' });
+    expect(generations.get(CONV_ID)).toBeUndefined();
+  });
+
+  it('releases the conversation and stores nothing when refused before acceptance', async () => {
+    const { service, ai, prisma, generations } = makeDeps('local', []);
+    const { LlmError } = await import('../ai/llm-error.js');
+    // Provider slot never granted (e.g. queue timeout): the first next() rejects.
+    ai.streamChat.mockImplementationOnce(
+      () =>
+        ({
+          next: () => Promise.reject(new LlmError('busy', 'Provider busy', true)),
+          return: () => Promise.resolve({ done: true, value: undefined }),
+        }) as never,
+    );
+
+    await expect(service.startReply(USER, CONV_ID, { content: 'hola' })).rejects.toMatchObject({ code: 'busy' });
+    expect(prisma.message.create).not.toHaveBeenCalled();
+    expect(generations.get(CONV_ID)).toBeUndefined();
+  });
+});
+
+describe('toMessageDto', () => {
+  const base: Message = {
+    id: 'm-1',
+    conversationId: CONV_ID,
+    role: 'assistant',
+    content: 'medio',
+    status: 'streaming',
+    errorCode: null,
+    errorMessage: null,
+    provider: 'ollama',
+    model: 'm',
+    promptTokens: null,
+    completionTokens: null,
+    createdAt: new Date('2026-12-24T12:00:00Z'),
+  };
+
+  it('reports in-progress rows without a live generation as interrupted errors', () => {
+    expect(toMessageDto(base)).toMatchObject({ status: 'error', errorCode: 'interrupted', content: 'medio' });
+  });
+
+  it('keeps stored terminal statuses as they are', () => {
+    expect(toMessageDto({ ...base, status: 'cancelled', errorCode: 'cancelled' })).toMatchObject({
+      status: 'cancelled',
+      errorCode: 'cancelled',
+    });
+    expect(toMessageDto({ ...base, role: 'user', status: 'complete' })).toMatchObject({ status: 'complete', errorCode: null });
   });
 });

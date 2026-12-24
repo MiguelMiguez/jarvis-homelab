@@ -37,6 +37,25 @@ export function formatPercent(value: number | null | undefined, fractionDigits =
   return `${new Intl.NumberFormat(LOCALE, { maximumFractionDigits: fractionDigits }).format(value)} %`;
 }
 
+/** 46.5 -> "46,5 °C". */
+export function formatTemperature(celsius: number | null | undefined, fractionDigits = 1): string {
+  if (!isFiniteNumber(celsius)) return DASH;
+  return `${formatNumber(celsius, fractionDigits)} °C`;
+}
+
+/** 32.5 -> "32,5 W". */
+export function formatWatts(watts: number | null | undefined, fractionDigits = 1): string {
+  if (!isFiniteNumber(watts) || watts < 0) return DASH;
+  return `${formatNumber(watts, fractionDigits)} W`;
+}
+
+/** Power-on hours: 4200 -> "4.200 h (175 d)"; below a day only hours. */
+export function formatHours(hours: number | null | undefined): string {
+  if (!isFiniteNumber(hours) || hours < 0) return DASH;
+  const text = `${formatNumber(hours)} h`;
+  return hours >= 24 ? `${text} (${formatNumber(Math.floor(hours / 24))} d)` : text;
+}
+
 export function formatUsd(value: number | null | undefined): string {
   if (!isFiniteNumber(value)) return DASH;
   const fractionDigits = Math.abs(value) > 0 && Math.abs(value) < 0.01 ? 4 : 2;

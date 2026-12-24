@@ -109,17 +109,36 @@ model Conversation {
   @@map("conversations")
 }
 
+/// Lifecycle of an assistant reply generated server-side (ADR-0025). User messages are always `complete`.
+enum MessageStatus {
+  /// Accepted by the provider, no output yet.
+  pending
+  /// Producing output; content is persisted periodically (throttled).
+  streaming
+  complete
+  /// Provider/tool failure, or interrupted by an API restart (error_code = interrupted).
+  error
+  /// Cancelled explicitly by the user; content keeps the partial answer.
+  cancelled
+
+  @@map("message_status")
+}
+
 model Message {
-  id               String      @id @default(uuid(7)) @db.Uuid
-  conversationId   String      @map("conversation_id") @db.Uuid
+  id               String        @id @default(uuid(7)) @db.Uuid
+  conversationId   String        @map("conversation_id") @db.Uuid
   role             MessageRole
   content          String
+  status           MessageStatus @default(complete)
+  /// Machine-readable reason when status is error/cancelled (LlmError codes, `interrupted`).
+  errorCode        String?       @map("error_code") @db.VarChar(64)
+  errorMessage     String?       @map("error_message") @db.VarChar(500)
   /// Provider/model/tokens recorded per message for audit and cost (ADR-0007).
-  provider         String?     @db.VarChar(64)
-  model            String?     @db.VarChar(128)
-  promptTokens     Int?        @map("prompt_tokens")
-  completionTokens Int?        @map("completion_tokens")
-  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  provider         String?       @db.VarChar(64)
+  model            String?       @db.VarChar(128)
+  promptTokens     Int?          @map("prompt_tokens")
+  completionTokens Int?          @map("completion_tokens")
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 

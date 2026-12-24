@@ -20,6 +20,20 @@ export interface ConversationListItem {
   /** Secondary line (relative date...). */
   subtitle?: string;
   badge?: ConversationListBadge;
+  /** Live state of the item (reply generating, new reply...), shown as spinner/dot + sr-only label. */
+  status?: ConversationListItemStatus;
+}
+
+/**
+ * Per-item activity: `generating` renders a small spinner; the others a colored IndicatorDot
+ * (awaiting_approval → warning, unread → accent, error → danger, cancelled → neutral).
+ */
+export type ConversationListStatusKind = 'generating' | 'awaiting_approval' | 'unread' | 'error' | 'cancelled';
+
+export interface ConversationListItemStatus {
+  kind: ConversationListStatusKind;
+  /** Accessible text, part of the item's button name (e.g. "Generando respuesta"). */
+  label: string;
 }
 
 export interface ConversationListProps {

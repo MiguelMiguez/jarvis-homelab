@@ -5,9 +5,36 @@ import { Button } from '../Button';
 import { EmptyState } from '../EmptyState';
 import { ErrorState } from '../ErrorState';
 import { IconButton } from '../IconButton';
+import { IndicatorDot, type IndicatorDotTone } from '../IndicatorDot';
 import { Loader } from '../Loader';
-import type { ConversationListItem, ConversationListProps } from './types';
+import type {
+  ConversationListItem,
+  ConversationListItemStatus,
+  ConversationListProps,
+  ConversationListStatusKind,
+} from './types';
 import './ConversationList.css';
+
+const STATUS_TONES: Record<Exclude<ConversationListStatusKind, 'generating'>, IndicatorDotTone> = {
+  awaiting_approval: 'warning',
+  unread: 'accent',
+  error: 'danger',
+  cancelled: 'neutral',
+};
+
+/** Spinner while generating, colored dot otherwise; the label is announced with the item. */
+const ItemStatus = ({ status }: { status: ConversationListItemStatus }) => (
+  <span className={cx('conversation-list__status', `conversation-list__status--${status.kind}`)}>
+    {status.kind === 'generating' ? (
+      <>
+        <span className="conversation-list__spinner" aria-hidden="true" />
+        <span className="sr-only">{status.label}</span>
+      </>
+    ) : (
+      <IndicatorDot tone={STATUS_TONES[status.kind]} label={status.label} />
+    )}
+  </span>
+);
 
 interface RenameFormProps {
   item: ConversationListItem;
@@ -103,7 +130,10 @@ export const ConversationList = ({
                     aria-current={active ? 'page' : undefined}
                     onClick={() => onSelect(item.id)}
                   >
-                    <span className="conversation-list__title">{item.title || untitledLabel}</span>
+                    <span className="conversation-list__heading">
+                      <span className="conversation-list__title">{item.title || untitledLabel}</span>
+                      {item.status && <ItemStatus status={item.status} />}
+                    </span>
                     {item.subtitle && <span className="conversation-list__subtitle">{item.subtitle}</span>}
                   </button>
                   {item.badge && (

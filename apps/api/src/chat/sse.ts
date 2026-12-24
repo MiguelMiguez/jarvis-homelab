@@ -21,7 +21,7 @@ export function openSse(res: Response) {
   const heartbeat = setInterval(() => res.write(': ping\n\n'), SSE_HEARTBEAT_MS);
   return {
     send(event: string, data: unknown): void {
-      if (!res.writableEnded) res.write(formatSseEvent(event, data));
+      if (!res.writableEnded && !res.destroyed) res.write(formatSseEvent(event, data));
     },
     close(): void {
       clearInterval(heartbeat);

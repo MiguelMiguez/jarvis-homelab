@@ -32,7 +32,7 @@ export function maxSampleCount(
 }
 
 /** Encodes mono float samples ([-1, 1], clamped) as a RIFF/WAVE PCM 16-bit little-endian file. */
-export function encodePcm16Wav(samples: Float32Array, sampleRate: number): Uint8Array {
+export function encodePcm16Wav(samples: Float32Array, sampleRate: number): Uint8Array<ArrayBuffer> {
   const numSamples = samples.length;
   const dataBytes = numSamples * BYTES_PER_SAMPLE;
   const buffer = new ArrayBuffer(WAV_HEADER_BYTES + dataBytes);
@@ -73,6 +73,63 @@ export function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+/**
+ * Decodes standard base64 into bytes (inverse of bytesToBase64). Throws VoiceError on malformed
+ * input so callers can surface it directly.
+ */
+export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  let binary: string;
+  try {
+    binary = atob(base64);
+  } catch (cause) {
+    throw new VoiceError('No se pudo reproducir el audio.', { cause });
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+const AUDIO_MIME_PATTERN = /^audio\/[\w.+-]{1,64}$/;
+
+/**
+ * Returns the bare `audio/<subtype>` (lower-cased, parameters such as `;codecs=` dropped) when the
+ * server-provided MIME type is a plausible audio type, otherwise `null`.
+ */
+export function normalizeAudioMimeType(mimeType: string): string | null {
+  const essence = (mimeType.split(';', 1)[0] ?? '').trim().toLowerCase();
+  return AUDIO_MIME_PATTERN.test(essence) ? essence : null;
+}
+
+/**
+ * Builds a Blob of synthesized audio from base64 + server MIME type. Throws VoiceError when the
+ * MIME type is not `audio/*` or the payload is not valid base64.
+ */
+export function createAudioBlob(audioBase64: string, mimeType: string): Blob {
+  const type = normalizeAudioMimeType(mimeType);
+  if (!type) throw new VoiceError('No se pudo reproducir el audio.');
+  return new Blob([base64ToBytes(audioBase64)], { type });
+}
+
+/**
+ * Bytes of a mono PCM 16-bit WAV containing only silence. Wrapped in a Blob object URL (CSP
+ * `media-src 'self' blob:` forbids `data:`) and played synchronously inside a user gesture to unlock
+ * an HTMLAudioElement before any network await, so the real clip can later play on the same element
+ * under the browser autoplay policy.
+ */
+export function createSilentWavBytes(durationMs = 100, sampleRate = 8_000): Uint8Array<ArrayBuffer> {
+  const sampleCount = Math.max(1, Math.round((sampleRate * durationMs) / 1000));
+  return encodePcm16Wav(new Float32Array(sampleCount), sampleRate);
+}
+
+/** Maps an HTMLMediaElement.play() rejection to a user-facing Spanish VoiceError. */
+export function playbackError(cause: unknown): VoiceError {
+  const name = cause instanceof DOMException || cause instanceof Error ? cause.name : '';
+  if (name === 'NotAllowedError') {
+    return new VoiceError('El navegador bloqueó el audio. Tocá de nuevo el botón para reproducir.', { cause });
+  }
+  return new VoiceError('No se pudo reproducir el audio.', { cause });
 }
 
 /** Appends a dictated transcript to the current draft (space-separated), capped at `maxChars`. */

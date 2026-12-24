@@ -111,6 +111,12 @@ export class AppConfigService {
     };
   }
 
+  get chat(): ChatConfig {
+    return {
+      maxActiveGenerationsPerUser: this.config.get('CHAT_MAX_ACTIVE_GENERATIONS_PER_USER', { infer: true }),
+    };
+  }
+
   get searxngBaseUrl(): string | null {
     return this.config.get('SEARXNG_BASE_URL', { infer: true }) ?? null;
   }
@@ -214,6 +220,11 @@ export interface AiConfig {
   cloud: CloudProviderConfig | null;
   /** Gaming Mode active: reroute standard local requests to `cloud` instead of holding (ADR-0017). */
   gamingCloudFallback: boolean;
+}
+
+export interface ChatConfig {
+  /** Server-side reply generations running at once per user (pending + streaming). */
+  maxActiveGenerationsPerUser: number;
 }
 
 export interface SessionConfig {

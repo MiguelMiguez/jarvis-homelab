@@ -4,8 +4,8 @@ import { ErrorState } from '../../../components/ErrorState';
 import { Loader } from '../../../components/Loader';
 import { MessageBubble, type MessageBubbleStatus } from '../../../components/MessageBubble';
 import { MessageList } from '../../../components/MessageList';
-import type { PendingReply } from '../../../hooks/chat/useChatThread';
-import type { ChatMessage, MessageRole, MessageSpeechControls } from '../../../interfaces';
+import { storedMessageState } from '../../../hooks/chat/chatThreadView';
+import type { ChatMessage, MessageRole, MessageSpeechControls, PendingReply } from '../../../interfaces';
 import { formatNumber, formatTime } from '../../../utils/format';
 import { speakMessageActions } from './voiceActions';
 
@@ -33,9 +33,12 @@ function messageMeta(message: ChatMessage): string | undefined {
 }
 
 function pendingStatusText(pending: PendingReply): string | undefined {
+  if (pending.cancelling && (pending.status === 'connecting' || pending.status === 'streaming')) {
+    return 'Deteniendo la respuesta…';
+  }
   switch (pending.status) {
     case 'connecting':
-      return 'Pensando…';
+      return pending.resumed ? 'Reanudando respuesta…' : 'Pensando…';
     case 'streaming': {
       const activity = pending.toolActivity;
       if (!activity || activity.length === 0) return undefined;
@@ -48,9 +51,9 @@ function pendingStatusText(pending: PendingReply): string | undefined {
       return `Herramientas usadas: ${activity.map((a) => a.toolId).join(', ')}`;
     }
     case 'error':
-      return `${pending.error ?? 'Error al generar la respuesta.'}${pending.content ? ' La respuesta parcial no se guardó.' : ''}`;
+      return pending.error ?? 'Error al generar la respuesta.';
     case 'cancelled':
-      return 'Respuesta cancelada. La parte generada no se guardó.';
+      return pending.content ? 'Respuesta cancelada. Se guardó la parte generada.' : 'Respuesta cancelada.';
     default:
       return undefined;
   }
@@ -73,15 +76,16 @@ export const ChatThread = ({ messages, pending, optimisticUser, loading, error, 
   if (loading) return <Loader label="Cargando conversación…" />;
   if (error) return <ErrorState message={error} onRetry={onRetry} />;
 
-  const refused = pending?.status === 'error' && !pending.content && optimisticUser !== null;
+  const refused = pending?.refused === true && optimisticUser !== null;
   const showPending = pending !== null && !refused;
+  const inFlight = pending?.status === 'streaming' || pending?.status === 'connecting';
   const scrollKey = `${messages.length}:${pending?.content.length ?? 0}:${pending?.status ?? ''}`;
 
   return (
     <MessageList
       ariaLabel="Mensajes de la conversación"
       scrollKey={scrollKey}
-      busy={pending?.status === 'streaming' || pending?.status === 'connecting'}
+      busy={inFlight}
       emptyState={
         <EmptyState
           icon={MessagesSquare}
@@ -92,6 +96,8 @@ export const ChatThread = ({ messages, pending, optimisticUser, loading, error, 
     >
       {messages.map((message) => {
         const meta = ROLE_META[message.role];
+        const state = storedMessageState(message);
+        const speakable = message.role === 'assistant' && state.status === 'complete';
         return (
           <MessageBubble
             key={message.id}
@@ -99,10 +105,13 @@ export const ChatThread = ({ messages, pending, optimisticUser, loading, error, 
             author={meta.author}
             avatarIcon={meta.icon}
             content={message.content}
+            format={message.role === 'assistant' ? 'markdown' : 'plain'}
             timestamp={formatTime(message.createdAt)}
             dateTime={message.createdAt}
             meta={messageMeta(message)}
-            actions={message.role === 'assistant' ? speakMessageActions(speech, message.id, message.content) : undefined}
+            status={state.status}
+            statusText={state.statusText}
+            actions={speakable ? speakMessageActions(speech, message.id, message.content) : undefined}
           />
         );
       })}
@@ -114,7 +123,7 @@ export const ChatThread = ({ messages, pending, optimisticUser, loading, error, 
           content={optimisticUser}
           status={refused ? 'error' : 'complete'}
           statusText={refused ? `No se envió: ${pending?.error ?? ''}` : undefined}
-          meta={refused ? undefined : 'Enviando…'}
+          meta={inFlight ? 'Enviando…' : undefined}
         />
       )}
       {showPending && (
@@ -123,6 +132,7 @@ export const ChatThread = ({ messages, pending, optimisticUser, loading, error, 
           author={ROLE_META.assistant.author}
           avatarIcon={ROLE_META.assistant.icon}
           content={pending.content}
+          format="markdown"
           status={PENDING_STATUS[pending.status]}
           statusText={pendingStatusText(pending)}
           meta={[pending.provider, pending.model, pending.locality === 'cloud' ? 'nube' : pending.locality ? 'local' : undefined]

@@ -24,4 +24,9 @@ describe('chatHeaderBadges', () => {
     });
     expect(chatHeaderBadges('standard', { content: '', status: 'error' })).toHaveLength(1);
   });
+
+  it('labels resuming and stopping replies', () => {
+    expect(chatHeaderBadges('standard', { content: '', status: 'connecting', resumed: true })[1]?.label).toBe('Reanudando…');
+    expect(chatHeaderBadges('standard', { content: 'x', status: 'streaming', cancelling: true })[1]?.label).toBe('Deteniendo…');
+  });
 });

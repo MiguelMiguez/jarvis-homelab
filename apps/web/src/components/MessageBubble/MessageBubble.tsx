@@ -1,14 +1,21 @@
 import { AlertCircle, Ban } from 'lucide-react';
+import { useMemo } from 'react';
 import { cx } from '../../utils/classNames';
+import { parseMessageMarkdown } from '../../utils/markdown';
 import { IconButton } from '../IconButton';
+import { MarkdownContent } from '../MarkdownContent';
 import type { MessageBubbleProps } from './types';
 import './MessageBubble.css';
 
-/** One chat message. Content is plain text (white-space preserved by CSS), never parsed as HTML. */
+/**
+ * One chat message. `plain` content is a text node (white-space preserved by CSS); `markdown`
+ * content is parsed into a typed AST and rendered as React elements. Never parsed as HTML.
+ */
 export const MessageBubble = ({
   sender,
   author,
   content,
+  format = 'plain',
   timestamp,
   dateTime,
   meta,
@@ -20,6 +27,8 @@ export const MessageBubble = ({
 }: MessageBubbleProps) => {
   const streaming = status === 'streaming' || status === 'pending';
   const hasActions = actions !== undefined && actions.length > 0;
+  const blocks = useMemo(() => (format === 'markdown' ? parseMessageMarkdown(content) : null), [content, format]);
+  const caret = streaming ? <span className="message-bubble__caret" aria-hidden="true" /> : null;
   return (
     <article
       className={cx('message-bubble', `message-bubble--${sender}`, `message-bubble--${status}`, className)}
@@ -40,10 +49,14 @@ export const MessageBubble = ({
             </time>
           )}
         </header>
-        <div className="message-bubble__content">
-          {content}
-          {streaming && <span className="message-bubble__caret" aria-hidden="true" />}
-        </div>
+        {blocks ? (
+          <MarkdownContent className="message-bubble__content message-bubble__content--markdown" blocks={blocks} trailing={caret} />
+        ) : (
+          <div className="message-bubble__content">
+            {content}
+            {caret}
+          </div>
+        )}
         {status === 'pending' && !content && statusText && <p className="message-bubble__pending">{statusText}</p>}
         {(status === 'error' || status === 'cancelled') && statusText && (
           <output className={cx('message-bubble__status', `message-bubble__status--${status}`)}>

@@ -2,7 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VOICE_LIMITS } from '../config/limits';
 import type { VoiceController, VoiceStatus } from '../interfaces';
 import { getVoiceCapabilities, synthesizeSpeech, transcribeAudio } from '../services/voice.service';
-import { recordingToWavBase64, VoiceError } from '../utils/audio';
+import {
+  createAudioBlob,
+  createSilentWavBytes,
+  playbackError,
+  recordingToWavBase64,
+  VoiceError,
+} from '../utils/audio';
+
+/** Lazily built once: tiny silent clip used to unlock the player inside the click gesture. */
+let silentWavBlob: Blob | null = null;
+function getSilentWavBlob(): Blob {
+  silentWavBlob ??= new Blob([createSilentWavBytes()], { type: 'audio/wav' });
+  return silentWavBlob;
+}
 
 function browserCanRecord(): boolean {
   return (
@@ -50,7 +63,19 @@ export function useVoiceIO(): VoiceController {
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const limitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * Single reusable player. Browsers (notably Safari/Firefox) only allow play() during a user
+   * gesture's transient activation; synthesis takes seconds, so speak() unlocks this element
+   * synchronously with a silent clip and later plays the synthesized audio on the SAME element.
+   */
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  /**
+   * Object URL of the silent unlock clip (CSP `media-src 'self' blob:` forbids `data:` URIs).
+   * Created once per hook instance, synchronously inside speak(); revoked on unmount.
+   */
+  const silentUrlRef = useRef<string | null>(null);
+  /** Object URL of the synthesized clip currently loaded; revoked as soon as it is no longer used. */
+  const playbackUrlRef = useRef<string | null>(null);
   /** Resolves the in-flight speak() promise when playback is stopped from outside. */
   const finishPlaybackRef = useRef<(() => void) | null>(null);
   /** Incremented on every speak/stop: stale synthesis results are discarded. */
@@ -89,14 +114,31 @@ export function useVoiceIO(): VoiceController {
     speakSeqRef.current += 1;
     const audio = audioRef.current;
     if (audio) {
+      // The element is kept (it stays unlocked for the next speak()); only its playback is reset.
       audio.onended = null;
       audio.onerror = null;
       audio.pause();
       audio.removeAttribute('src');
-      audioRef.current = null;
+      audio.load();
+    }
+    if (playbackUrlRef.current !== null) {
+      URL.revokeObjectURL(playbackUrlRef.current);
+      playbackUrlRef.current = null;
     }
     finishPlaybackRef.current?.();
     finishPlaybackRef.current = null;
+  }, []);
+
+  /** Returns the reusable player, creating it on first use. */
+  const getPlayer = useCallback((): HTMLAudioElement => {
+    audioRef.current ??= new Audio();
+    return audioRef.current;
+  }, []);
+
+  /** Cached object URL of the silent unlock clip (synchronous: must run inside the gesture). */
+  const getSilentUrl = useCallback((): string => {
+    silentUrlRef.current ??= URL.createObjectURL(getSilentWavBlob());
+    return silentUrlRef.current;
   }, []);
 
   const stopSpeaking = useCallback(() => {
@@ -116,6 +158,11 @@ export function useVoiceIO(): VoiceController {
       releaseStream(streamRef.current);
       streamRef.current = null;
       releaseAudio();
+      audioRef.current = null;
+      if (silentUrlRef.current !== null) {
+        URL.revokeObjectURL(silentUrlRef.current);
+        silentUrlRef.current = null;
+      }
     };
   }, [clearLimitTimer, releaseAudio]);
 
@@ -205,23 +252,27 @@ export function useVoiceIO(): VoiceController {
       if (recorderRef.current) throw new VoiceError('No se puede reproducir audio mientras grabás.');
       releaseAudio();
       const seq = speakSeqRef.current;
+      // Unlock the player while the click's transient activation is still valid (before any
+      // await). The silent play() is superseded by the real src later (AbortError) — ignore it.
+      const audio = getPlayer();
+      audio.src = getSilentUrl();
+      audio.play().catch(() => undefined);
       setStatus('speaking'); // also clears a previous 'error'
       try {
         const { audioBase64, mimeType } = await synthesizeSpeech(trimmed.slice(0, VOICE_LIMITS.synthesizeMaxChars));
         if (seq !== speakSeqRef.current) return; // stopped or superseded while synthesizing
-        const audio = new Audio(`data:${mimeType};base64,${audioBase64}`);
-        audioRef.current = audio;
+        // Validates the MIME type and base64 (throws VoiceError) before allocating an object URL.
+        const url = URL.createObjectURL(createAudioBlob(audioBase64, mimeType));
+        playbackUrlRef.current = url; // revoked by releaseAudio (end, stop, supersede, error, unmount)
         await new Promise<void>((resolve, reject) => {
           finishPlaybackRef.current = resolve;
           audio.onended = () => resolve();
           audio.onerror = () => reject(new VoiceError('No se pudo reproducir el audio.'));
-          audio.play().catch((cause: unknown) =>
-            reject(new VoiceError('El navegador bloqueó la reproducción del audio.', { cause })),
-          );
+          audio.src = url;
+          audio.play().catch((cause: unknown) => reject(playbackError(cause)));
         });
         if (seq === speakSeqRef.current) {
-          audioRef.current = null;
-          finishPlaybackRef.current = null;
+          releaseAudio(); // playback finished: detach the clip and revoke its object URL
           setStatus('idle');
         }
       } catch (error) {
@@ -232,7 +283,7 @@ export function useVoiceIO(): VoiceController {
         }
       }
     },
-    [releaseAudio, ttsSupported],
+    [getPlayer, getSilentUrl, releaseAudio, ttsSupported],
   );
 
   const sttUnavailableReason = !canRecord

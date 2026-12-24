@@ -97,18 +97,44 @@ function isEventStream(response: Response): boolean {
 }
 
 /**
- * POST that answers with an SSE stream (EventSource only supports GET, so this uses fetch +
- * ReadableStream). Each event's `data` is decoded as JSON and passed to `onEvent`, typed by the
- * `TEvents` map. Requests refused before streaming (validation, 401, 403 step-up, 409, 429...)
- * reject with ApiError exactly like the JSON client. Cancel with `signal` (AbortController): the
- * API aborts generation when the connection closes. Resolves when the server ends the stream.
+ * POST that answers with an SSE stream (EventSource only supports GET and cannot send the CSRF
+ * header, so this uses fetch + ReadableStream). Each event's `data` is decoded as JSON and passed
+ * to `onEvent`, typed by the `TEvents` map. Requests refused before streaming (validation, 401,
+ * 403 step-up, 409, 429...) reject with ApiError exactly like the JSON client. `signal` only stops
+ * reading (for the chat, the server keeps generating: ADR-0025). Resolves when the stream ends.
  */
 export async function postSse<TEvents extends object>(
   path: string,
   options: SseStreamOptions<TEvents>,
   limits: SseParserLimits = {},
 ): Promise<void> {
-  const response = await sendRequest('POST', path, { body: options.body, signal: options.signal }, 'text/event-stream');
+  await requestSse('POST', path, options, limits);
+}
+
+/**
+ * GET that answers with an SSE stream, or `204 No Content` when there is nothing to stream.
+ * Resolves true after a stream ended, false on 204.
+ */
+export function getSse<TEvents extends object>(
+  path: string,
+  options: Omit<SseStreamOptions<TEvents>, 'body'>,
+  limits: SseParserLimits = {},
+): Promise<boolean> {
+  return requestSse('GET', path, options, limits);
+}
+
+async function requestSse<TEvents extends object>(
+  method: 'GET' | 'POST',
+  path: string,
+  options: SseStreamOptions<TEvents>,
+  limits: SseParserLimits,
+): Promise<boolean> {
+  const response = await sendRequest(method, path, { body: options.body, signal: options.signal }, 'text/event-stream');
+
+  if (response.status === 204) {
+    await response.body?.cancel();
+    return false;
+  }
 
   if (!isEventStream(response) || !response.body) {
     await response.body?.cancel();
@@ -140,7 +166,7 @@ export async function postSse<TEvents extends object>(
       parser.feed(value);
     }
   } catch (error) {
-    // Stop the download (and, server-side, the generation) before surfacing the error.
+    // Stop the download before surfacing the error.
     await reader.cancel().catch(() => undefined);
     if (error instanceof SseLimitError) {
       throw new ApiError({
@@ -153,4 +179,5 @@ export async function postSse<TEvents extends object>(
   } finally {
     reader.releaseLock();
   }
+  return true;
 }

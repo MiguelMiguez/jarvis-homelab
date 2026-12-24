@@ -1,0 +1,27 @@
+.revealed-text__marker {
+  --revealed-text-color: var(--color-warning);
+  --revealed-text-bg: var(--color-warning-subtle);
+
+  display: inline-block;
+  margin: 0 var(--spacing-2xs);
+  padding: 0 var(--spacing-2xs);
+  border: var(--border-width) dashed var(--revealed-text-color);
+  border-radius: var(--radius-xs);
+  background-color: var(--revealed-text-bg);
+  color: var(--revealed-text-color);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  vertical-align: baseline;
+  white-space: nowrap;
+  cursor: help;
+  /* Markers are annotations, not content: keep them out of manual selections/copies. */
+  user-select: none;
+}
+
+/* Bidi controls are the reordering ("Trojan Source") vector: highlight them as dangerous. */
+.revealed-text__marker--bidi {
+  --revealed-text-color: var(--color-danger);
+  --revealed-text-bg: var(--color-danger-subtle);
+}

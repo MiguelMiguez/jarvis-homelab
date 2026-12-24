@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { lastDaysRange, localInputToIso } from './dateRange';
-import { formatBytes, formatDuration, formatPercent, formatRelative, formatUsd, shortId } from './format';
+import { formatBytes, formatDuration, formatHours, formatPercent, formatRelative, formatTemperature, formatUsd, formatWatts, shortId } from './format';
 import { parseJsonObject, toPrettyJson } from './json';
+
+describe('hardware formatters', () => {
+  it('formats temperatures, watts and power-on hours', () => {
+    expect(formatTemperature(46.5)).toBe('46,5 °C');
+    expect(formatTemperature(null)).toBe('—');
+    expect(formatWatts(32.5)).toBe('32,5 W');
+    expect(formatWatts(-1)).toBe('—');
+    expect(formatHours(12)).toBe('12 h');
+    expect(formatHours(12_000)).toBe('12.000 h (500 d)');
+    expect(formatHours(null)).toBe('—');
+  });
+});
 
 describe('formatBytes', () => {
   it('uses binary units', () => {

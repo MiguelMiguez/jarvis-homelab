@@ -1,11 +1,11 @@
-import { Clock, Cpu, MemoryStick } from 'lucide-react';
+import { Clock, Cpu, MemoryStick, Thermometer } from 'lucide-react';
 import { Card } from '../../../components/Card';
 import { Gauge } from '../../../components/Gauge';
 import { ProgressBar } from '../../../components/ProgressBar';
 import { StatCard } from '../../../components/StatCard';
 import type { HostSection as HostSectionData } from '../../../interfaces';
-import { formatBytes, formatDuration, formatNumber, formatPercent } from '../../../utils/format';
-import { usageStatus } from '../../../utils/status';
+import { formatBytes, formatDuration, formatNumber, formatPercent, formatTemperature } from '../../../utils/format';
+import { CPU_TEMPERATURE_THRESHOLDS, temperatureStatus, usageStatus } from '../../../utils/status';
 import { UnavailableNotice } from './UnavailableNotice';
 
 interface HostSectionProps {
@@ -21,22 +21,36 @@ export const HostSection = ({ host }: HostSectionProps) => {
     );
   }
 
-  const { cpu, memory, api, uptimeSeconds } = host;
-  const cpuPercent = Math.min(cpu.loadPerCore1m * 100, 100);
+  const { cpu, memory, api, uptimeSeconds, swap } = host;
+  const loadPercent = Math.min(cpu.loadPerCore1m * 100, 100);
   const [load1, load5, load15] = cpu.loadAverage;
+  const cpuUsage = cpu.usagePercent ?? null;
+  const cpuTemperature = cpu.temperatureC ?? null;
 
   return (
     <section className="dashboard-page__host" aria-labelledby="dashboard-host-title">
       <h2 id="dashboard-host-title" className="sr-only">
         Host
       </h2>
+      {cpuUsage !== null && (
+        <Card className="dashboard-page__gauge-card" padding="md">
+          <Gauge
+            label="Uso de CPU"
+            value={cpuUsage}
+            valueText={formatNumber(cpuUsage, 1)}
+            unit="%"
+            variant={usageStatus(cpuUsage)}
+            description={`${cpu.cores} núcleos lógicos`}
+          />
+        </Card>
+      )}
       <Card className="dashboard-page__gauge-card" padding="md">
         <Gauge
           label="Carga por núcleo (1 min)"
-          value={cpuPercent}
+          value={loadPercent}
           valueText={formatNumber(cpu.loadPerCore1m, 2)}
           unit="/ núcleo"
-          variant={usageStatus(cpuPercent)}
+          variant={usageStatus(loadPercent)}
           description={`Promedios 1/5/15 min: ${formatNumber(load1, 1)} · ${formatNumber(load5, 1)} · ${formatNumber(load15, 1)} — ${cpu.cores} núcleos`}
         />
       </Card>
@@ -50,6 +64,36 @@ export const HostSection = ({ host }: HostSectionProps) => {
           description={`${formatBytes(memory.totalBytes - memory.availableBytes)} de ${formatBytes(memory.totalBytes)}`}
         />
       </Card>
+      <StatCard
+        label="Temperatura de CPU"
+        icon={Thermometer}
+        value={cpuTemperature === null ? null : formatTemperature(cpuTemperature)}
+        status={temperatureStatus(cpuTemperature, CPU_TEMPERATURE_THRESHOLDS)}
+        description={
+          cpuTemperature === null
+            ? 'Sin lectura del sensor principal'
+            : `Alerta desde ${formatTemperature(CPU_TEMPERATURE_THRESHOLDS.dangerC, 0)}`
+        }
+      />
+      <StatCard
+        label="Swap"
+        icon={MemoryStick}
+        value={swap ? formatBytes(swap.usedBytes) : null}
+        status={swap && swap.totalBytes > 0 ? usageStatus(swap.usedPercent) : 'neutral'}
+        description={
+          !swap ? 'Sin datos de swap' : swap.totalBytes === 0 ? 'Sin swap configurado' : `de ${formatBytes(swap.totalBytes)} · libre ${formatBytes(swap.freeBytes)}`
+        }
+      >
+        {swap && swap.totalBytes > 0 && (
+          <ProgressBar
+            label="Uso de swap"
+            value={swap.usedPercent}
+            valueText={formatPercent(swap.usedPercent)}
+            variant={usageStatus(swap.usedPercent)}
+            size="sm"
+          />
+        )}
+      </StatCard>
       <StatCard
         label="Memoria de la API"
         icon={MemoryStick}

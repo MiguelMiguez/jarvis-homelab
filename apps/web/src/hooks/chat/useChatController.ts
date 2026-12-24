@@ -1,9 +1,17 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { chatConversationPath, ROUTES } from '../../config/routes';
-import type { Conversation, ConversationSensitivity } from '../../interfaces';
+import {
+  NEW_CONVERSATION_DRAFT_KEY,
+  type Conversation,
+  type ConversationActivity,
+  type ConversationListEntry,
+  type ConversationSensitivity,
+} from '../../interfaces';
 import { getErrorMessage } from '../../utils/errors';
+import { useChatGeneration } from '../useChatGeneration';
 import { useNotification } from '../useNotification';
+import { conversationActivity } from './conversationActivity';
 import { useChatModels } from './useChatModels';
 import { useChatThread } from './useChatThread';
 import { useConversations } from './useConversations';
@@ -11,14 +19,16 @@ import { useConversations } from './useConversations';
 /**
  * Chat screen orchestration: list + thread + model selection + composer draft. Sending from
  * /chat (no conversation yet) creates one with the chosen sensitivity, then streams into it.
+ * Replies and drafts live in the app-level ChatGenerationProvider, so they survive switching
+ * conversation or page; each conversation is busy only while its own reply is generating.
  */
 export function useChatController(routeId: string | undefined) {
   const navigate = useNavigate();
   const notification = useNotification();
+  const generationStore = useChatGeneration();
   const conversations = useConversations();
   const thread = useChatThread(routeId);
   const [newSensitivity, setNewSensitivity] = useState<ConversationSensitivity>('standard');
-  const [draft, setDraft] = useState('');
   const [creating, setCreating] = useState(false);
   const [updating, setUpdating] = useState(false);
 
@@ -27,9 +37,43 @@ export function useChatController(routeId: string | undefined) {
   const sensitivity = current?.sensitivity ?? newSensitivity;
   const models = useChatModels(sensitivity);
 
-  const { create, update, reload: reloadList } = conversations;
-  const { send, setConversation, isStreaming } = thread;
+  const { create, update, reload: reloadList, items } = conversations;
+  const { send, setConversation, adopt, isStreaming } = thread;
   const { provider, model } = models;
+  const { state: generationState, setDraft: setStoredDraft, resume } = generationStore;
+
+  const draftKey = routeId ?? NEW_CONVERSATION_DRAFT_KEY;
+  const draft = generationState.drafts[draftKey] ?? '';
+  const setDraft = useCallback((value: string) => setStoredDraft(draftKey, value), [draftKey, setStoredDraft]);
+
+  // A reply ended somewhere: titles, order and per-conversation state changed server-side.
+  const settledCount = generationState.settledCount;
+  const lastSettled = useRef(settledCount);
+  useEffect(() => {
+    if (lastSettled.current === settledCount) return;
+    lastSettled.current = settledCount;
+    reloadList();
+  }, [settledCount, reloadList]);
+
+  // Listed replies generating server-side (reload, another tab) are watched so their state in the
+  // list stays live (at most 3 per user). Runs per list snapshot: a stale snapshot cannot loop.
+  const generations = generationState.generations;
+  const generationsRef = useRef(generations);
+  useEffect(() => {
+    generationsRef.current = generations;
+  }, [generations]);
+  useEffect(() => {
+    for (const item of items) {
+      if (item.activeGeneration && !generationsRef.current[item.id]) resume(item.id);
+    }
+  }, [items, resume]);
+
+  const unread = generationState.unread;
+  const activityOf = useCallback(
+    (entry: ConversationListEntry): ConversationActivity | undefined =>
+      conversationActivity(entry, generations[entry.id], Boolean(unread[entry.id])),
+    [generations, unread],
+  );
 
   const submit = useCallback(async () => {
     const content = draft.trim();
@@ -41,7 +85,7 @@ export function useChatController(routeId: string | undefined) {
       setCreating(true);
       try {
         created = await create({ sensitivity: newSensitivity });
-        setConversation(created);
+        adopt(created);
         targetId = created.id;
       } catch (reason) {
         notification.error(getErrorMessage(reason, { fallback: 'No se pudo crear la conversación.' }));
@@ -52,14 +96,12 @@ export function useChatController(routeId: string | undefined) {
     }
 
     setDraft('');
-    // send() marks the conversation as streaming synchronously, so navigating to it right after
-    // does not reload the (still empty) thread.
+    // send() registers the reply in the store synchronously, before navigating to the new thread.
     const sending = send(targetId, content, { provider, model });
     if (created) navigate(chatConversationPath(created.id));
-    const accepted = await sending;
-    if (!accepted) setDraft((currentDraft) => currentDraft || content);
-    reloadList(); // titles are derived server-side from the first message; order changes
-  }, [draft, isStreaming, creating, routeId, create, newSensitivity, setConversation, send, provider, model, navigate, notification, reloadList]);
+    // A refusal restores the text into that conversation's draft (store reducer).
+    await sending;
+  }, [draft, isStreaming, creating, routeId, create, newSensitivity, adopt, setDraft, send, provider, model, navigate, notification]);
 
   const rename = useCallback(
     async (id: string, title: string) => {
@@ -110,5 +152,6 @@ export function useChatController(routeId: string | undefined) {
     markSensitive,
     select,
     startNew,
+    activityOf,
   };
 }

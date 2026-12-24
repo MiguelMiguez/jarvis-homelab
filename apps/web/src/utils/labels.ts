@@ -6,6 +6,11 @@ import type {
   MemoryCategory,
   MemorySource,
   RiskLevel,
+  SensorLevel,
+  SmartHealth,
+  SmartPowerMode,
+  SmartProtocol,
+  SmartSeverity,
   ToolInvocationSource,
   ToolInvocationStatus,
 } from '../interfaces';
@@ -92,3 +97,36 @@ export const SENSITIVITY_BADGE: Record<ConversationSensitivity, BadgeSpec> = {
   standard: { label: 'Estándar', variant: 'neutral' },
   sensitive: { label: 'Sensible · solo local', variant: 'warning' },
 };
+
+export const SMART_HEALTH_BADGE: Record<SmartHealth, BadgeSpec> = {
+  passed: { label: 'OK', variant: 'success' },
+  failed: { label: 'Falla', variant: 'danger' },
+  standby: { label: 'En reposo', variant: 'neutral' },
+  unknown: { label: 'Desconocido', variant: 'neutral' },
+};
+
+export const SMART_POWER_MODE_LABEL: Record<SmartPowerMode, string> = {
+  active: 'Activo',
+  standby: 'En reposo',
+  unknown: 'Desconocido',
+};
+
+export const SMART_PROTOCOL_LABEL: Record<SmartProtocol, string> = {
+  nvme: 'NVMe',
+  sata: 'SATA',
+  unknown: 'Desconocido',
+};
+
+export const SMART_SEVERITY_BADGE: Record<SmartSeverity, BadgeSpec> = {
+  ok: { label: 'Sin problemas', variant: 'success' },
+  warning: { label: 'Atención', variant: 'warning' },
+  danger: { label: 'Crítico', variant: 'danger' },
+};
+
+export const SENSOR_LEVEL_BADGE: Record<SensorLevel, BadgeSpec> = {
+  ok: { label: 'OK', variant: 'success' },
+  high: { label: 'Alto', variant: 'warning' },
+  critical: { label: 'Crítico', variant: 'danger' },
+};
+
+export const DISK_UNMOUNTED_BADGE: BadgeSpec = { label: 'No montado', variant: 'warning' };

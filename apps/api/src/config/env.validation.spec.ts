@@ -19,6 +19,7 @@ describe('validateEnv', () => {
     expect(env.SESSION_COOKIE_SECURE).toBe(true);
     expect(env.SESSION_TTL_HOURS).toBe(168);
     expect(env.TRUST_PROXY).toBe('loopback');
+    expect(env.CHAT_MAX_ACTIVE_GENERATIONS_PER_USER).toBe(3);
   });
 
   it('allows disabling the Secure cookie flag explicitly (plain-HTTP local dev)', () => {
@@ -70,6 +71,8 @@ describe('validateEnv', () => {
     [{ ...REQUIRED, NODE_ENV: 'staging' }, 'NODE_ENV'],
     [{ ...REQUIRED, SWAGGER_ENABLED: 'yes' }, 'SWAGGER_ENABLED'],
     [{ ...REQUIRED, DB_POOL_MAX: '500' }, 'DB_POOL_MAX'],
+    [{ ...REQUIRED, CHAT_MAX_ACTIVE_GENERATIONS_PER_USER: '0' }, 'CHAT_MAX_ACTIVE_GENERATIONS_PER_USER'],
+    [{ ...REQUIRED, CHAT_MAX_ACTIVE_GENERATIONS_PER_USER: '11' }, 'CHAT_MAX_ACTIVE_GENERATIONS_PER_USER'],
     [{ ...REQUIRED, BACKUP_STATUS_PATH: 'backup-status.json' }, 'BACKUP_STATUS_PATH'],
     [{ ...REQUIRED, BACKUP_STATUS_PATH: '/var/lib/jarvis/../../etc/shadow' }, 'BACKUP_STATUS_PATH'],
     [{ ...REQUIRED, BACKUP_STATUS_PATH: '/var/lib/jarvis/' }, 'BACKUP_STATUS_PATH'],

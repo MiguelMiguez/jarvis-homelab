@@ -14,6 +14,17 @@ export interface HostCpu {
   /** 1, 5 and 15 min. */
   loadAverage: [number, number, number];
   loadPerCore1m: number;
+  /** Host CPU utilization (%) from /proc/stat; absent when the hardware collector has not run. */
+  usagePercent?: number | null;
+  /** Primary CPU temperature (°C). */
+  temperatureC?: number | null;
+}
+
+export interface HostSwap {
+  totalBytes: number;
+  usedBytes: number;
+  freeBytes: number;
+  usedPercent: number;
 }
 
 export interface HostMemory {
@@ -32,11 +43,16 @@ export type HostSection = Section<{
   uptimeSeconds: number;
   cpu: HostCpu;
   memory: HostMemory;
+  /** Host swap from /proc/meminfo; null when unknown, absent without the hardware collector. */
+  swap?: HostSwap | null;
   api: ApiProcessMemory;
 }>;
 
 export interface DiskUsage {
   path: string;
+  label?: string;
+  mounted?: boolean;
+  fsType?: string | null;
   totalBytes: number;
   usedBytes: number;
   availableBytes: number;
@@ -71,8 +87,114 @@ export interface RunningModel {
 
 export type OllamaSection = Section<{ loadedModels: RunningModel[] }>;
 
-/** Not reachable yet (host agent, Phase 8): always unavailable today. */
-export type GpuSection = Section<Record<never, never>>;
+export interface GpuProcess {
+  pid: number;
+  name: string;
+  usedVramBytes: number;
+}
+
+export interface GpuMetrics {
+  name: string;
+  driverVersion: string;
+  temperatureC: number | null;
+  utilizationPercent: number | null;
+  memoryUtilizationPercent: number | null;
+  vramTotalBytes: number;
+  vramUsedBytes: number;
+  vramFreeBytes: number;
+  vramUsedPercent: number;
+  powerDrawWatts: number | null;
+  powerLimitWatts: number | null;
+  fanSpeedPercent: number | null;
+  /** e.g. "P8". */
+  pstate: string | null;
+  processes: GpuProcess[];
+}
+
+export type GpuSection = Section<GpuMetrics>;
+
+export interface TemperatureSensor {
+  chip: string;
+  label: string;
+  currentC: number;
+  highC: number | null;
+  critC: number | null;
+}
+
+export interface TemperaturesSnapshot {
+  /** Primary CPU temperature (°C). */
+  cpuC: number | null;
+  sensors: TemperatureSensor[];
+}
+
+export type TemperaturesSection = Section<TemperaturesSnapshot>;
+
+export type SmartProtocol = 'nvme' | 'sata' | 'unknown';
+export type SmartPowerMode = 'active' | 'standby' | 'unknown';
+export type SmartHealth = 'passed' | 'failed' | 'standby' | 'unknown';
+
+export interface SmartDiskStatus {
+  name: string;
+  label: string;
+  mountPoint: string | null;
+  /** /dev/disk/by-id entry. Admin only: null for other roles. */
+  byId: string | null;
+  model: string | null;
+  /** Admin only: null for other roles. */
+  serial: string | null;
+  protocol: SmartProtocol;
+  powerMode: SmartPowerMode;
+  health: SmartHealth;
+  temperatureC: number | null;
+  powerOnHours: number | null;
+  /** NVMe percentage_used or SATA SSD wear (%). */
+  wearPercent: number | null;
+  reallocatedSectors: number | null;
+  pendingSectors: number | null;
+  mediaErrors: number | null;
+}
+
+/** Stale when older than 2 h (SMART timer runs every 30 min). */
+export type SmartSection = Section<{
+  collectedAt: string;
+  ageSeconds: number;
+  stale: boolean;
+  disks: SmartDiskStatus[];
+}>;
+
+export interface HardwareHost {
+  cpuUsagePercent: number | null;
+  swap: HostSwap | null;
+}
+
+export interface HostDiskSnapshot {
+  path: string;
+  label: string;
+  mounted: boolean;
+  fsType: string | null;
+  totalBytes: number;
+  usedBytes: number;
+  availableBytes: number;
+  usedPercent: number;
+}
+
+/** Stale when older than 120 s (collector refreshes every 15 s). */
+export type HardwareSection = Section<{
+  collectedAt: string;
+  ageSeconds: number;
+  stale: boolean;
+  host: HardwareHost;
+  disks: HostDiskSnapshot[];
+  gpu: GpuSection;
+  temperatures: TemperaturesSnapshot;
+}>;
+
+/** GET /system/hardware. Not polled by the dashboard: /system/status already embeds the same data. */
+export interface HardwareTelemetry {
+  checkedAt: string;
+  hardware: HardwareSection;
+  smart: SmartSection;
+}
 
 export interface BackupData {
   status: string;
@@ -95,5 +217,42 @@ export interface SystemStatus {
   containers: ContainersSection;
   ollama: OllamaSection;
   gpu: GpuSection;
+  temperatures: TemperaturesSection;
+  smart: SmartSection;
   backups: BackupStatus;
+}
+
+/* ---------- Frontend-only derivations (utils/hardware.ts, utils/status.ts) ---------- */
+
+export interface TemperatureThresholds {
+  warningC: number;
+  dangerC: number;
+}
+
+/** Sensor with a synthetic row id for tables. */
+export interface TemperatureSensorRow extends TemperatureSensor {
+  id: string;
+}
+
+/** Sensor reading against its own high/crit limits. */
+export type SensorLevel = 'ok' | 'high' | 'critical';
+
+/** Worst problem found in a SMART disk. */
+export type SmartSeverity = 'ok' | 'warning' | 'danger';
+
+export type SmartCounter = 'reallocatedSectors' | 'pendingSectors' | 'mediaErrors';
+
+export interface SmartProblemSummary {
+  /** Disks with severity warning or danger. */
+  count: number;
+  total: number;
+  worst: SmartSeverity;
+}
+
+/** Quick figures for the dashboard header; null = not reported. */
+export interface HardwareSummary {
+  cpuUsagePercent: number | null;
+  memoryUsedPercent: number | null;
+  gpuTemperatureC: number | null;
+  smartProblems: SmartProblemSummary | null;
 }

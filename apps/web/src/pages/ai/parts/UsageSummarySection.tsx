@@ -97,8 +97,7 @@ export const UsageSummarySection = () => {
               getRowId={getRowId}
               loading={loading}
               density="compact"
-              height="auto"
-              hideFooter
+              search={{ placeholder: 'Buscar proveedor o modelo…' }}
             />
           )}
         </div>

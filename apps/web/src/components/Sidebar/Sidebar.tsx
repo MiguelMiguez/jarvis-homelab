@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import { cx } from '../../utils/classNames';
+import { IndicatorDot } from '../IndicatorDot';
 import type { SidebarProps } from './types';
 import './Sidebar.css';
 
@@ -38,7 +39,7 @@ export const Sidebar = ({
                 </p>
               )}
               <ul className="sidebar__list" aria-labelledby={section.label ? headingId : undefined}>
-                {section.items.map(({ id, label, path, icon: Icon, end, badge }) => (
+                {section.items.map(({ id, label, path, icon: Icon, end, badge, indicator }) => (
                   <li key={id}>
                     <NavLink
                       to={path}
@@ -46,7 +47,10 @@ export const Sidebar = ({
                       onClick={onNavigate}
                       className={({ isActive }) => cx('sidebar__link', isActive && 'sidebar__link--active')}
                     >
-                      <Icon className="sidebar__link-icon" aria-hidden="true" />
+                      <span className="sidebar__link-icon-wrap">
+                        <Icon className="sidebar__link-icon" aria-hidden="true" />
+                        {indicator && <IndicatorDot {...indicator} className="sidebar__link-indicator" />}
+                      </span>
                       <span className="sidebar__link-label">{label}</span>
                       {badge !== undefined && <span className="sidebar__link-badge">{badge}</span>}
                     </NavLink>

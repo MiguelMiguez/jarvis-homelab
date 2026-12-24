@@ -131,10 +131,22 @@
   color: var(--color-accent);
 }
 
+.sidebar__link-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
 .sidebar__link-icon {
   width: var(--icon-size-md);
   height: var(--icon-size-md);
   flex-shrink: 0;
+}
+
+.sidebar__link-indicator {
+  position: absolute;
+  top: calc(-1 * var(--spacing-2xs));
+  right: calc(-1 * var(--spacing-2xs));
 }
 
 .sidebar__link-label {

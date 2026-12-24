@@ -185,8 +185,10 @@ Migraciones versionadas desde el inicio con Prisma ORM 7
 1. Web → `POST /api/v1/conversations/:id/messages` (cookie de sesión + header CSRF).
 2. `ChatModule` arma el contexto; `AiService` aplica límites y `LlmRouter` elige proveedor según
    la sensibilidad de la conversación. Los rechazos responden JSON antes de guardar nada.
-3. Respuesta en streaming por **SSE** al navegador; se guarda solo la respuesta completa.
-   Si el navegador se desconecta, se aborta la generación.
+3. Respuesta en streaming por **SSE** al navegador. La generación es un trabajo del servidor
+   ([ADR-0025](../decisions/0025-chat-background-generation.md)): desconectarse **no** la aborta;
+   se guarda progresivamente (`messages.status`), se reanuda con
+   `GET …/generation/stream` y se detiene solo con `POST …/generation/cancel`.
 4. Si el modelo pide una tool (incrementos siguientes): se valida nivel y rol; L0/L1 se ejecutan,
    L2 genera una solicitud de confirmación que el usuario aprueba en la UI (no en el chat de texto).
 

@@ -22,6 +22,7 @@
 }
 
 .header__menu {
+  position: relative;
   display: var(--header-menu-display);
   align-items: center;
   justify-content: center;
@@ -40,6 +41,12 @@
 .header__menu svg {
   width: var(--icon-size-md);
   height: var(--icon-size-md);
+}
+
+.header__menu-indicator {
+  position: absolute;
+  top: var(--spacing-2xs);
+  right: var(--spacing-2xs);
 }
 
 .header__title {

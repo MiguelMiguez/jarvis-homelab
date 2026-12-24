@@ -1,7 +1,4 @@
-import { Search } from 'lucide-react';
 import { Card } from '../../../components/Card';
-import { FormField } from '../../../components/FormField';
-import { Input } from '../../../components/Input';
 import { SegmentedControl } from '../../../components/SegmentedControl';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { Table, type TableColumn } from '../../../components/Table';
@@ -17,6 +14,7 @@ const COLUMNS: TableColumn<ContainerSummary>[] = [
     field: 'state',
     headerName: 'Estado',
     minWidth: 130,
+    searchValue: (row) => containerStateBadge(row.state).label,
     renderCell: (row) => {
       const badge = containerStateBadge(row.state);
       return <StatusBadge size="sm" dot label={badge.label} variant={badge.variant} />;
@@ -26,6 +24,7 @@ const COLUMNS: TableColumn<ContainerSummary>[] = [
     field: 'health',
     headerName: 'Salud',
     minWidth: 140,
+    searchValue: (row) => CONTAINER_HEALTH_BADGE[row.health].label,
     renderCell: (row) => {
       const badge = CONTAINER_HEALTH_BADGE[row.health];
       return <StatusBadge size="sm" label={badge.label} variant={badge.variant} />;
@@ -46,35 +45,21 @@ const COLUMNS: TableColumn<ContainerSummary>[] = [
 const getRowId = (row: ContainerSummary) => row.name;
 
 const ContainersTable = ({ items }: { items: ContainerSummary[] }) => {
-  const { query, setQuery, state, setState, filtered } = useContainerFilter(items);
+  const { state, setState, filtered } = useContainerFilter(items);
   return (
-    <div className="dashboard-page__containers">
-      <div className="dashboard-page__containers-filters">
-        <FormField label="Buscar contenedor" hideLabel>
-          {(control) => (
-            <Input
-              {...control}
-              type="search"
-              icon={Search}
-              placeholder="Nombre, imagen, proyecto…"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          )}
-        </FormField>
+    <Table
+      ariaLabel="Contenedores"
+      rows={filtered}
+      columns={COLUMNS}
+      getRowId={getRowId}
+      density="compact"
+      pageSizeOptions={[10, 25, 50]}
+      search={{ placeholder: 'Nombre, imagen, proyecto…', ariaLabel: 'Buscar contenedor' }}
+      headerActions={
         <SegmentedControl legend="Filtrar por estado" options={CONTAINER_STATE_FILTERS} value={state} onChange={setState} size="sm" />
-      </div>
-      <Table
-        ariaLabel="Contenedores"
-        rows={filtered}
-        columns={COLUMNS}
-        getRowId={getRowId}
-        density="compact"
-        height="auto"
-        pageSizeOptions={[10, 25, 50]}
-        emptyLabel={items.length === 0 ? 'No hay contenedores' : 'Ningún contenedor coincide con el filtro'}
-      />
-    </div>
+      }
+      emptyLabel={items.length === 0 ? 'No hay contenedores' : 'Ningún contenedor coincide con el filtro'}
+    />
   );
 };
 
