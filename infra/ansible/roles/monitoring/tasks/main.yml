@@ -46,3 +46,69 @@
     line: 'ENABLED="{{ "true" if monitoring_sysstat_enabled | bool else "false" }}"'
   notify: Restart sysstat
   when: not ansible_check_mode
+
+- name: Deploy host hardware and SMART telemetry collectors (read-only)
+  when: monitoring_telemetry_enabled | bool
+  block:
+    - name: Ensure JARVIS status directory exists
+      ansible.builtin.file:
+        path: "{{ monitoring_status_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy read-only telemetry scripts
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0750"
+      loop:
+        - src: jarvis-telemetry.py.j2
+          dest: /usr/local/sbin/jarvis-telemetry
+        - src: jarvis-smart-status.py.j2
+          dest: /usr/local/sbin/jarvis-smart-status
+      notify: Restart jarvis-telemetry
+
+    - name: Deploy telemetry systemd units and timer
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - jarvis-telemetry.service
+        - jarvis-smart-status.service
+        - jarvis-smart-status.timer
+      notify:
+        - Reload systemd daemon
+        - Restart jarvis-telemetry
+
+    - name: Flush systemd daemon-reload before enabling telemetry units
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable and start telemetry service and SMART timer
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - jarvis-telemetry.service
+        - jarvis-smart-status.timer
+      when: not ansible_check_mode
+
+    - name: Check whether SMART status file already exists
+      ansible.builtin.stat:
+        path: "{{ monitoring_smart_status_file }}"
+      register: monitoring_smart_status_stat
+
+    - name: Run initial read-only SMART snapshot if missing
+      ansible.builtin.systemd_service:
+        name: jarvis-smart-status.service
+        state: started
+      when:
+        - not ansible_check_mode
+        - not monitoring_smart_status_stat.stat.exists

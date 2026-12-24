@@ -1,6 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { ContainerHealth } from '../integrations/docker/docker-read-client.js';
 import { BackupStatusDto } from './backup-status.dto.js';
+import {
+  GpuSectionDto,
+  HostSwapDto,
+  SmartSectionDto,
+  TemperaturesSectionDto,
+} from './hardware-telemetry.dto.js';
 import { SectionAvailabilityDto } from './section.dto.js';
 
 // Mirrors SystemStatus (system-status.service.ts), HostMetrics/DiskUsage (host-metrics.ts),
@@ -21,6 +27,12 @@ export class HostCpuDto {
 
   @ApiProperty({ type: Number, example: 0.1, description: '1 min load divided by cores' })
   loadPerCore1m: number;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, example: 14.2, description: 'Host CPU utilization (%) from /proc/stat' })
+  usagePercent?: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, example: 46.5, description: 'Primary CPU temperature (°C)' })
+  temperatureC?: number | null;
 }
 
 export class HostMemoryDto {
@@ -44,11 +56,15 @@ export class HostSectionDto extends SectionAvailabilityDto {
   @ApiPropertyOptional({ type: Number }) uptimeSeconds?: number;
   @ApiPropertyOptional({ type: HostCpuDto }) cpu?: HostCpuDto;
   @ApiPropertyOptional({ type: HostMemoryDto, description: 'Host memory (the container shares the kernel)' }) memory?: HostMemoryDto;
+  @ApiPropertyOptional({ type: HostSwapDto, nullable: true, description: 'Host swap usage from /proc/meminfo' }) swap?: HostSwapDto | null;
   @ApiPropertyOptional({ type: ApiProcessMemoryDto, description: 'The API container against its own limit' }) api?: ApiProcessMemoryDto;
 }
 
 export class DiskUsageDto {
   @ApiProperty({ type: String, example: '/' }) path: string;
+  @ApiPropertyOptional({ type: String, example: 'data' }) label?: string;
+  @ApiPropertyOptional({ type: Boolean, example: true }) mounted?: boolean;
+  @ApiPropertyOptional({ type: String, nullable: true, example: 'ext4' }) fsType?: string | null;
   @ApiProperty({ type: Number }) totalBytes: number;
   @ApiProperty({ type: Number }) usedBytes: number;
   @ApiProperty({ type: Number, description: 'Available to unprivileged users (as df)' }) availableBytes: number;
@@ -109,9 +125,6 @@ export class OllamaSectionDto extends SectionAvailabilityDto {
   loadedModels?: RunningModelDto[];
 }
 
-/** Not reachable from the API container yet (host agent, Phase 8): always `available: false` today. */
-export class GpuSectionDto extends SectionAvailabilityDto {}
-
 export class SystemStatusDto {
   @ApiProperty({ enum: ['ok', 'degraded'] }) status: 'ok' | 'degraded';
   @ApiProperty({ type: String, format: 'date-time' }) checkedAt: string;
@@ -122,5 +135,7 @@ export class SystemStatusDto {
   @ApiProperty({ type: ContainersSectionDto }) containers: ContainersSectionDto;
   @ApiProperty({ type: OllamaSectionDto }) ollama: OllamaSectionDto;
   @ApiProperty({ type: GpuSectionDto }) gpu: GpuSectionDto;
+  @ApiProperty({ type: TemperaturesSectionDto }) temperatures: TemperaturesSectionDto;
+  @ApiProperty({ type: SmartSectionDto }) smart: SmartSectionDto;
   @ApiProperty({ type: BackupStatusDto, description: 'Same as GET /system/backups' }) backups: BackupStatusDto;
 }

@@ -29,7 +29,7 @@ y la activación de UFW no cortan sesiones existentes, y esa sesión sirve de re
 | `users` | Usuario admin en `sudo`, `authorized_keys`, hash de contraseña desde Vault (opcional) |
 | `ssh` | `/etc/ssh/sshd_config.d/10-jarvis-hardening.conf`: sin root, sin contraseñas, `AllowUsers` |
 | `firewall` | UFW: SSH desde LAN y `tailscale0`, puertos de apps solo por `tailscale0`, deny incoming |
-| `monitoring` | smartd, lm-sensors, nvme-cli, sysstat, journald ≤ 500 MB |
+| `monitoring` | smartd, lm-sensors, nvme-cli, sysstat, journald ≤ 500 MB, recolectores solo lectura `jarvis-telemetry.service` (CPU/swap/discos/GPU/sensores) y `jarvis-smart-status.timer` (SMART por `by-id`) → `/var/lib/jarvis/*.json` |
 
 ## Protecciones anti-bloqueo (rol `ssh`)
 

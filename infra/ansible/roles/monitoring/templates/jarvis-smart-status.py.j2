@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+# Managed by Ansible (role: monitoring). Manual changes will be overwritten.
+# Read-only SMART health collector. References disks exclusively via /dev/disk/by-id/
+# (never /dev/sdX) and never wakes standby HDDs (-n standby).
+
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+OUTPUT_PATH = Path("{{ monitoring_smart_status_file }}")
+STORAGE_DISKS: list[dict[str, Any]] = json.loads(r'''{{ storage_disks | default([]) | to_json }}''')
+INCLUDE_SYSTEM_DISK = {{ 'True' if (monitoring_smart_include_system_disk | bool) else 'False' }}
+BY_ID_DIR = Path("/dev/disk/by-id")
+
+
+def _find_by_id_for_realpath(target_real: str) -> str | None:
+    if not BY_ID_DIR.is_dir():
+        return None
+    candidates: list[str] = []
+    for entry in sorted(BY_ID_DIR.iterdir()):
+        name = entry.name
+        if "-part" in name:
+            continue
+        try:
+            if os.path.realpath(entry) == target_real:
+                candidates.append(name)
+        except OSError:
+            continue
+    if not candidates:
+        return None
+    # Prefer human-readable model/serial symlinks (nvme-* non-eui, ata-*) over wwn/eui aliases.
+    for prefix in ("nvme-", "ata-", "scsi-"):
+        for cand in candidates:
+            if cand.startswith(prefix) and not cand.startswith("nvme-eui."):
+                return cand
+    return candidates[0]
+
+
+def _resolve_root_disk_by_id() -> str | None:
+    try:
+        src = subprocess.run(
+            ["findmnt", "-n", "-o", "SOURCE", "/"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        ).stdout.strip()
+        if not src:
+            return None
+        # Strip btrfs subvolume suffix if any (e.g. /dev/nvme0n1p2[/@]).
+        if "[" in src:
+            src = src.split("[", 1)[0]
+        # Walk inverse lsblk dependency tree (LV -> PV partition -> whole NVMe/SATA disk).
+        res = subprocess.run(
+            ["lsblk", "-ndo", "NAME,TYPE", "-s", src],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        disk_name: str | None = None
+        for line in res.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[1] == "disk":
+                disk_name = parts[0]
+        if not disk_name:
+            return None
+        real = os.path.realpath(f"/dev/{disk_name}")
+        return _find_by_id_for_realpath(real)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _build_target_disks() -> list[dict[str, Any]]:
+    targets: list[dict[str, Any]] = []
+    seen_real: set[str] = set()
+
+    if INCLUDE_SYSTEM_DISK:
+        sys_by_id = _resolve_root_disk_by_id()
+        if sys_by_id:
+            real = os.path.realpath(BY_ID_DIR / sys_by_id)
+            seen_real.add(real)
+            targets.append({
+                "name": "system",
+                "label": "SYSTEM",
+                "mountPoint": "/",
+                "byId": sys_by_id,
+                "declaredModel": None,
+                "declaredSerial": None,
+            })
+
+    for disk in STORAGE_DISKS:
+        by_id = str(disk.get("by_id", "")).strip()
+        if not by_id:
+            continue
+        link = BY_ID_DIR / by_id
+        real = os.path.realpath(link) if link.exists() else by_id
+        if real in seen_real:
+            continue
+        seen_real.add(real)
+        targets.append({
+            "name": str(disk.get("name") or by_id)[:32],
+            "label": str(disk.get("label") or disk.get("name") or by_id)[:64],
+            "mountPoint": str(disk.get("mount_point") or "") or None,
+            "byId": by_id,
+            "declaredModel": str(disk.get("model") or "") or None,
+            "declaredSerial": str(disk.get("serial") or "") or None,
+        })
+    return targets
+
+
+def _find_ata_attr(attrs: list[dict[str, Any]], attr_id: int) -> dict[str, Any] | None:
+    for item in attrs:
+        if isinstance(item, dict) and item.get("id") == attr_id:
+            return item
+    return None
+
+
+def _extract_ata_raw(attr: dict[str, Any] | None) -> int | None:
+    if not isinstance(attr, dict):
+        return None
+    raw = attr.get("raw")
+    if isinstance(raw, dict) and isinstance(raw.get("value"), int):
+        return int(raw["value"])
+    return None
+
+
+def _extract_sata_wear(attrs: list[dict[str, Any]]) -> int | None:
+    # Common SSD wear attributes: 231 (SSD_Life_Left) / 233 (Media_Wearout_Indicator): 100 = new, 0 = worn.
+    for attr_id in (231, 233):
+        attr = _find_ata_attr(attrs, attr_id)
+        if isinstance(attr, dict) and isinstance(attr.get("value"), int):
+            remaining = int(attr["value"])
+            if 0 <= remaining <= 100:
+                return 100 - remaining
+    # 202 (Percent_Lifetime_Remain): raw value sometimes reports percent used.
+    attr202 = _find_ata_attr(attrs, 202)
+    raw202 = _extract_ata_raw(attr202)
+    if raw202 is not None and 0 <= raw202 <= 100:
+        return raw202
+    return None
+
+
+def _query_disk(smartctl: str, target: dict[str, Any]) -> dict[str, Any]:
+    by_id = target["byId"]
+    dev_path = BY_ID_DIR / by_id
+    base: dict[str, Any] = {
+        "name": target["name"],
+        "label": target["label"],
+        "mountPoint": target["mountPoint"],
+        "byId": by_id,
+        "model": target["declaredModel"],
+        "serial": target["declaredSerial"],
+        "protocol": "unknown",
+        "powerMode": "unknown",
+        "health": "unknown",
+        "temperatureC": None,
+        "powerOnHours": None,
+        "wearPercent": None,
+        "reallocatedSectors": None,
+        "pendingSectors": None,
+        "mediaErrors": None,
+    }
+    if not dev_path.exists():
+        return base
+
+    try:
+        res = subprocess.run(
+            [smartctl, "-H", "-A", "-i", "-j", "-n", "standby", str(dev_path)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        data = json.loads(res.stdout) if res.stdout.strip() else {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return base
+
+    if not isinstance(data, dict):
+        return base
+
+    # Detect standby (-n standby exits with bit 1 set and reports power_mode == STANDBY).
+    power_mode = str(data.get("power_mode") or "").lower()
+    messages = data.get("smartctl", {}).get("messages", []) if isinstance(data.get("smartctl"), dict) else []
+    standby_msg = any(
+        isinstance(m, dict) and "standby" in str(m.get("string", "")).lower()
+        for m in messages
+    )
+    if power_mode == "standby" or ((res.returncode & 2) and standby_msg):
+        base["powerMode"] = "standby"
+        base["health"] = "standby"
+        return base
+
+    base["powerMode"] = "active"
+    if isinstance(data.get("model_name"), str) and data["model_name"].strip():
+        base["model"] = data["model_name"].strip()
+    if isinstance(data.get("serial_number"), str) and data["serial_number"].strip():
+        base["serial"] = data["serial_number"].strip()
+
+    device_info = data.get("device") if isinstance(data.get("device"), dict) else {}
+    proto_raw = str(device_info.get("protocol") or "").lower()
+    nvme_log = data.get("nvme_smart_health_information_log")
+    ata_table = data.get("ata_smart_attributes", {}).get("table") if isinstance(data.get("ata_smart_attributes"), dict) else None
+
+    if "nvme" in proto_raw or isinstance(nvme_log, dict):
+        base["protocol"] = "nvme"
+    elif "ata" in proto_raw or isinstance(ata_table, list):
+        base["protocol"] = "sata"
+
+    smart_status = data.get("smart_status")
+    if isinstance(smart_status, dict) and isinstance(smart_status.get("passed"), bool):
+        base["health"] = "passed" if smart_status["passed"] else "failed"
+
+    temp = data.get("temperature")
+    if isinstance(temp, dict) and isinstance(temp.get("current"), (int, float)):
+        base["temperatureC"] = int(round(float(temp["current"])))
+    elif isinstance(nvme_log, dict) and isinstance(nvme_log.get("temperature"), (int, float)):
+        base["temperatureC"] = int(round(float(nvme_log["temperature"])))
+
+    poh = data.get("power_on_time")
+    if isinstance(poh, dict) and isinstance(poh.get("hours"), int):
+        base["powerOnHours"] = int(poh["hours"])
+    elif isinstance(nvme_log, dict) and isinstance(nvme_log.get("power_on_hours"), int):
+        base["powerOnHours"] = int(nvme_log["power_on_hours"])
+
+    if isinstance(nvme_log, dict):
+        if isinstance(nvme_log.get("percentage_used"), int):
+            base["wearPercent"] = int(nvme_log["percentage_used"])
+        if isinstance(nvme_log.get("media_errors"), int):
+            base["mediaErrors"] = int(nvme_log["media_errors"])
+
+    if isinstance(ata_table, list):
+        base["reallocatedSectors"] = _extract_ata_raw(_find_ata_attr(ata_table, 5))
+        base["pendingSectors"] = _extract_ata_raw(_find_ata_attr(ata_table, 197))
+        base["wearPercent"] = _extract_sata_wear(ata_table)
+
+    return base
+
+
+def _write_atomic(payload: dict[str, Any]) -> None:
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = OUTPUT_PATH.parent / f".{OUTPUT_PATH.name}.tmp.{os.getpid()}"
+    content = json.dumps(payload, separators=(",", ":")) + "\n"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        fh.write(content)
+    os.chmod(tmp_path, 0o644)
+    os.replace(tmp_path, OUTPUT_PATH)
+
+
+def main() -> int:
+    smartctl = shutil.which("smartctl")
+    now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if not smartctl:
+        print("jarvis-smart-status: smartctl not found", file=sys.stderr)
+        return 1
+    targets = _build_target_disks()
+    disks = [_query_disk(smartctl, target) for target in targets]
+    payload = {
+        "version": 1,
+        "collectedAt": now_utc,
+        "disks": disks,
+    }
+    _write_atomic(payload)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

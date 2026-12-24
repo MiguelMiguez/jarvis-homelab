@@ -62,7 +62,19 @@ describe('System status (integration, PostgreSQL + fake docker-socket-proxy)', (
 
   it('requires a session', async () => {
     await request(app.getHttpServer()).get('/api/v1/system/status').expect(401);
+    await request(app.getHttpServer()).get('/api/v1/system/hardware').expect(401);
     await request(app.getHttpServer()).get('/api/v1/system/backups').expect(401);
+  });
+
+  it('GET /api/v1/system/hardware reports missing host files as unavailable, without paths', async () => {
+    const res = await request(app.getHttpServer()).get('/api/v1/system/hardware').set('Cookie', cookie).expect(200);
+
+    expect(res.body).toMatchObject({
+      checkedAt: expect.any(String),
+      hardware: { available: false, reason: expect.stringContaining('not found') },
+      smart: { available: false, reason: expect.stringContaining('not found') },
+    });
+    expect(JSON.stringify(res.body)).not.toContain('/var/lib/jarvis');
   });
 
   it('GET /api/v1/system/backups reports a missing host file as unavailable, without the path', async () => {

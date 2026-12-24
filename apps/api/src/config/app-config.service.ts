@@ -68,6 +68,16 @@ export class AppConfigService {
     return this.config.get('BACKUP_STATUS_PATH', { infer: true });
   }
 
+  /** Host-written hardware telemetry file (validated absolute path, configuration only). */
+  get hardwareStatusPath(): string {
+    return this.config.get('HARDWARE_STATUS_PATH', { infer: true });
+  }
+
+  /** Host-written SMART disk health file (validated absolute path, configuration only). */
+  get smartStatusPath(): string {
+    return this.config.get('SMART_STATUS_PATH', { infer: true });
+  }
+
   get ai(): AiConfig {
     const get = <K extends keyof EnvironmentVariables>(key: K) => this.config.get(key, { infer: true });
     return {

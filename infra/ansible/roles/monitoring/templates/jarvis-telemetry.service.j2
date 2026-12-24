@@ -1,0 +1,19 @@
+# Managed by Ansible (role: monitoring). Manual changes will be overwritten.
+[Unit]
+Description=JARVIS read-only host hardware telemetry collector
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/jarvis-telemetry
+Restart=on-failure
+RestartSec=5
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths={{ monitoring_status_dir }}
+
+[Install]
+WantedBy=multi-user.target

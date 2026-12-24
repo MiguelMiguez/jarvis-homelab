@@ -1,0 +1,14 @@
+# Managed by Ansible (role: monitoring). Manual changes will be overwritten.
+[Unit]
+Description=JARVIS read-only SMART disk health snapshot
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jarvis-smart-status
+Nice=15
+IOSchedulingClass=idle
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths={{ monitoring_status_dir }}

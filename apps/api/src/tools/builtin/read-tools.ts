@@ -92,12 +92,12 @@ export class MyAiUsageTool implements ToolDefinition<MyUsageArgs> {
   }
 }
 
-/** L0: read-only server status (host, disks, database, containers, Ollama). Same data as GET /system/status. */
+/** L0: read-only server status (host, disks, SMART, GPU, temperatures, database, containers, Ollama, backups). Same data as GET /system/status. */
 @Injectable()
 export class HomelabStatusTool implements ToolDefinition<NoArguments> {
   readonly id = 'homelab.status';
   readonly description =
-    'Estado del servidor: CPU, memoria, disco, base de datos, contenedores, modelos cargados en Ollama y advertencias.';
+    'Estado completo del servidor: CPU, temperaturas, memoria y swap, todos los discos con espacio libre y salud SMART, GPU (VRAM, temperatura, uso, consumo y procesos), base de datos, contenedores, modelos en Ollama, backups y advertencias.';
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;

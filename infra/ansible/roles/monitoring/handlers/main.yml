@@ -15,3 +15,14 @@
     name: sysstat
     state: restarted
   when: not ansible_check_mode
+
+- name: Reload systemd daemon
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Restart jarvis-telemetry
+  ansible.builtin.systemd_service:
+    name: jarvis-telemetry.service
+    state: restarted
+  when: not ansible_check_mode

@@ -214,6 +214,14 @@ export class EnvironmentVariables {
   @Matches(/^(\/(?!\.\.?(\/|$))[^/]+)+$/, { message: 'BACKUP_STATUS_PATH must be an absolute file path without . or .. segments' })
   BACKUP_STATUS_PATH: string = '/var/lib/jarvis/backup-status.json';
 
+  /** JSON written periodically by the host telemetry collector (Ansible role "monitoring"). */
+  @Matches(/^(\/(?!\.\.?(\/|$))[^/]+)+$/, { message: 'HARDWARE_STATUS_PATH must be an absolute file path without . or .. segments' })
+  HARDWARE_STATUS_PATH: string = '/var/lib/jarvis/hardware-status.json';
+
+  /** JSON written periodically by the host SMART collector (Ansible role "monitoring"). */
+  @Matches(/^(\/(?!\.\.?(\/|$))[^/]+)+$/, { message: 'SMART_STATUS_PATH must be an absolute file path without . or .. segments' })
+  SMART_STATUS_PATH: string = '/var/lib/jarvis/smart-status.json';
+
   // --- Local private web search (SearXNG, ADR-0024) ---
   @IsOptional()
   @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })

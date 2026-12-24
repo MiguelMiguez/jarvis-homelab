@@ -1,0 +1,12 @@
+# Managed by Ansible (role: monitoring). Manual changes will be overwritten.
+[Unit]
+Description=Periodic JARVIS read-only SMART disk health snapshot
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec={{ monitoring_smart_interval }}
+RandomizedDelaySec=60s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

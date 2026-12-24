@@ -139,6 +139,9 @@ services:
       DOCKER_PROXY_URL: http://docker-socket-proxy:2375
       # Written by the host after each successful restic run (Ansible role "backup").
       BACKUP_STATUS_PATH: /var/lib/jarvis/backup-status.json
+      # Written periodically by the host telemetry collectors (Ansible role "monitoring").
+      HARDWARE_STATUS_PATH: /var/lib/jarvis/hardware-status.json
+      SMART_STATUS_PATH: /var/lib/jarvis/smart-status.json
     volumes:
       # Read-only, whole directory: jarvis-backup replaces the file atomically (mv), which a
       # single-file bind mount would not follow (it keeps the old inode). Nothing secret lives here.

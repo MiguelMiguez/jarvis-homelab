@@ -17,3 +17,24 @@ monitoring_smartd_schedule: "(S/../.././02|L/../../6/03)"
 monitoring_smartd_temp_warn: "4,45,55"
 
 monitoring_sysstat_enabled: true
+
+# Host hardware & SMART read-only telemetry files (read by jarvis-api via /var/lib/jarvis:ro).
+monitoring_telemetry_enabled: true
+monitoring_status_dir: /var/lib/jarvis
+monitoring_hardware_status_file: "{{ monitoring_status_dir }}/hardware-status.json"
+monitoring_smart_status_file: "{{ monitoring_status_dir }}/smart-status.json"
+monitoring_telemetry_interval_seconds: 15
+monitoring_smart_interval: 30min
+monitoring_smart_include_system_disk: true
+
+monitoring_disk_mounts:
+  - path: /
+    label: system
+  - path: /srv/appdata
+    label: appdata
+  - path: /srv/fast
+    label: fast
+  - path: /srv/data
+    label: data
+  - path: /srv/backup
+    label: backup
