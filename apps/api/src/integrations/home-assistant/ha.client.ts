@@ -97,6 +97,16 @@ export interface HaCalendarEvent {
   location?: string;
 }
 
+export interface HaCalendarEventWithSource extends HaCalendarEvent {
+  calendarId: string;
+  calendarName: string;
+}
+
+export interface HaAllCalendarEventsResult {
+  calendars: Array<{ entityId: string; name: string }>;
+  events: HaCalendarEventWithSource[];
+}
+
 interface RawHaState {
   entity_id: string;
   state: string;
@@ -112,6 +122,8 @@ interface RawHaCalendarEvent {
 }
 
 const MAX_LIST_ENTITIES = 60;
+const MAX_CALENDARS = 10;
+const MAX_MERGED_CALENDAR_EVENTS = 40;
 
 /**
  * Home Assistant REST API client (Phase 6, ADR-0009, ADR-0018).
@@ -213,6 +225,48 @@ export class HomeAssistantClient {
       end: ev.end?.dateTime ?? ev.end?.date ?? '',
       ...(ev.location ? { location: ev.location } : {}),
     }));
+  }
+
+  async getAllCalendarEvents(
+    startIso: string,
+    endIso: string,
+    signal: AbortSignal,
+  ): Promise<HaAllCalendarEventsResult> {
+    const entities = (await this.listEntities('calendar', signal)).slice(0, MAX_CALENDARS);
+    const calendars = entities.map((e) => ({ entityId: e.entityId, name: e.friendlyName ?? e.entityId }));
+    if (calendars.length === 0) {
+      return { calendars: [], events: [] };
+    }
+
+    const settled = await Promise.allSettled(
+      calendars.map((cal) => this.getCalendarEvents(cal.entityId, startIso, endIso, signal)),
+    );
+
+    const events: HaCalendarEventWithSource[] = [];
+    let fulfilledCount = 0;
+    let firstError: unknown;
+    let hasError = false;
+
+    for (let i = 0; i < settled.length; i++) {
+      const result = settled[i]!;
+      const cal = calendars[i]!;
+      if (result.status === 'fulfilled') {
+        fulfilledCount++;
+        for (const ev of result.value) {
+          events.push({ ...ev, calendarId: cal.entityId, calendarName: cal.name });
+        }
+      } else if (!hasError) {
+        hasError = true;
+        firstError = result.reason;
+      }
+    }
+
+    if (fulfilledCount === 0 && hasError) {
+      throw firstError;
+    }
+
+    events.sort((a, b) => a.start.localeCompare(b.start));
+    return { calendars, events: events.slice(0, MAX_MERGED_CALENDAR_EVENTS) };
   }
 
   private async requestJson<T>(path: string, init: RequestInit, signal: AbortSignal): Promise<T> {

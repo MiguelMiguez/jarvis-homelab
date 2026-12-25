@@ -36,6 +36,12 @@ describe('AutomationService', () => {
     warnings?: string[];
     adminTimezone?: string | null;
     gamingActive?: boolean;
+    ha?: {
+      configured: boolean;
+      listEntities?: ReturnType<typeof vi.fn>;
+      getCalendarEvents?: ReturnType<typeof vi.fn>;
+      getAllCalendarEvents?: ReturnType<typeof vi.fn>;
+    };
   }) {
     const rows: FakeReminder[] = overrides?.reminders ?? [];
     const config = {
@@ -72,9 +78,11 @@ describe('AutomationService', () => {
       sendBestEffort: vi.fn(async (_msg: { title: string; message: string }) => true),
     };
     const ha = {
-      configured: false,
-      listEntities: vi.fn(async () => []),
-      getCalendarEvents: vi.fn(async () => []),
+      configured: overrides?.ha?.configured ?? false,
+      listEntities: overrides?.ha?.listEntities ?? vi.fn(async () => []),
+      getCalendarEvents: overrides?.ha?.getCalendarEvents ?? vi.fn(async () => []),
+      getAllCalendarEvents:
+        overrides?.ha?.getAllCalendarEvents ?? vi.fn(async () => ({ calendars: [], events: [] })),
     };
 
     const gaming = { isActive: vi.fn(async () => overrides?.gamingActive ?? false) };
@@ -87,7 +95,7 @@ describe('AutomationService', () => {
       ha as never,
       gaming as never,
     );
-    return { service, ntfy, systemStatus, prisma, rows, gaming };
+    return { service, ntfy, systemStatus, prisma, rows, gaming, ha };
   }
 
   it('notifies due reminders once, persisting notifiedAt (survives a new service instance)', async () => {
@@ -219,5 +227,40 @@ describe('AutomationService', () => {
   it('falls back to the default timezone when the admin has no profile', async () => {
     const { service } = createService({ adminTimezone: null });
     expect(await service.checkMorningBriefing(new Date('2026-12-22T11:15:00Z'))).toBe(true);
+  });
+
+  it('includes events from multiple Home Assistant calendars labeled with their calendar names', async () => {
+    const getAllCalendarEvents = vi.fn(async () => ({
+      calendars: [
+        { entityId: 'calendar.festivos_en_argentina', name: 'Festivos en argentina' },
+        { entityId: 'calendar.miguelmiguezangel_gmail_com', name: 'Miguelmiguezangel@gmail.com' },
+      ],
+      events: [
+        {
+          summary: 'Navidad',
+          start: '2026-12-25',
+          end: '2026-12-26',
+          calendarId: 'calendar.festivos_en_argentina',
+          calendarName: 'Festivos en argentina',
+        },
+        {
+          summary: 'Cena familiar',
+          start: '2026-12-25T21:00:00-03:00',
+          end: '2026-12-25T23:30:00-03:00',
+          calendarId: 'calendar.miguelmiguezangel_gmail_com',
+          calendarName: 'Miguelmiguezangel@gmail.com',
+        },
+      ],
+    }));
+
+    const { service, ntfy, ha } = createService({
+      ha: { configured: true, getAllCalendarEvents },
+    });
+
+    expect(await service.checkMorningBriefing(new Date('2026-12-25T11:15:00Z'))).toBe(true);
+    expect(ha.getAllCalendarEvents).toHaveBeenCalledTimes(1);
+    const message = ntfy.sendBestEffort.mock.calls[0]![0].message;
+    expect(message).toContain('Navidad (Festivos en argentina)');
+    expect(message).toContain('Cena familiar (Miguelmiguezangel@gmail.com)');
   });
 });

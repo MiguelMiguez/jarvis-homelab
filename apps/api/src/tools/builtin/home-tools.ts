@@ -257,9 +257,10 @@ export class HomeRunScriptTool implements ToolDefinition<HomeRunScriptArgs> {
 }
 
 export class HomeCalendarEventsArgs {
+  @IsOptional()
   @IsString()
   @Matches(/^calendar\.[a-z0-9_]+$/)
-  entityId!: string;
+  entityId?: string;
 
   @IsOptional()
   @IsInt()
@@ -272,7 +273,9 @@ export class HomeCalendarEventsArgs {
 @Injectable()
 export class HomeCalendarEventsTool implements ToolDefinition<HomeCalendarEventsArgs> {
   readonly id = 'home.calendar_events';
-  readonly description = 'Consulta los próximos eventos de un calendario conectado en Home Assistant (ej. Google Calendar).';
+  readonly description =
+    'Consulta los próximos eventos de los calendarios conectados en Home Assistant (Google Calendar). ' +
+    'Si omitís entityId, consulta automáticamente todos los calendarios disponibles (recomendado cuando el usuario pregunta por su agenda).';
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -283,7 +286,8 @@ export class HomeCalendarEventsTool implements ToolDefinition<HomeCalendarEvents
       entityId: {
         type: 'string',
         pattern: '^calendar\\.[a-z0-9_]+$',
-        description: 'Entidad de calendario en Home Assistant (ej. calendar.personal).',
+        description:
+          'Entidad de calendario opcional en Home Assistant (ej. calendar.personal). Si se omite, consulta todos los calendarios calendar.* disponibles.',
       },
       daysAhead: {
         type: 'integer',
@@ -292,7 +296,6 @@ export class HomeCalendarEventsTool implements ToolDefinition<HomeCalendarEvents
         description: 'Cantidad de días hacia adelante a consultar (1–14, por defecto 3).',
       },
     },
-    required: ['entityId'],
     additionalProperties: false,
   };
   readonly argsType = HomeCalendarEventsArgs;
@@ -303,8 +306,21 @@ export class HomeCalendarEventsTool implements ToolDefinition<HomeCalendarEvents
     const days = args.daysAhead ?? 3;
     const start = new Date();
     const end = new Date(start.getTime() + days * 24 * 60 * 60 * 1000);
-    const events = await this.ha.getCalendarEvents(args.entityId, start.toISOString(), end.toISOString(), context.signal);
-    return { entityId: args.entityId, daysAhead: days, count: events.length, events };
+    if (args.entityId) {
+      const events = await this.ha.getCalendarEvents(
+        args.entityId,
+        start.toISOString(),
+        end.toISOString(),
+        context.signal,
+      );
+      return { entityId: args.entityId, daysAhead: days, count: events.length, events };
+    }
+    const { calendars, events } = await this.ha.getAllCalendarEvents(
+      start.toISOString(),
+      end.toISOString(),
+      context.signal,
+    );
+    return { calendars, daysAhead: days, count: events.length, events };
   }
 }
 

@@ -92,7 +92,7 @@ ssh -N -L 3001:127.0.0.1:3001 mkz2@jarvis.tail698388.ts.net
 
 2. Abrir `http://127.0.0.1:3001` en el navegador y completar el asistente:
    - **Admin Web Interface:** escuchar en todas las interfaces dentro del contenedor, **puerto `80`** (el host lo publica únicamente en `127.0.0.1:3002`, detrás de Caddy `:8445`).
-   - **DNS Server:** interfaz **`tailscale0` / `<ADGUARD_TS_BIND_IP>`** (puerto `53`). No dejar el DNS ligado a una interfaz pública o LAN.
+   - **DNS Server:** dejar **Todas las interfaces (`0.0.0.0`)**, puerto **`53`** dentro del asistente del contenedor (Docker ya restringe el enlace en el host exclusivamente a `ADGUARD_TS_BIND_IP:53`, nunca a la LAN ni a `0.0.0.0`).
    - **Usuario y contraseña:** elegir credenciales robustas y guardarlas en tu gestor de contraseñas.
 3. Cerrar el túnel SSH (`Ctrl+C`).
 4. Verificar que el panel sea accesible por HTTPS a través de Caddy en el tailnet:
