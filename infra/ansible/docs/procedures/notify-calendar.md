@@ -80,8 +80,8 @@ sudo docker compose --project-directory /opt/jarvis/compose/notify exec ntfy ntf
 sudo docker compose --project-directory /opt/jarvis/compose/notify exec ntfy ntfy user add --role=user jarvis
 sudo docker compose --project-directory /opt/jarvis/compose/notify exec ntfy ntfy access jarvis jarvis rw
 
-# Permiso de lectura/escritura para tu usuario personal en el mismo tópico
-sudo docker compose --project-directory /opt/jarvis/compose/notify exec ntfy ntfy access miguel jarvis rw
+# Nota: el usuario admin (`miguel`) ya tiene acceso total a todos los tópicos sin ACL
+# (ejecutar `ntfy access miguel ...` devuelve un error porque las ACL no aplican a admins).
 
 # Generar token de acceso para jarvis-api (guardar la salida `tk_...` en el Vault)
 sudo docker compose --project-directory /opt/jarvis/compose/notify exec ntfy ntfy token add jarvis
@@ -151,8 +151,8 @@ Desde la web de JARVIS (`https://jarvis.tail698388.ts.net`, sesión **admin**), 
 
 El backend de JARVIS consulta los eventos a través de las entidades `calendar.*` de Home Assistant ([ADR-0018](../../../../docs/decisions/0018-media-automation-and-calendar.md)):
 
-- La tool L0 **`home.calendar_events`** lee una entidad `calendar.*`.
-- El job matutino (`AUTOMATION_ENABLED=true`, `MORNING_BRIEFING_HOUR=8`) consulta automáticamente el primer calendario disponible (`calendar.*`) para incluir la agenda del día en el resumen por `ntfy`.
+- La tool L0 **`home.calendar_events`** acepta `entityId` opcional: si se omite, consulta automáticamente todos los calendarios `calendar.*` disponibles y devuelve los eventos ordenados cronológicamente con el calendario de origen.
+- El job matutino (`AUTOMATION_ENABLED=true`, `MORNING_BRIEFING_HOUR=8`) consulta todos los calendarios `calendar.*` conectados para incluir la agenda consolidada del día en el resumen por `ntfy`.
 
 ### 1. Crear credenciales OAuth en Google Cloud Console
 

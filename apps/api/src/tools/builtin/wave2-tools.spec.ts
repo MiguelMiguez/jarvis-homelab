@@ -7,6 +7,7 @@ import { SearxngClient } from '../../integrations/search/searxng.client.js';
 import { assertValidTool } from '../tool-registry.js';
 import { forbiddenKeyPaths } from '../tools.service.js';
 import {
+  HomeCalendarEventsArgs,
   HomeCalendarEventsTool,
   HomeCallServiceArgs,
   HomeCallServiceTool,
@@ -186,6 +187,133 @@ describe('Wave 2 built-in tools and clients', () => {
         'http://127.0.0.1:8123/api/services/script/turn_on',
         expect.objectContaining({ body: JSON.stringify({ entity_id: 'script.modo_cine' }) }),
       );
+    });
+
+    it('home.calendar_events accepts optional entityId and rejects malformed entityId', async () => {
+      async function calendarArgErrors(raw: Record<string, unknown>): Promise<string[]> {
+        const errors = await validate(plainToInstance(HomeCalendarEventsArgs, raw), {
+          whitelist: true,
+          forbidNonWhitelisted: true,
+          forbidUnknownValues: false,
+        });
+        return errors.map((e) => e.property);
+      }
+
+      expect(await calendarArgErrors({})).toEqual([]);
+      expect(await calendarArgErrors({ daysAhead: 7 })).toEqual([]);
+      expect(await calendarArgErrors({ entityId: 'calendar.personal', daysAhead: 3 })).toEqual([]);
+      expect(await calendarArgErrors({ entityId: 'light.living' })).toEqual(['entityId']);
+    });
+
+    it('home.calendar_events aggregates and sorts all calendars when entityId is omitted, surviving partial failure', async () => {
+      const fetchMock = vi.fn(async (url: string | URL) => {
+        const target = String(url);
+        if (target.endsWith('/api/states')) {
+          return new Response(
+            JSON.stringify([
+              {
+                entity_id: 'calendar.festivos_en_argentina',
+                state: 'on',
+                attributes: { friendly_name: 'Festivos en argentina' },
+              },
+              {
+                entity_id: 'calendar.miguel_gmail_com',
+                state: 'off',
+                attributes: { friendly_name: 'Miguel' },
+              },
+              {
+                entity_id: 'calendar.roto',
+                state: 'unavailable',
+                attributes: { friendly_name: 'Roto' },
+              },
+              {
+                entity_id: 'light.living',
+                state: 'off',
+                attributes: { friendly_name: 'Living' },
+              },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (target.includes('/api/calendars/calendar.festivos_en_argentina?')) {
+          return new Response(
+            JSON.stringify([
+              { summary: 'Feriado', start: { date: '2026-12-26' }, end: { date: '2026-12-27' } },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (target.includes('/api/calendars/calendar.miguel_gmail_com?')) {
+          return new Response(
+            JSON.stringify([
+              {
+                summary: 'Dentista',
+                start: { dateTime: '2026-12-25T15:00:00-03:00' },
+                end: { dateTime: '2026-12-25T16:00:00-03:00' },
+                location: 'Consultorio',
+              },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (target.includes('/api/calendars/calendar.roto?')) {
+          return new Response('boom', { status: 500 });
+        }
+        return new Response('not found', { status: 404 });
+      });
+
+      const ha = new HomeAssistantClient(fakeConfig as never, fetchMock as never);
+      const tool = new HomeCalendarEventsTool(ha);
+      const result = await tool.execute({ daysAhead: 7 }, { signal } as never);
+
+      expect(result).toMatchObject({
+        daysAhead: 7,
+        count: 2,
+        calendars: [
+          { entityId: 'calendar.festivos_en_argentina', name: 'Festivos en argentina' },
+          { entityId: 'calendar.miguel_gmail_com', name: 'Miguel' },
+          { entityId: 'calendar.roto', name: 'Roto' },
+        ],
+        events: [
+          {
+            summary: 'Dentista',
+            start: '2026-12-25T15:00:00-03:00',
+            location: 'Consultorio',
+            calendarId: 'calendar.miguel_gmail_com',
+            calendarName: 'Miguel',
+          },
+          {
+            summary: 'Feriado',
+            start: '2026-12-26',
+            calendarId: 'calendar.festivos_en_argentina',
+            calendarName: 'Festivos en argentina',
+          },
+        ],
+      });
+    });
+
+    it('home.calendar_events queries only the specified calendar when entityId is provided', async () => {
+      const fetchMock = vi.fn(async (_url: string | URL) =>
+        new Response(
+          JSON.stringify([
+            { summary: 'Reunión', start: { dateTime: '2026-12-26T10:00:00Z' }, end: { dateTime: '2026-12-26T11:00:00Z' } },
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+
+      const ha = new HomeAssistantClient(fakeConfig as never, fetchMock as never);
+      const tool = new HomeCalendarEventsTool(ha);
+      const result = await tool.execute({ entityId: 'calendar.familia', daysAhead: 3 }, { signal } as never);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0]![0])).toContain('/api/calendars/calendar.familia?');
+      expect(result).toMatchObject({
+        entityId: 'calendar.familia',
+        daysAhead: 3,
+        count: 1,
+        events: [{ summary: 'Reunión' }],
+      });
     });
   });
 

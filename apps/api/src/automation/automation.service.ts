@@ -208,18 +208,18 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
 
     if (this.ha.configured) {
       try {
-        const calendars = await this.ha.listEntities('calendar', AbortSignal.timeout(5_000));
-        if (calendars[0]) {
-          const end = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-          const events = await this.ha.getCalendarEvents(
-            calendars[0].entityId,
-            now.toISOString(),
-            end.toISOString(),
-            AbortSignal.timeout(5_000),
-          );
-          if (events.length > 0) {
-            sections.push(`Próximas 24 h:\n${events.map((e) => `• ${e.summary}`).join('\n')}`);
-          }
+        const end = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+        const { calendars, events } = await this.ha.getAllCalendarEvents(
+          now.toISOString(),
+          end.toISOString(),
+          AbortSignal.timeout(8_000),
+        );
+        if (events.length > 0) {
+          const multi = calendars.length > 1;
+          const lines = events
+            .slice(0, 10)
+            .map((e) => (multi ? `• ${e.summary} (${e.calendarName})` : `• ${e.summary}`));
+          sections.push(`Próximas 24 h:\n${lines.join('\n')}`);
         }
       } catch {
         // Non-fatal: continue morning briefing without calendar events.
