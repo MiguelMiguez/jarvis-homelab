@@ -17,6 +17,7 @@ directories_appdata_services:
   - postgres
   - homeassistant
   - ntfy
+  - adguard
   - jellyfin
   - frigate
 

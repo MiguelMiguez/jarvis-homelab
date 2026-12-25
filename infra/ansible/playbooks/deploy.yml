@@ -13,6 +13,8 @@
     deploy_docker_socket_allowlist: [docker-socket-proxy]
     # Only these services may use the host network (Home Assistant discovery).
     deploy_host_network_allowlist: [homeassistant]
+    # Only these services may publish DNS (53/tcp, 53/udp) on the Tailscale IPv4 (ADR-0021).
+    deploy_tailscale_dns_allowlist: [adguardhome]
     # Internal networks shared across stacks; declared "external" in the compose files.
     deploy_shared_networks: [jarvis-ai, jarvis-notify, jarvis-media]
     # jarvis-agent group (roles/agent). The api container joins it (group_add: JARVIS_AGENT_GID)

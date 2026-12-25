@@ -19,7 +19,8 @@ users_admin_password_hash: "{{ vault_users_admin_password_hash | default('') }}"
 
 # --- firewall (docs/architecture/network-architecture.md section 4) ---
 firewall_lan_subnet: 192.168.0.0/24
-firewall_tailscale_tcp_ports: [22, 443, 8443, 8444, 8920]
+firewall_tailscale_tcp_ports: [22, 443, 53, 8443, 8444, 8445, 8920]
+firewall_tailscale_udp_ports: [53]
 firewall_lan_tcp_ports: [8096]
 firewall_lan_udp_ports: [5353, 1900]
 firewall_extra_tcp_rules:
@@ -88,8 +89,10 @@ directories_appdata_require_mount: true
 deploy_stacks:
   - ai
   - core
+  - dns
   - home
   - media
+  - notify
 deploy_stack_env: '{{ vault_deploy_stack_env | default({}) }}'
 
 # --- backup (ADR-0011) ---
@@ -100,6 +103,8 @@ backup_restic_password: '{{ vault_backup_restic_password | default("") }}'
 caddy_enabled: true
 caddy_ts_domain: jarvis.tail698388.ts.net
 caddy_enable_homeassistant: true
+caddy_enable_ntfy: true
+caddy_enable_adguard: true
 caddy_enable_jellyfin: true
 caddy_enable_jellyfin_lan: true
 caddy_jellyfin_lan_bind: 192.168.0.200
