@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Managed by Ansible (role: backup). Manual changes will be overwritten.
+set -euo pipefail
+
+BACKUP_MP="{{ backup_mount_point }}"
+BACKUP_SENTINEL="{{ backup_disk.label }}:{{ backup_disk.uuid | lower }}"
+SENTINEL_NAME="{{ backup_sentinel_filename }}"
+LOCAL_REPO="{{ backup_repo_path }}"
+LOCAL_PASS="{{ backup_password_file }}"
+OFFSITE_REPO="{{ backup_offsite_repo }}"
+OFFSITE_PASS="{{ backup_offsite_password_file }}"
+OFFSITE_ENV_FILE="{{ backup_offsite_env_file }}"
+STATUS_FILE="{{ backup_offsite_status_file }}"
+
+if ! mountpoint -q "${BACKUP_MP}"; then
+  echo "ERROR: ${BACKUP_MP} is not mounted. Refusing to run offsite backup." >&2
+  exit 1
+fi
+
+if [[ ! -f "${BACKUP_MP}/${SENTINEL_NAME}" ]] || [[ "$(tr -d '[:space:]' < "${BACKUP_MP}/${SENTINEL_NAME}")" != "${BACKUP_SENTINEL}" ]]; then
+  echo "ERROR: Sentinel mismatch at ${BACKUP_MP}/${SENTINEL_NAME}. Refusing to run offsite backup." >&2
+  exit 1
+fi
+
+if [[ ! -f "${LOCAL_REPO}/config" ]]; then
+  echo "ERROR: Local restic repository not initialized at ${LOCAL_REPO}." >&2
+  exit 1
+fi
+
+if [[ -f "${OFFSITE_ENV_FILE}" ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  source "${OFFSITE_ENV_FILE}"
+  set +a
+fi
+
+# Copy already-encrypted snapshots from the local repo without re-reading source disks.
+restic -r "${OFFSITE_REPO}" --password-file "${OFFSITE_PASS}" copy \
+  --from-repo "${LOCAL_REPO}" \
+  --from-password-file "${LOCAL_PASS}"
+
+# Retention prune applies ONLY to snapshots inside the offsite restic repository.
+restic -r "${OFFSITE_REPO}" --password-file "${OFFSITE_PASS}" forget \
+  --keep-daily "{{ backup_keep_daily }}" \
+  --keep-weekly "{{ backup_keep_weekly }}" \
+  --keep-monthly "{{ backup_keep_monthly }}" \
+  --prune
+
+SNAPSHOT_COUNT="$(restic -r "${OFFSITE_REPO}" --password-file "${OFFSITE_PASS}" snapshots --json | python3 -c 'import sys, json; print(len(json.load(sys.stdin)))')"
+NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+TMP_STATUS="${STATUS_FILE}.tmp"
+
+python3 -c 'import json, sys; print(json.dumps({"status":"ok","last_success_utc":sys.argv[1],"repository":sys.argv[2],"snapshot_count":int(sys.argv[3])}, separators=(",", ":")))' \
+  "${NOW_UTC}" "${OFFSITE_REPO}" "${SNAPSHOT_COUNT}" > "${TMP_STATUS}"
+chmod 0644 "${TMP_STATUS}"
+mv -f "${TMP_STATUS}" "${STATUS_FILE}"
+
+echo "OK: Offsite backup completed at ${NOW_UTC} (snapshots: ${SNAPSHOT_COUNT})."

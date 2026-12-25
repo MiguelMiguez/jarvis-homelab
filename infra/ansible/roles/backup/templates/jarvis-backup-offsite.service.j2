@@ -1,0 +1,11 @@
+# Managed by Ansible (role: backup). Manual changes will be overwritten.
+[Unit]
+Description=JARVIS encrypted offsite restic backup copy and retention prune
+After=local-fs.target network-online.target jarvis-backup.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jarvis-backup-offsite
+Nice=10
+IOSchedulingClass=idle
