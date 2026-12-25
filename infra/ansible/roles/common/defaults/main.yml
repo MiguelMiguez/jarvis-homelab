@@ -20,3 +20,6 @@ common_apt_cache_valid_time: 3600
 # Security updates only; never reboot automatically (docs/deployment-plan.md section 7).
 common_unattended_upgrades_enabled: true
 common_unattended_upgrades_auto_reboot: false
+
+# Optional extra kernel command-line arguments written to /etc/default/grub.d/90-jarvis-ryzen-zen1.cfg.
+common_grub_extra_cmdline: ""

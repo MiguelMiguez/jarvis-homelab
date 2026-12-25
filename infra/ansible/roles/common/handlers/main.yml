@@ -1,0 +1,5 @@
+---
+- name: Update GRUB
+  ansible.builtin.command: update-grub
+  changed_when: true
+  when: not ansible_check_mode

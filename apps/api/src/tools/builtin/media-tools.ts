@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { IsIn, IsInt, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AppConfigService } from '../../config/app-config.service.js';
 import { HomeAssistantClient } from '../../integrations/home-assistant/ha.client.js';
 import { MediaClient } from '../../integrations/media/media.client.js';
@@ -73,10 +73,17 @@ export class MediaRequestArgs {
   @IsInt()
   @Min(1)
   externalId!: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  season?: number;
 }
 
 /**
  * L2: add a movie (tmdbId) to Radarr or a series (tvdbId) to Sonarr and start automatic search.
+ * Series default to season 1 unless `season` is specified (never monitors/downloads all seasons at once).
  * Triggers torrent downloads on the host (bandwidth, disk, legal exposure), so it is admin-only and
  * waits for human approval (approval flow + re-authentication), like home.run_script.
  */
@@ -84,7 +91,7 @@ export class MediaRequestArgs {
 export class MediaRequestTool implements ToolDefinition<MediaRequestArgs> {
   readonly id = 'media.request';
   readonly description =
-    'Solicita agregar una película (por tmdbId en Radarr) o una serie (por tvdbId en Sonarr) y disparar la búsqueda/descarga automática. Requiere aprobación humana antes de ejecutarse.';
+    'Solicita agregar una película (por tmdbId en Radarr) o una temporada puntual de una serie (por tvdbId en Sonarr; por defecto solo temporada 1 si no se especifica "season", nunca descarga todas las temporadas de golpe) y disparar la búsqueda automática. Requiere aprobación humana antes de ejecutarse.';
   readonly category = 'write' as const;
   readonly riskLevel = 'L2' as const;
   readonly requiredRoles = ['admin'] as const;
@@ -98,6 +105,12 @@ export class MediaRequestTool implements ToolDefinition<MediaRequestArgs> {
         minimum: 1,
         description: 'Identificador numérico obtenido con media.search (tmdbId para película, tvdbId para serie).',
       },
+      season: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 100,
+        description: 'Solo para series: número de temporada a monitorear y buscar (por defecto 1).',
+      },
     },
     required: ['kind', 'externalId'],
     additionalProperties: false,
@@ -110,7 +123,7 @@ export class MediaRequestTool implements ToolDefinition<MediaRequestArgs> {
   execute(args: MediaRequestArgs, context: ToolContext) {
     return args.kind === 'movie'
       ? this.media.requestMovie(args.externalId, context.signal)
-      : this.media.requestSeries(args.externalId, context.signal);
+      : this.media.requestSeries(args.externalId, context.signal, args.season);
   }
 }
 

@@ -179,6 +179,105 @@ describe('Media tools & MediaClient', () => {
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 
+  it('requestSeries defaults to firstSeason monitoring when season is omitted', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/v3/series/lookup')) {
+        return jsonResponse([{ tvdbId: 75897, title: 'South Park', seasons: [{ seasonNumber: 0 }, { seasonNumber: 1 }, { seasonNumber: 2 }] }]);
+      }
+      if (url.includes('/api/v3/qualityprofile')) return jsonResponse([{ id: 1 }]);
+      if (url.includes('/api/v3/rootfolder')) return jsonResponse([{ path: '/tv' }]);
+      if (init?.method === 'POST' && url.endsWith('/api/v3/series')) return jsonResponse({ id: 10, tvdbId: 75897, title: 'South Park' }, 201);
+      return jsonResponse({});
+    });
+    const client = new MediaClient(fakeConfig as never, fetchMock as never);
+
+    const res = await client.requestSeries(75897, new AbortController().signal);
+    expect(res).toEqual({ added: true, title: 'South Park', tvdbId: 75897, season: 1 });
+    const postCall = fetchMock.mock.calls.find(([u, init]) => String(u).endsWith('/api/v3/series') && init?.method === 'POST');
+    expect(JSON.parse(postCall![1]!.body as string).addOptions).toEqual({
+      monitor: 'firstSeason',
+      searchForMissingEpisodes: true,
+    });
+  });
+
+  it('requestSeries with season > 1 adds unmonitored, monitors that season episodes, and runs SeasonSearch', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/v3/series/lookup')) {
+        return jsonResponse([
+          { tvdbId: 75897, title: 'South Park', seasons: [{ seasonNumber: 1 }, { seasonNumber: 2 }, { seasonNumber: 3 }] },
+        ]);
+      }
+      if (url.includes('/api/v3/qualityprofile')) return jsonResponse([{ id: 1 }]);
+      if (url.includes('/api/v3/rootfolder')) return jsonResponse([{ path: '/tv' }]);
+      if (init?.method === 'POST' && url.endsWith('/api/v3/series')) return jsonResponse({ id: 10, tvdbId: 75897, title: 'South Park' }, 201);
+      if (url.includes('/api/v3/episode?seriesId=10&seasonNumber=3')) return jsonResponse([{ id: 301 }, { id: 302 }]);
+      if (init?.method === 'PUT' && url.endsWith('/api/v3/episode/monitor')) return new Response(null, { status: 204 });
+      if (init?.method === 'POST' && url.endsWith('/api/v3/command')) return jsonResponse({ id: 99 }, 201);
+      return jsonResponse({});
+    });
+    const client = new MediaClient(fakeConfig as never, fetchMock as never);
+
+    const res = await client.requestSeries(75897, new AbortController().signal, 3);
+    expect(res).toEqual({ added: true, title: 'South Park', tvdbId: 75897, season: 3 });
+
+    const seriesPost = fetchMock.mock.calls.find(([u, init]) => String(u).endsWith('/api/v3/series') && init?.method === 'POST');
+    expect(JSON.parse(seriesPost![1]!.body as string).addOptions).toEqual({
+      monitor: 'none',
+      searchForMissingEpisodes: false,
+    });
+    const monitorPut = fetchMock.mock.calls.find(([u, init]) => String(u).endsWith('/api/v3/episode/monitor') && init?.method === 'PUT');
+    expect(JSON.parse(monitorPut![1]!.body as string)).toEqual({ episodeIds: [301, 302], monitored: true });
+    const commandPost = fetchMock.mock.calls.find(([u, init]) => String(u).endsWith('/api/v3/command') && init?.method === 'POST');
+    expect(JSON.parse(commandPost![1]!.body as string)).toEqual({ name: 'SeasonSearch', seriesId: 10, seasonNumber: 3 });
+  });
+
+  it('requestSeries with season on an existing series monitors and searches without POSTing /api/v3/series', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/v3/series/lookup')) {
+        return jsonResponse([
+          { id: 10, tvdbId: 75897, title: 'South Park', seasons: [{ seasonNumber: 1 }, { seasonNumber: 2 }] },
+        ]);
+      }
+      if (url.includes('/api/v3/qualityprofile')) return jsonResponse([{ id: 1 }]);
+      if (url.includes('/api/v3/rootfolder')) return jsonResponse([{ path: '/tv' }]);
+      if (url.includes('/api/v3/episode?seriesId=10&seasonNumber=2')) return jsonResponse([{ id: 201 }]);
+      if (init?.method === 'PUT' && url.endsWith('/api/v3/episode/monitor')) return jsonResponse([{ id: 201 }]);
+      if (init?.method === 'POST' && url.endsWith('/api/v3/command')) return jsonResponse({ id: 55 }, 201);
+      return jsonResponse({});
+    });
+    const client = new MediaClient(fakeConfig as never, fetchMock as never);
+
+    const res = await client.requestSeries(75897, new AbortController().signal, 2);
+    expect(res).toEqual({ added: false, title: 'South Park', tvdbId: 75897, season: 2 });
+    expect(fetchMock.mock.calls.some(([u, init]) => String(u).endsWith('/api/v3/series') && init?.method === 'POST')).toBe(false);
+    const commandPost = fetchMock.mock.calls.find(([u, init]) => String(u).endsWith('/api/v3/command') && init?.method === 'POST');
+    expect(JSON.parse(commandPost![1]!.body as string)).toEqual({ name: 'SeasonSearch', seriesId: 10, seasonNumber: 2 });
+  });
+
+  it('requestSeries rejects a nonexistent season when seasons metadata is present', async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.includes('/api/v3/series/lookup')) {
+        return jsonResponse([{ tvdbId: 75897, title: 'South Park', seasons: [{ seasonNumber: 1 }, { seasonNumber: 2 }] }]);
+      }
+      if (url.includes('/api/v3/qualityprofile')) return jsonResponse([{ id: 1 }]);
+      return jsonResponse([{ path: '/tv' }]);
+    });
+    const client = new MediaClient(fakeConfig as never, fetchMock as never);
+
+    await expect(client.requestSeries(75897, new AbortController().signal, 99)).rejects.toThrow(/temporada 99 no existe/);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
+  it('searchSeries includes seasonCount for non-special seasons', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse([{ tvdbId: 75897, title: 'South Park', year: 1997, seasons: [{ seasonNumber: 0 }, { seasonNumber: 1 }, { seasonNumber: 2 }] }]),
+    );
+    const client = new MediaClient(fakeConfig as never, fetchMock as never);
+
+    const hits = await client.searchSeries('South Park', new AbortController().signal);
+    expect(hits[0]).toMatchObject({ kind: 'series', externalId: 75897, seasonCount: 2 });
+  });
+
   it('requestMovie maps a Radarr HTTP 400 on add to a clear message', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === 'POST') return jsonResponse([{ errorMessage: 'This movie has already been added' }], 400);

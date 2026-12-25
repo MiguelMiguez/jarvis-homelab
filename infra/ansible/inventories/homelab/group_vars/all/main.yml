@@ -9,6 +9,8 @@ jarvis_admin_user: mkz2
 
 # --- common ---
 common_timezone: America/Argentina/Buenos_Aires
+# Ryzen 5 1500X (Zen 1) idle freeze workaround (also Global C-state Control = Disabled in BIOS).
+common_grub_extra_cmdline: "processor.max_cstate=1 idle=nomwait rcu_nocbs=0-7"
 
 # --- users ---
 users_admin_authorized_keys:
@@ -19,6 +21,11 @@ users_admin_password_hash: "{{ vault_users_admin_password_hash | default('') }}"
 firewall_lan_subnet: 192.168.0.0/24
 firewall_tailscale_tcp_ports: [22, 443, 8443, 8444, 8920]
 firewall_lan_tcp_ports: [8096]
+firewall_lan_udp_ports: [5353, 1900]
+firewall_extra_tcp_rules:
+  - from_ip: 172.22.0.0/16
+    to_port: "8123"
+    comment: jarvis-api-to-ha
 firewall_tailscale_direct_udp: false
 
 # --- tailscale ---

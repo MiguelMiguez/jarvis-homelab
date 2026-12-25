@@ -9,6 +9,13 @@ firewall_tailscale_tcp_ports: [22]
 # Explicit LAN exceptions (future: 8096 Jellyfin, 445 Samba). Each needs documentation.
 firewall_lan_tcp_ports: []
 
+# Explicit LAN UDP exceptions (e.g. 5353 mDNS, 1900 SSDP for TV/device discovery).
+firewall_lan_udp_ports: []
+
+# Explicit private-CIDR TCP rules (e.g. Docker bridge -> host-networked Home Assistant).
+# Each item: { from_ip: "<private-cidr>", to_port: "<port>", comment: "<comment>" }
+firewall_extra_tcp_rules: []
+
 # Optional inbound UDP 41641 for direct WireGuard paths. Tailscale works without it (DERP).
 firewall_tailscale_direct_udp: false
 

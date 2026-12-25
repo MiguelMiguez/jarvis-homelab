@@ -35,3 +35,13 @@
     owner: root
     group: root
     mode: "0644"
+
+- name: Configure extra GRUB kernel parameters
+  ansible.builtin.template:
+    src: 90-jarvis-ryzen-zen1.cfg.j2
+    dest: /etc/default/grub.d/90-jarvis-ryzen-zen1.cfg
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Update GRUB
+  when: common_grub_extra_cmdline | length > 0

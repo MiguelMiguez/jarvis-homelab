@@ -9,6 +9,7 @@ export interface MediaSearchHit {
   year: number | null;
   overview: string;
   alreadyInLibrary: boolean;
+  seasonCount?: number;
 }
 
 export interface MediaQueueItem {
@@ -56,6 +57,11 @@ interface RawSonarrSeries {
   year?: number;
   overview?: string;
   id?: number;
+  seasons?: { seasonNumber: number; monitored?: boolean }[];
+}
+
+interface RawSonarrEpisode {
+  id: number;
 }
 
 interface RawArrQueueResponse {
@@ -215,6 +221,9 @@ export class MediaClient {
       year: s.year ?? null,
       overview: sanitizeOverview(s.overview),
       alreadyInLibrary: Boolean(s.id && s.id > 0),
+      ...(Array.isArray(s.seasons)
+        ? { seasonCount: s.seasons.filter((se) => se.seasonNumber > 0).length }
+        : {}),
     }));
   }
 
@@ -252,7 +261,11 @@ export class MediaClient {
     return { added: true, title: lookup.title, tmdbId: lookup.tmdbId };
   }
 
-  async requestSeries(tvdbId: number, signal: AbortSignal): Promise<{ added: true; title: string; tvdbId: number }> {
+  async requestSeries(
+    tvdbId: number,
+    signal: AbortSignal,
+    season?: number,
+  ): Promise<{ added: boolean; title: string; tvdbId: number; season: number }> {
     const sonarr = this.requireService(this.config.media.sonarr, 'Sonarr');
     const [lookupList, profiles, roots] = await Promise.all([
       this.arrJson<RawSonarrSeries[]>(sonarr, `/api/v3/series/lookup?term=tvdb:${tvdbId}`, { method: 'GET' }, signal),
@@ -266,11 +279,24 @@ export class MediaClient {
     if (!profiles[0] || !roots[0]) {
       throw new ToolError('execution_failed', 'Sonarr no tiene quality profile o root folder configurado.');
     }
+    if (
+      season !== undefined &&
+      Array.isArray(series.seasons) &&
+      !series.seasons.some((s) => s.seasonNumber === season)
+    ) {
+      throw new ToolError('execution_failed', `La temporada ${season} no existe para "${series.title}".`);
+    }
     if (series.id && series.id > 0) {
-      throw new ToolError('execution_failed', `"${series.title}" ya está en la biblioteca de Sonarr; no se agregó de nuevo.`);
+      if (season === undefined) {
+        throw new ToolError('execution_failed', `"${series.title}" ya está en la biblioteca de Sonarr; no se agregó de nuevo.`);
+      }
+      await this.monitorAndSearchSeason(sonarr, series.id, season, signal);
+      return { added: false, title: series.title, tvdbId: series.tvdbId, season };
     }
 
-    await this.arrJson<unknown>(
+    const targetSeason = season ?? 1;
+    const isFirstSeason = targetSeason === 1;
+    const created = await this.arrJson<RawSonarrSeries>(
       sonarr,
       '/api/v3/series',
       {
@@ -282,13 +308,57 @@ export class MediaClient {
           rootFolderPath: roots[0].path,
           monitored: true,
           seasonFolder: true,
-          addOptions: { searchForMissingEpisodes: true },
+          addOptions: isFirstSeason
+            ? { monitor: 'firstSeason', searchForMissingEpisodes: true }
+            : { monitor: 'none', searchForMissingEpisodes: false },
         }),
       },
       signal,
       ADD_REJECTED_MESSAGE,
     );
-    return { added: true, title: series.title, tvdbId: series.tvdbId };
+    if (!isFirstSeason) {
+      if (!created?.id || created.id <= 0) {
+        throw new ToolError('execution_failed', `Sonarr no devolvió un ID válido al agregar "${series.title}".`);
+      }
+      await this.monitorAndSearchSeason(sonarr, created.id, targetSeason, signal);
+    }
+    return { added: true, title: series.title, tvdbId: series.tvdbId, season: targetSeason };
+  }
+
+  private async monitorAndSearchSeason(
+    sonarr: ArrService,
+    seriesId: number,
+    season: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const episodes = await this.arrJson<RawSonarrEpisode[]>(
+      sonarr,
+      `/api/v3/episode?seriesId=${seriesId}&seasonNumber=${season}`,
+      { method: 'GET' },
+      signal,
+    );
+    const episodeIds = episodes.map((e) => e.id).filter((id) => Number.isInteger(id) && id > 0);
+    if (episodeIds.length === 0) {
+      throw new ToolError('execution_failed', `No se encontraron episodios para la temporada ${season}.`);
+    }
+    await this.arrJson<unknown>(
+      sonarr,
+      '/api/v3/episode/monitor',
+      {
+        method: 'PUT',
+        body: JSON.stringify({ episodeIds, monitored: true }),
+      },
+      signal,
+    );
+    await this.arrJson<unknown>(
+      sonarr,
+      '/api/v3/command',
+      {
+        method: 'POST',
+        body: JSON.stringify({ name: 'SeasonSearch', seriesId, seasonNumber: season }),
+      },
+      signal,
+    );
   }
 
   /**
@@ -365,6 +435,9 @@ export class MediaClient {
     }
     if (!res.ok) {
       throw new ToolError('execution_failed', `Servicio *arr respondió HTTP ${res.status}`);
+    }
+    if (res.status === 204 || res.headers.get('content-length') === '0') {
+      return undefined as T;
     }
     return readJsonCapped<T>(res, svc.name);
   }

@@ -43,6 +43,32 @@
     comment: "jarvis-lan-{{ item }}"
   loop: "{{ firewall_lan_tcp_ports }}"
 
+- name: Allow documented LAN UDP exceptions
+  community.general.ufw:
+    rule: allow
+    proto: udp
+    from_ip: "{{ firewall_lan_subnet }}"
+    to_port: "{{ item | string }}"
+    comment: "jarvis-lan-udp-{{ item }}"
+  loop: "{{ firewall_lan_udp_ports }}"
+
+- name: Assert extra TCP firewall rules use private IPv4 CIDRs
+  ansible.builtin.assert:
+    that:
+      - item.from_ip is match('^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)[0-9.]+/(8|9|[12][0-9]|3[0-2])$')
+    fail_msg: "firewall_extra_tcp_rules entry must use a private IPv4 CIDR (got {{ item.from_ip }})."
+    quiet: true
+  loop: "{{ firewall_extra_tcp_rules }}"
+
+- name: Allow documented private-CIDR TCP rules
+  community.general.ufw:
+    rule: allow
+    proto: tcp
+    from_ip: "{{ item.from_ip }}"
+    to_port: "{{ item.to_port | string }}"
+    comment: "{{ item.comment }}"
+  loop: "{{ firewall_extra_tcp_rules }}"
+
 - name: Allow direct Tailscale WireGuard UDP
   community.general.ufw:
     rule: allow
