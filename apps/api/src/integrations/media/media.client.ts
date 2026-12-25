@@ -62,6 +62,7 @@ interface RawSonarrSeries {
 
 interface RawSonarrEpisode {
   id: number;
+  episodeNumber?: number;
 }
 
 interface RawArrQueueResponse {
@@ -265,7 +266,20 @@ export class MediaClient {
     tvdbId: number,
     signal: AbortSignal,
     season?: number,
-  ): Promise<{ added: boolean; title: string; tvdbId: number; season: number }> {
+    episodes?: number[],
+  ): Promise<{
+    added: boolean;
+    title: string;
+    tvdbId: number;
+    season: number;
+    episodes?: number[];
+    missingEpisodes?: number[];
+  }> {
+    const requestedEpisodes =
+      episodes && episodes.length > 0
+        ? [...new Set(episodes.filter((n) => Number.isInteger(n) && n >= 1))].sort((a, b) => a - b)
+        : undefined;
+
     const sonarr = this.requireService(this.config.media.sonarr, 'Sonarr');
     const [lookupList, profiles, roots] = await Promise.all([
       this.arrJson<RawSonarrSeries[]>(sonarr, `/api/v3/series/lookup?term=tvdb:${tvdbId}`, { method: 'GET' }, signal),
@@ -287,15 +301,22 @@ export class MediaClient {
       throw new ToolError('execution_failed', `La temporada ${season} no existe para "${series.title}".`);
     }
     if (series.id && series.id > 0) {
-      if (season === undefined) {
+      if (season === undefined && !requestedEpisodes) {
         throw new ToolError('execution_failed', `"${series.title}" ya está en la biblioteca de Sonarr; no se agregó de nuevo.`);
       }
-      await this.monitorAndSearchSeason(sonarr, series.id, season, signal);
-      return { added: false, title: series.title, tvdbId: series.tvdbId, season };
+      const targetSeason = season ?? 1;
+      const epResult = await this.monitorAndSearchSeason(
+        sonarr,
+        series.id,
+        targetSeason,
+        signal,
+        requestedEpisodes,
+      );
+      return { added: false, title: series.title, tvdbId: series.tvdbId, season: targetSeason, ...epResult };
     }
 
     const targetSeason = season ?? 1;
-    const isFirstSeason = targetSeason === 1;
+    const useFastFirstSeasonAdd = targetSeason === 1 && !requestedEpisodes;
     const created = await this.arrJson<RawSonarrSeries>(
       sonarr,
       '/api/v3/series',
@@ -308,7 +329,7 @@ export class MediaClient {
           rootFolderPath: roots[0].path,
           monitored: true,
           seasonFolder: true,
-          addOptions: isFirstSeason
+          addOptions: useFastFirstSeasonAdd
             ? { monitor: 'firstSeason', searchForMissingEpisodes: true }
             : { monitor: 'none', searchForMissingEpisodes: false },
         }),
@@ -316,13 +337,20 @@ export class MediaClient {
       signal,
       ADD_REJECTED_MESSAGE,
     );
-    if (!isFirstSeason) {
+    let epResult: { episodes?: number[]; missingEpisodes?: number[] } = {};
+    if (!useFastFirstSeasonAdd) {
       if (!created?.id || created.id <= 0) {
         throw new ToolError('execution_failed', `Sonarr no devolvió un ID válido al agregar "${series.title}".`);
       }
-      await this.monitorAndSearchSeason(sonarr, created.id, targetSeason, signal);
+      epResult = await this.monitorAndSearchSeason(
+        sonarr,
+        created.id,
+        targetSeason,
+        signal,
+        requestedEpisodes,
+      );
     }
-    return { added: true, title: series.title, tvdbId: series.tvdbId, season: targetSeason };
+    return { added: true, title: series.title, tvdbId: series.tvdbId, season: targetSeason, ...epResult };
   }
 
   private async monitorAndSearchSeason(
@@ -330,17 +358,60 @@ export class MediaClient {
     seriesId: number,
     season: number,
     signal: AbortSignal,
-  ): Promise<void> {
+    requestedEpisodes?: number[],
+  ): Promise<{ episodes?: number[]; missingEpisodes?: number[] }> {
     const episodes = await this.arrJson<RawSonarrEpisode[]>(
       sonarr,
       `/api/v3/episode?seriesId=${seriesId}&seasonNumber=${season}`,
       { method: 'GET' },
       signal,
     );
-    const episodeIds = episodes.map((e) => e.id).filter((id) => Number.isInteger(id) && id > 0);
-    if (episodeIds.length === 0) {
-      throw new ToolError('execution_failed', `No se encontraron episodios para la temporada ${season}.`);
+
+    if (!requestedEpisodes) {
+      const episodeIds = episodes.map((e) => e.id).filter((id) => Number.isInteger(id) && id > 0);
+      if (episodeIds.length === 0) {
+        throw new ToolError('execution_failed', `No se encontraron episodios para la temporada ${season}.`);
+      }
+      await this.arrJson<unknown>(
+        sonarr,
+        '/api/v3/episode/monitor',
+        {
+          method: 'PUT',
+          body: JSON.stringify({ episodeIds, monitored: true }),
+        },
+        signal,
+      );
+      await this.arrJson<unknown>(
+        sonarr,
+        '/api/v3/command',
+        {
+          method: 'POST',
+          body: JSON.stringify({ name: 'SeasonSearch', seriesId, seasonNumber: season }),
+        },
+        signal,
+      );
+      return {};
     }
+
+    const wanted = new Set(requestedEpisodes);
+    const matched = episodes.filter(
+      (e) =>
+        typeof e.episodeNumber === 'number' &&
+        wanted.has(e.episodeNumber) &&
+        Number.isInteger(e.id) &&
+        e.id > 0,
+    );
+    if (matched.length === 0) {
+      throw new ToolError(
+        'execution_failed',
+        `No se encontraron los episodios solicitados (${requestedEpisodes.join(', ')}) en la temporada ${season}.`,
+      );
+    }
+
+    const episodeIds = matched.map((e) => e.id);
+    const matchedNumbers = [...new Set(matched.map((e) => e.episodeNumber!))].sort((a, b) => a - b);
+    const missingEpisodes = requestedEpisodes.filter((n) => !matchedNumbers.includes(n));
+
     await this.arrJson<unknown>(
       sonarr,
       '/api/v3/episode/monitor',
@@ -355,10 +426,14 @@ export class MediaClient {
       '/api/v3/command',
       {
         method: 'POST',
-        body: JSON.stringify({ name: 'SeasonSearch', seriesId, seasonNumber: season }),
+        body: JSON.stringify({ name: 'EpisodeSearch', episodeIds }),
       },
       signal,
     );
+    return {
+      episodes: matchedNumbers,
+      ...(missingEpisodes.length > 0 ? { missingEpisodes } : {}),
+    };
   }
 
   /**
