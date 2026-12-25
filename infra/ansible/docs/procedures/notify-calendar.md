@@ -152,6 +152,7 @@ Desde la web de JARVIS (`https://jarvis.tail698388.ts.net`, sesión **admin**), 
 El backend de JARVIS consulta los eventos a través de las entidades `calendar.*` de Home Assistant ([ADR-0018](../../../../docs/decisions/0018-media-automation-and-calendar.md)):
 
 - La tool L0 **`home.calendar_events`** acepta `entityId` opcional: si se omite, consulta automáticamente todos los calendarios `calendar.*` disponibles y devuelve los eventos ordenados cronológicamente con el calendario de origen.
+- La tool L1 **`home.calendar_create_event`** (solo `admin`, `personal: true`) crea eventos directamente mediante el servicio nativo `calendar.create_event` de Home Assistant; si se omite `entityId`, elige automáticamente el primer calendario editable (`supported_features`).
 - El job matutino (`AUTOMATION_ENABLED=true`, `MORNING_BRIEFING_HOUR=8`) consulta todos los calendarios `calendar.*` conectados para incluir la agenda consolidada del día en el resumen por `ntfy`.
 
 ### 1. Crear credenciales OAuth en Google Cloud Console

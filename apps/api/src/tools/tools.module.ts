@@ -16,6 +16,7 @@ import {
 } from './builtin/admin-tools.js';
 import {
   HOME_TOOLS,
+  HomeCalendarCreateEventTool,
   HomeCalendarEventsTool,
   HomeCallServiceTool,
   HomeGetStateTool,
@@ -81,6 +82,7 @@ import { ToolsService } from './tools.service.js';
         HomeGetStateTool,
         HomeCallServiceTool,
         HomeCalendarEventsTool,
+        HomeCalendarCreateEventTool,
         HomeRunScriptTool,
         MediaSearchTool,
         MediaRequestTool,

@@ -35,6 +35,8 @@ export const HA_TARGETING_KEYS: readonly string[] = ['entity_id', 'device_id', '
 export const HA_DATA_MAX_KEYS = 10;
 export const HA_DATA_KEY_PATTERN = /^[a-z_]{1,32}$/;
 export const HA_SCRIPT_ENTITY_PATTERN = /^script\.[a-z0-9_]+$/;
+export const HA_CALENDAR_ENTITY_PATTERN = /^calendar\.[a-z0-9_]+$/;
+const HA_CALENDAR_FEATURE_CREATE_EVENT = 1;
 const FORBIDDEN_DATA_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
 
 export type HaServiceData = Record<string, string | number | boolean>;
@@ -105,6 +107,27 @@ export interface HaCalendarEventWithSource extends HaCalendarEvent {
 export interface HaAllCalendarEventsResult {
   calendars: Array<{ entityId: string; name: string }>;
   events: HaCalendarEventWithSource[];
+}
+
+export interface HaCreateCalendarEventInput {
+  entityId?: string;
+  summary: string;
+  start: string;
+  end?: string;
+  description?: string;
+  location?: string;
+}
+
+export interface HaCreatedCalendarEvent {
+  created: true;
+  entityId: string;
+  calendarName?: string;
+  summary: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  description?: string;
+  location?: string;
 }
 
 interface RawHaState {
@@ -269,6 +292,84 @@ export class HomeAssistantClient {
     return { calendars, events: events.slice(0, MAX_MERGED_CALENDAR_EVENTS) };
   }
 
+  /**
+   * Creates an event via Home Assistant's native `calendar.create_event` service.
+   * Only reachable through the L1 admin-only `home.calendar_create_event` tool.
+   */
+  async createCalendarEvent(
+    input: HaCreateCalendarEventInput,
+    signal: AbortSignal,
+  ): Promise<HaCreatedCalendarEvent> {
+    const summary = input.summary.trim();
+    if (!summary || summary.length > 200) {
+      throw new ToolError('invalid_arguments', 'El título del evento debe tener entre 1 y 200 caracteres.');
+    }
+
+    const range = normalizeCalendarRange(input.start, input.end);
+
+    let target: { entityId: string; name?: string };
+    if (input.entityId !== undefined && input.entityId.trim() !== '') {
+      const entityId = input.entityId.trim();
+      if (!HA_CALENDAR_ENTITY_PATTERN.test(entityId)) {
+        throw new ToolError('forbidden', 'Solo se pueden crear eventos en entidades calendar.*');
+      }
+      target = { entityId };
+    } else {
+      target = await this.resolveWritableCalendar(signal);
+    }
+
+    const description = input.description?.trim();
+    const location = input.location?.trim();
+    const payload: Record<string, string> = {
+      entity_id: target.entityId,
+      summary,
+      ...range.payloadFields,
+      ...(description ? { description } : {}),
+      ...(location ? { location } : {}),
+    };
+
+    await this.requestJson<unknown>(
+      '/api/services/calendar/create_event',
+      { method: 'POST', body: JSON.stringify(payload) },
+      signal,
+    );
+
+    return {
+      created: true,
+      entityId: target.entityId,
+      ...(target.name ? { calendarName: target.name } : {}),
+      summary,
+      start: range.start,
+      end: range.end,
+      allDay: range.allDay,
+      ...(description ? { description } : {}),
+      ...(location ? { location } : {}),
+    };
+  }
+
+  private async resolveWritableCalendar(signal: AbortSignal): Promise<{ entityId: string; name: string }> {
+    const calendars = await this.listEntities('calendar', signal);
+    if (calendars.length === 0) {
+      throw new ToolError('execution_failed', 'No hay calendarios conectados en Home Assistant.');
+    }
+
+    const withFeatures = calendars.filter((c) => typeof c.attributes.supported_features === 'number');
+    let chosen: HaEntityState;
+    if (withFeatures.length > 0) {
+      const writable = withFeatures.filter(
+        (c) => (Number(c.attributes.supported_features) & HA_CALENDAR_FEATURE_CREATE_EVENT) !== 0,
+      );
+      if (writable.length === 0) {
+        throw new ToolError('execution_failed', 'Ningún calendario de Home Assistant permite crear eventos.');
+      }
+      chosen = writable[0]!;
+    } else {
+      chosen = calendars[0]!;
+    }
+
+    return { entityId: chosen.entityId, name: chosen.friendlyName ?? chosen.entityId };
+  }
+
   private async requestJson<T>(path: string, init: RequestInit, signal: AbortSignal): Promise<T> {
     const ha = this.config.homeAssistant;
     if (!ha) {
@@ -310,7 +411,16 @@ function toEntityState(raw: RawHaState): HaEntityState {
   const domain = raw.entity_id.split('.')[0] ?? '';
   // Keep attributes compact so tool results stay well below MAX_TOOL_RESULT_BYTES.
   const compact: Record<string, unknown> = {};
-  for (const key of ['unit_of_measurement', 'brightness', 'temperature', 'current_temperature', 'source', 'volume_level', 'media_title']) {
+  for (const key of [
+    'unit_of_measurement',
+    'brightness',
+    'temperature',
+    'current_temperature',
+    'source',
+    'volume_level',
+    'media_title',
+    'supported_features',
+  ]) {
     if (attrs[key] !== undefined) compact[key] = attrs[key];
   }
   return {
@@ -321,4 +431,143 @@ function toEntityState(raw: RawHaState): HaEntityState {
     lastChanged: raw.last_changed ?? null,
     attributes: compact,
   };
+}
+
+const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:\d{2})?$/;
+
+interface ParsedTimed {
+  haValue: string;
+  epochMs: number;
+  hasTz: boolean;
+  tz: string;
+  y: number;
+  m: number;
+  d: number;
+  hh: number;
+  mm: number;
+  ss: number;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function isValidCalendarDate(y: number, m: number, d: number): boolean {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function addUtcDays(y: number, m: number, d: number, days: number): string {
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+function parseTimed(raw: string): ParsedTimed | null {
+  const match = DATE_TIME_PATTERN.exec(raw);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const hh = Number(match[4]);
+  const mm = Number(match[5]);
+  const ss = match[6] !== undefined ? Number(match[6]) : 0;
+  const tz = match[7] ?? '';
+  if (!isValidCalendarDate(y, m, d)) return null;
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return null;
+  const hasTz = tz.length > 0;
+  const datePart = `${match[1]}-${match[2]}-${match[3]}`;
+  const timePart = `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}`;
+  const haValue = hasTz ? `${datePart}T${timePart}${tz}` : `${datePart} ${timePart}`;
+  const epochMs = hasTz ? Date.parse(haValue) : Date.UTC(y, m - 1, d, hh, mm, ss);
+  if (!Number.isFinite(epochMs)) return null;
+  return { haValue, epochMs, hasTz, tz, y, m, d, hh, mm, ss };
+}
+
+function addOneHour(parsed: ParsedTimed): string {
+  const dt = new Date(Date.UTC(parsed.y, parsed.m - 1, parsed.d, parsed.hh, parsed.mm, parsed.ss) + 3_600_000);
+  const datePart = `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+  const timePart = `${pad2(dt.getUTCHours())}:${pad2(dt.getUTCMinutes())}:${pad2(dt.getUTCSeconds())}`;
+  return parsed.hasTz ? `${datePart}T${timePart}${parsed.tz}` : `${datePart} ${timePart}`;
+}
+
+function normalizeCalendarRange(
+  startRaw: string,
+  endRaw: string | undefined,
+): { allDay: boolean; start: string; end: string; payloadFields: Record<string, string> } {
+  const start = startRaw.trim();
+  const end = endRaw?.trim();
+
+  const startDateMatch = DATE_ONLY_PATTERN.exec(start);
+  if (startDateMatch) {
+    const sy = Number(startDateMatch[1]);
+    const sm = Number(startDateMatch[2]);
+    const sd = Number(startDateMatch[3]);
+    if (!isValidCalendarDate(sy, sm, sd)) {
+      throw new ToolError('invalid_arguments', `Fecha de inicio inválida: ${start}`);
+    }
+
+    let endDate: string;
+    if (!end) {
+      endDate = addUtcDays(sy, sm, sd, 1);
+    } else {
+      const endDateMatch = DATE_ONLY_PATTERN.exec(end);
+      if (!endDateMatch) {
+        throw new ToolError(
+          'invalid_arguments',
+          'Si start es una fecha de día completo (YYYY-MM-DD), end también debe tener formato YYYY-MM-DD.',
+        );
+      }
+      const ey = Number(endDateMatch[1]);
+      const em = Number(endDateMatch[2]);
+      const ed = Number(endDateMatch[3]);
+      if (!isValidCalendarDate(ey, em, ed)) {
+        throw new ToolError('invalid_arguments', `Fecha de fin inválida: ${end}`);
+      }
+      if (end < start) {
+        throw new ToolError('invalid_arguments', 'La fecha de fin debe ser igual o posterior a la fecha de inicio.');
+      }
+      endDate = end === start ? addUtcDays(sy, sm, sd, 1) : end;
+    }
+
+    return {
+      allDay: true,
+      start,
+      end: endDate,
+      payloadFields: { start_date: start, end_date: endDate },
+    };
+  }
+
+  const startParsed = parseTimed(start);
+  if (startParsed) {
+    let endFormatted: string;
+    if (!end) {
+      endFormatted = addOneHour(startParsed);
+    } else {
+      const endParsed = parseTimed(end);
+      if (!endParsed) {
+        throw new ToolError(
+          'invalid_arguments',
+          'Si start incluye horario, end también debe incluir un horario válido.',
+        );
+      }
+      if (endParsed.hasTz !== startParsed.hasTz) {
+        throw new ToolError('invalid_arguments', 'start y end deben usar el mismo formato de zona horaria.');
+      }
+      if (endParsed.epochMs <= startParsed.epochMs) {
+        throw new ToolError('invalid_arguments', 'La hora de fin debe ser posterior a la hora de inicio.');
+      }
+      endFormatted = endParsed.haValue;
+    }
+
+    return {
+      allDay: false,
+      start: startParsed.haValue,
+      end: endFormatted,
+      payloadFields: { start_date_time: startParsed.haValue, end_date_time: endFormatted },
+    };
+  }
+
+  throw new ToolError('invalid_arguments', 'Formato de fecha inválido. Usá YYYY-MM-DD o YYYY-MM-DDTHH:MM:SS.');
 }

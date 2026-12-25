@@ -7,6 +7,8 @@ import { SearxngClient } from '../../integrations/search/searxng.client.js';
 import { assertValidTool } from '../tool-registry.js';
 import { forbiddenKeyPaths } from '../tools.service.js';
 import {
+  HomeCalendarCreateEventArgs,
+  HomeCalendarCreateEventTool,
   HomeCalendarEventsArgs,
   HomeCalendarEventsTool,
   HomeCallServiceArgs,
@@ -36,6 +38,7 @@ describe('Wave 2 built-in tools and clients', () => {
       new HomeGetStateTool(ha),
       new HomeCallServiceTool(ha),
       new HomeCalendarEventsTool(ha),
+      new HomeCalendarCreateEventTool(ha),
       new HomeRunScriptTool(ha),
       new NotifySendTool(ntfy),
     ];
@@ -75,6 +78,7 @@ describe('Wave 2 built-in tools and clients', () => {
         new HomeGetStateTool(ha),
         new HomeCallServiceTool(ha),
         new HomeCalendarEventsTool(ha),
+        new HomeCalendarCreateEventTool(ha),
         new HomeRunScriptTool(ha),
       ];
       for (const tool of tools) {
@@ -314,6 +318,162 @@ describe('Wave 2 built-in tools and clients', () => {
         count: 1,
         events: [{ summary: 'Reunión' }],
       });
+    });
+
+    it('home.calendar_create_event metadata and DTO validation enforce security rules', async () => {
+      const ha = new HomeAssistantClient(fakeConfig as never);
+      const tool = new HomeCalendarCreateEventTool(ha);
+      expect(tool.riskLevel).toBe('L1');
+      expect(tool.category).toBe('write');
+      expect(tool.requiredRoles).toEqual(['admin']);
+      expect(tool.personal).toBe(true);
+
+      async function createArgErrors(raw: Record<string, unknown>): Promise<string[]> {
+        const errors = await validate(plainToInstance(HomeCalendarCreateEventArgs, raw), {
+          whitelist: true,
+          forbidNonWhitelisted: true,
+          forbidUnknownValues: false,
+        });
+        return errors.map((e) => e.property);
+      }
+
+      expect(
+        await createArgErrors({
+          summary: 'Vacaciones en Belgrano',
+          start: '2027-01-16',
+          end: '2027-01-25',
+          location: 'Belgrano',
+          description: 'Viaje familiar',
+        }),
+      ).toEqual([]);
+      expect(await createArgErrors({ summary: 'Turno médico', start: '2027-01-16T15:00' })).toEqual([]);
+      expect(await createArgErrors({ start: '2027-01-16' })).toEqual(['summary']);
+      expect(await createArgErrors({ summary: 'X', start: '16/01/2027' })).toEqual(['start']);
+      expect(await createArgErrors({ summary: 'X', start: '2027-01-16', entityId: 'light.living' })).toEqual([
+        'entityId',
+      ]);
+    });
+
+    it('home.calendar_create_event picks the first writable calendar for all-day events and defaults end +1 day', async () => {
+      const fetchMock = vi.fn(async (url: string | URL) => {
+        const target = String(url);
+        if (target.endsWith('/api/states')) {
+          return new Response(
+            JSON.stringify([
+              {
+                entity_id: 'calendar.festivos_en_argentina',
+                state: 'on',
+                attributes: { friendly_name: 'Festivos en argentina', supported_features: 0 },
+              },
+              {
+                entity_id: 'calendar.miguel_gmail_com',
+                state: 'off',
+                attributes: { friendly_name: 'Miguel', supported_features: 7 },
+              },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
+      });
+
+      const ha = new HomeAssistantClient(fakeConfig as never, fetchMock as never);
+      const tool = new HomeCalendarCreateEventTool(ha);
+
+      const res = await tool.execute(
+        {
+          summary: 'Vacaciones en Belgrano',
+          start: '2027-01-16',
+          location: 'Belgrano',
+        },
+        { signal } as never,
+      );
+
+      expect(res).toEqual({
+        created: true,
+        entityId: 'calendar.miguel_gmail_com',
+        calendarName: 'Miguel',
+        summary: 'Vacaciones en Belgrano',
+        start: '2027-01-16',
+        end: '2027-01-17',
+        allDay: true,
+        location: 'Belgrano',
+      });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        'http://127.0.0.1:8123/api/services/calendar/create_event',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            entity_id: 'calendar.miguel_gmail_com',
+            summary: 'Vacaciones en Belgrano',
+            start_date: '2027-01-16',
+            end_date: '2027-01-17',
+            location: 'Belgrano',
+          }),
+        }),
+      );
+
+      // Explicit equal end date also becomes +1 day (HA end_date is exclusive).
+      const singleDay = await tool.execute(
+        { summary: 'Feriado personal', start: '2027-02-01', end: '2027-02-01' },
+        { signal } as never,
+      );
+      expect(singleDay).toMatchObject({ start: '2027-02-01', end: '2027-02-02', allDay: true });
+    });
+
+    it('home.calendar_create_event handles timed events and rejects invalid ranges or entities', async () => {
+      const fetchMock = vi.fn(async (_url: string | URL) =>
+        new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } }),
+      );
+      const ha = new HomeAssistantClient(fakeConfig as never, fetchMock as never);
+      const tool = new HomeCalendarCreateEventTool(ha);
+
+      const res = await tool.execute(
+        {
+          entityId: 'calendar.familia',
+          summary: 'Almuerzo',
+          start: '2027-01-20T13:00',
+          description: 'Casa de mamá',
+        },
+        { signal } as never,
+      );
+
+      expect(res).toEqual({
+        created: true,
+        entityId: 'calendar.familia',
+        summary: 'Almuerzo',
+        start: '2027-01-20 13:00:00',
+        end: '2027-01-20 14:00:00',
+        allDay: false,
+        description: 'Casa de mamá',
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://127.0.0.1:8123/api/services/calendar/create_event',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            entity_id: 'calendar.familia',
+            summary: 'Almuerzo',
+            start_date_time: '2027-01-20 13:00:00',
+            end_date_time: '2027-01-20 14:00:00',
+            description: 'Casa de mamá',
+          }),
+        }),
+      );
+
+      await expect(
+        ha.createCalendarEvent({ summary: 'Mal rango', start: '2027-01-20T15:00', end: '2027-01-20T14:00' }, signal),
+      ).rejects.toMatchObject({ code: 'invalid_arguments' });
+      await expect(
+        ha.createCalendarEvent({ summary: 'Mix', start: '2027-01-20', end: '2027-01-20T15:00' }, signal),
+      ).rejects.toMatchObject({ code: 'invalid_arguments' });
+      await expect(
+        ha.createCalendarEvent({ summary: 'Fecha falsa', start: '2027-02-30' }, signal),
+      ).rejects.toMatchObject({ code: 'invalid_arguments' });
+      await expect(
+        ha.createCalendarEvent({ entityId: 'lock.front_door', summary: 'Nope', start: '2027-01-20' }, signal),
+      ).rejects.toMatchObject({ code: 'forbidden' });
     });
   });
 
