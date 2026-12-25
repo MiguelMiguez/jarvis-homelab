@@ -9,6 +9,7 @@ import { SessionAuthGuard } from './guards/session-auth.guard.js';
 import { LoginRateLimiter } from './login-rate-limiter.js';
 import { PasswordService } from './password.service.js';
 import { SessionsService } from './sessions.service.js';
+import { TotpService } from './totp.service.js';
 import { UsersService } from './users.service.js';
 
 @Module({
@@ -17,6 +18,7 @@ import { UsersService } from './users.service.js';
     AuthService,
     PasswordService,
     SessionsService,
+    TotpService,
     UsersService,
     LoginRateLimiter,
     RecentAuthGuard,
@@ -25,6 +27,6 @@ import { UsersService } from './users.service.js';
     { provide: APP_GUARD, useClass: SessionAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],
-  exports: [UsersService, PasswordService, RecentAuthGuard],
+  exports: [UsersService, PasswordService, RecentAuthGuard, TotpService],
 })
 export class AuthModule {}

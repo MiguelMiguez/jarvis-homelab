@@ -61,7 +61,13 @@ export class SessionsService {
     return {
       sessionId: session.id,
       reauthenticatedAt: session.reauthenticatedAt,
-      user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role },
+      user: {
+        id: user.id,
+        username: user.username,
+        displayName: user.displayName,
+        role: user.role,
+        totpEnabled: Boolean(user.totpEnabledAt),
+      },
     };
   }
 

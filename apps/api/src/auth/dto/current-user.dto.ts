@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { UserRole } from '../../generated/prisma/client.js';
 
 export class CurrentUserDto {
@@ -13,4 +13,7 @@ export class CurrentUserDto {
 
   @ApiProperty({ enum: UserRole })
   role: UserRole;
+
+  @ApiPropertyOptional({ description: 'Whether TOTP 2FA is enabled for this user' })
+  totpEnabled?: boolean;
 }

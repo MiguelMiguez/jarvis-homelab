@@ -30,11 +30,16 @@ model User {
   /// argon2id hash. Never returned by the API.
   passwordHash     String    @map("password_hash")
   role             UserRole  @default(member)
-  failedLoginCount Int       @default(0) @map("failed_login_count")
-  lockedUntil      DateTime? @map("locked_until") @db.Timestamptz(3)
-  disabledAt       DateTime? @map("disabled_at") @db.Timestamptz(3)
-  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  failedLoginCount   Int       @default(0) @map("failed_login_count")
+  lockedUntil        DateTime? @map("locked_until") @db.Timestamptz(3)
+  disabledAt         DateTime? @map("disabled_at") @db.Timestamptz(3)
+  /// AES-256-GCM encrypted Base32 TOTP secret (ADR-0013). Never returned after setup.
+  totpSecretEnc      String?   @map("totp_secret_enc") @db.VarChar(256)
+  totpEnabledAt      DateTime? @map("totp_enabled_at") @db.Timestamptz(3)
+  /// JSON array of HMAC-SHA256 hex hashes of single-use recovery codes.
+  totpRecoveryHashes Json?     @map("totp_recovery_hashes")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   sessions         Session[]
   conversations    Conversation[]
