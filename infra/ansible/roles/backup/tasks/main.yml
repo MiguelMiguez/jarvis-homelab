@@ -158,3 +158,70 @@
         - jarvis-backup.timer
         - jarvis-backup-check.timer
       when: not ansible_check_mode
+
+    - name: Configure opt-in offsite encrypted restic backup
+      when: backup_offsite_enabled | bool
+      block:
+        - name: Assert offsite backup prerequisites are set
+          ansible.builtin.assert:
+            that:
+              - backup_offsite_repo | length > 0
+              - (backup_offsite_password if backup_offsite_password | length > 0 else backup_restic_password) | length >= 16
+              - backup_offsite_env is mapping
+              - (backup_offsite_env.keys() | list | reject('match', '^[A-Za-z_][A-Za-z0-9_]*$') | list | length) == 0
+            fail_msg: >-
+              Offsite backup requires backup_offsite_repo, a password (>= 16 chars) in
+              backup_offsite_password or backup_restic_password, and backup_offsite_env as a dict
+              with valid environment variable names.
+            quiet: true
+
+        - name: Deploy offsite restic password file from Ansible Vault
+          ansible.builtin.copy:
+            content: "{{ (backup_offsite_password if backup_offsite_password | length > 0 else backup_restic_password) }}\n"
+            dest: "{{ backup_offsite_password_file }}"
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+
+        - name: Deploy offsite restic environment file from Ansible Vault
+          ansible.builtin.copy:
+            content: |
+              {% for key in backup_offsite_env.keys() | sort %}
+              {{ key }}={{ backup_offsite_env[key] | string | quote }}
+              {% endfor %}
+            dest: "{{ backup_offsite_env_file }}"
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+
+        - name: Deploy offsite backup helper script
+          ansible.builtin.template:
+            src: jarvis-backup-offsite.sh.j2
+            dest: /usr/local/sbin/jarvis-backup-offsite
+            owner: root
+            group: root
+            mode: "0750"
+
+        - name: Deploy offsite backup systemd unit and timer
+          ansible.builtin.template:
+            src: "{{ item }}.j2"
+            dest: "/etc/systemd/system/{{ item }}"
+            owner: root
+            group: root
+            mode: "0644"
+          loop:
+            - jarvis-backup-offsite.service
+            - jarvis-backup-offsite.timer
+          notify: Reload systemd daemon
+
+        - name: Flush systemd daemon-reload before enabling offsite timer
+          ansible.builtin.meta: flush_handlers
+
+        - name: Enable and start offsite backup systemd timer
+          ansible.builtin.systemd_service:
+            name: jarvis-backup-offsite.timer
+            enabled: true
+            state: started
+          when: not ansible_check_mode

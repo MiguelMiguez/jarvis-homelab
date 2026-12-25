@@ -10,6 +10,7 @@ import {
 import { LoginRateLimiter } from './login-rate-limiter.js';
 import { PasswordService } from './password.service.js';
 import { SessionsService, type SessionClientInfo } from './sessions.service.js';
+import { TotpService } from './totp.service.js';
 import { normalizeUsername } from './users.service.js';
 
 const INVALID_CREDENTIALS = 'Invalid credentials';
@@ -32,11 +33,17 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly passwords: PasswordService,
     private readonly sessions: SessionsService,
+    private readonly totp: TotpService,
     private readonly limiter: LoginRateLimiter,
     private readonly audit: AuditService,
   ) {}
 
-  async login(rawUsername: string, password: string, client: SessionClientInfo): Promise<LoginResult> {
+  async login(
+    rawUsername: string,
+    password: string,
+    client: SessionClientInfo,
+    totpCode?: string,
+  ): Promise<LoginResult> {
     const username = normalizeUsername(rawUsername).slice(0, 64);
     const ip = client.ipAddress ?? 'unknown';
     const now = new Date();
@@ -68,6 +75,18 @@ export class AuthService {
       return this.failLogin(username, client, 'user_disabled', user.id);
     }
 
+    if (user.totpEnabledAt !== null) {
+      if (!totpCode?.trim()) {
+        await this.auditLogin('failure', username, client, { reason: 'totp_required' }, user.id);
+        throw new UnauthorizedException({ code: 'totp_required', message: 'TOTP code required' });
+      }
+      const totpValid = await this.totp.verifyForUser(user, totpCode);
+      if (!totpValid) {
+        await this.registerFailedPassword(user.id, now);
+        return this.failLogin(username, client, 'bad_totp', user.id);
+      }
+    }
+
     if (user.failedLoginCount > 0 || user.lockedUntil) {
       await this.prisma.user.update({
         where: { id: user.id },
@@ -81,7 +100,13 @@ export class AuthService {
     return {
       token,
       expiresAt,
-      user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role },
+      user: {
+        id: user.id,
+        username: user.username,
+        displayName: user.displayName,
+        role: user.role,
+        totpEnabled: Boolean(user.totpEnabledAt),
+      },
     };
   }
 
@@ -96,8 +121,13 @@ export class AuthService {
     });
   }
 
-  /** Step-up: re-enter the password to unlock L2 actions for RECENT_AUTH_WINDOW_MS. */
-  async reauthenticate(auth: AuthContext, password: string, client: SessionClientInfo): Promise<void> {
+  /** Step-up: re-enter the password (and TOTP if enabled) to unlock L2 actions for RECENT_AUTH_WINDOW_MS. */
+  async reauthenticate(
+    auth: AuthContext,
+    password: string,
+    client: SessionClientInfo,
+    totpCode?: string,
+  ): Promise<void> {
     const ip = client.ipAddress ?? 'unknown';
     const record = (outcome: 'success' | 'failure' | 'denied', reason?: string) =>
       this.audit.record({
@@ -119,6 +149,19 @@ export class AuthService {
       this.limiter.recordFailure(ip, auth.user.username);
       await record('failure', 'bad_password');
       throw new UnauthorizedException(INVALID_CREDENTIALS);
+    }
+
+    if (user.totpEnabledAt !== null) {
+      if (!totpCode?.trim()) {
+        await record('failure', 'totp_required');
+        throw new UnauthorizedException({ code: 'totp_required', message: 'TOTP code required' });
+      }
+      const totpValid = await this.totp.verifyForUser(user, totpCode);
+      if (!totpValid) {
+        this.limiter.recordFailure(ip, auth.user.username);
+        await record('failure', 'bad_totp');
+        throw new UnauthorizedException(INVALID_CREDENTIALS);
+      }
     }
 
     await this.sessions.markReauthenticated(auth.sessionId);

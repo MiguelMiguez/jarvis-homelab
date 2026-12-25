@@ -1,23 +1,27 @@
 # Roadmap
 
-> Estado actual (2026-12-22): **Fases 1, 2 (parcial), 3 y 4 base desplegadas en `jarvis`**
-> (ver [VALIDATION.md §4](../infra/compose/VALIDATION.md) y [llm-phase3.md](./benchmarks/llm-phase3.md)).
-> Quedan pendientes verificaciones de Fase 0 (**memtest86+** prioritario, SMART detallado y
-> estrés térmico). `apps/api` y `apps/web` ya incluyen ciclo agente con tool calling, perfil,
-> memoria personal y recordatorios (pendientes de desplegar en el servidor).
+> Estado actual (2026-12-25): **Fases 1–9 operativas en `jarvis` (parcial en notificaciones y 2FA)**
+> con `apps/api` y `apps/web` en **`0.6.0`** (generación de chat en segundo plano,
+> [ADR-0025](./decisions/0025-chat-background-generation.md)). En la rama `feat/homelab-improvements`
+> se encuentran implementadas mejoras adicionales pendientes de despliegue en WSL2/host como **`0.7.0`**.
+> Siguen pendientes **`memtest86+`** (prioritario de Fase 0), Frigate/cámaras, Mosquitto, UPS/NUT,
+> RAG (`pgvector`) y wake word / satélites de voz.
 >
 > Estado por entregable:
 >
 > | Entregable | Fase | Estado / Pendiente |
 > |---|---|---|
-> | Fase 0 (memtest86+, SMART detallado, estrés térmico) | 0 | **Pendiente** (prioritario por segfault de gcc) |
-> | Host base + Ansible (`base/ssh/firewall/tailscale/docker/nvidia/caddy/storage/backup`) | 1–2 | Aplicado en `jarvis`; backups restic + restauración validados |
-> | Stack `ai` (`ollama`, `qwen2.5:7b` 60 tok/s) | 3 | Desplegado en GPU; pendiente comparar modelo ~9B con tools y 16k ctx |
-> | `apps/api` + `apps/web` (chat, ciclo agente, perfil/memoria, recordatorios, tools L0/L1) | 4–5 | Implementado y testeado en dev; pendiente desplegar actualización en `jarvis` |
-> | Wave 2 en `apps/api`: `web.search` + SearXNG ([ADR-0024](./decisions/0024-local-web-search-searxng.md)), herramientas `home.*` (allowlist por dominio/servicio; scripts solo L2 con aprobación), voz por Wyoming (`/voice/*`), ntfy (`notify.send` solo admin) y jobs de automatización (recordatorios persistidos, alertas, resumen matutino) | 6–7 | Implementado y testeado en dev (unit/e2e, servicios simulados); **pendiente de despliegue y verificación** contra HA, whisper/piper, ntfy y SearXNG reales. Notificaciones solo para admins (tópico ntfy único) |
-> | Wave 3 multimedia ([ADR-0018](./decisions/0018-media-automation-and-calendar.md)): tools `media.*` personales (`search`, `request`, `status`, `play_on_tv`), webhook Radarr/Sonarr → ntfy (`POST /api/v1/webhooks/media`), compose *arr (`radarr`, `sonarr`, `prowlarr`, `qbittorrent` opcional) y red `jarvis-media` | 9 | Implementado y testeado en dev (unit, servicios simulados); **pendiente de despliegue y verificación** contra Radarr/Sonarr/Jellyfin reales y el TV Samsung. ADR-0018 sigue en *Propuesta* |
-> | Wave 4 agente de host y Gaming Mode ([ADR-0010](./decisions/0010-controlled-admin-operations.md), [ADR-0017](./decisions/0017-gaming-mode-and-tv-output.md)): `apps/agent` (catálogo estático por socket Unix, sin parámetros libres), tools L2 personales `host.*` (`restart_service`, `backup_run`, `backup_check`, `apt_list_upgrades`) y `gaming.*` (`start`, `stop` y `status` L0), roles Ansible `agent` (build no-root, systemd, regla polkit) y `gaming` (Gaming Mode completo de ADR-0017: sesión kiosk de logind en `tty7`, Steam + `i386` + libs NVIDIA de 32 bits, PCSX2 Flatpak, DualSense, Sunshine opcional solo por Tailscale/LAN, helpers root que detienen/restauran solo los contenedores pesados que corrían y ajustan CPU), socket montado en `api` con `group_add`, `LlmRouter` en espera (o cloud opt-in) durante Gaming Mode | 8–9 | Implementado y testeado en dev (unit, socket simulado; tests de socket omitidos en Windows; plantillas de `gaming` verificadas en WSL); **sin aplicar en el host**: pendientes la corrida de `agent.yml`/`gaming.yml`, la revisión de seguridad del agente y la prueba con el hardware real (TV, GPU, DualSense). ADR-0010 y ADR-0017 siguen en *Propuesta* |
-> | Stacks `home`, `ai` (`voice`), `notify`, `media`, `cameras` | 6–10 | Pendientes de despliegue en el host real con `/srv/*` |
+> | Fase 0 (`memtest86+`, estrés térmico) | 0 | **Pendiente** (`memtest86+` prioritario); telemetría de hardware y SMART en vivo ya operativa en `jarvis` |
+> | Host base + Ansible (`base/ssh/firewall/tailscale/docker/nvidia/caddy/storage/backup`) | 1–2 | **Verificado en vivo en `jarvis`**; backups restic locales + restauración validados. En rama `feat/homelab-improvements` (pendiente de aplicar): GRUB Zen 1 y reglas UFW codificadas en Ansible, y backup offsite cifrado restic opt-in ([ADR-0011](./decisions/0011-backups-restic.md)) |
+> | Stack `ai` (`ollama` con `qwen3:8b`, Whisper GPU, Piper, SearXNG) | 3, 6 | **Verificado en vivo en `jarvis`** ([llm-phase3.md](./benchmarks/llm-phase3.md), [ADR-0024](./decisions/0024-local-web-search-searxng.md)) |
+> | `apps/api` + `apps/web` **`0.6.0`** (chat con generación en segundo plano [ADR-0025](./decisions/0025-chat-background-generation.md), ciclo agente, perfil/memoria, recordatorios, voz, `web.search`, telemetría de hardware/SMART) | 4–7 | **Verificado en vivo en `jarvis`**. En rama `feat/homelab-improvements` (pendiente de despliegue como **`0.7.0`**): `media.request` con alcance por temporada y backend TOTP 2FA ([ADR-0013](./decisions/0013-authentication-authorization.md)) |
+> | Stack `home` (Home Assistant + TV Samsung) y Google Calendar | 6 | **Home Assistant + TV Samsung verificados en vivo en `jarvis`**. Pendiente conectar Google Calendar vía OAuth en HA para `home.calendar_events` y resumen matutino ([procedimiento](../infra/ansible/docs/procedures/notify-calendar.md)) |
+> | Notificaciones `ntfy` ([ADR-0012](./decisions/0012-notifications-ntfy.md)) y AdGuard Home ([ADR-0021](./decisions/0021-dns-adblocker-adguard-home.md)) | 7, 11 | **Configuración de infraestructura en rama `feat/homelab-improvements`** (pendiente de despliegue y activación en el host; ver [notify-calendar.md](../infra/ansible/docs/procedures/notify-calendar.md) y [adguard.md](../infra/ansible/docs/procedures/adguard.md)) |
+> | Agente de host (`jarvis-agent`, [ADR-0010](./decisions/0010-controlled-admin-operations.md)) | 8 | **Verificado en vivo en `jarvis`** (`host.*` y `gaming.*` sobre socket Unix). En rama `feat/homelab-improvements`: backend TOTP 2FA (ADR-0013) pendiente de despliegue |
+> | Stack `media` (Jellyfin NVENC + *arr + qBittorrent, [ADR-0018](./decisions/0018-media-automation-and-calendar.md)) | 9 | **Verificado en vivo en `jarvis`**. En rama `feat/homelab-improvements`: `media.request` acotado por temporada (pendiente de despliegue `0.7.0`) |
+> | Gaming Mode (Gamescope + Steam + PCSX2 + DualSense + Sunshine/Moonlight, [ADR-0017](./decisions/0017-gaming-mode-and-tv-output.md)) | 9 | **Verificado en vivo en `jarvis`**. En rama `feat/homelab-improvements`: desconexión automática de DualSense al salir de Gaming Mode |
+> | Frigate / cámaras ([ADR-0015](./decisions/0015-cameras-phased-frigate.md)), Mosquitto ([ADR-0019](./decisions/0019-mqtt-broker-mosquitto.md)) | 10 | **Pendiente** |
+> | UPS + NUT, RAG (`pgvector`), wake word / satélites de voz | 11 | **Pendiente** (backup offsite restic ya cableado opt-in en rama, sin activar; AdGuard Home en rama, pendiente de despliegue) |
 
 ## Resumen
 
@@ -69,42 +73,53 @@
 ## Fase 6 — Home Assistant + voz
 - Stack `home`; stack `ai` con Wyoming whisper/piper; HA Assist configurado.
 - Módulos `home` (tools L0/L1 con allowlist de dominios) y `voice` (push-to-talk).
-- Estado: herramientas `home.*` y `VoiceModule` implementados en dev (Wave 2), pendientes de
-  despliegue y de verificar con Home Assistant y whisper/piper reales.
+- Estado: stack `home` (Home Assistant + TV Samsung) y voz (`whisper` GPU / `piper`) verificados
+  en vivo en `jarvis`; pendiente conectar Google Calendar OAuth en HA
+  ([procedimiento](../infra/ansible/docs/procedures/notify-calendar.md)).
 - **Salida:** "apagá la luz X" por voz desde el navegador funciona y queda auditado.
 
 ## Fase 7 — Panel homelab, notificaciones y jobs
 - `docker-socket-proxy` RO, módulos `homelab`, `storage`, `notification`, `automation`.
 - Jobs: estado de backups, SMART semanal, espacio en disco, "reboot required", contenedores unhealthy.
-- Estado: cliente ntfy, `notify.send` y `AutomationModule` (recordatorios vencidos, alertas de
-  salud, resumen matutino) implementados en dev (Wave 2), pendientes de despliegue. Tópicos ntfy
-  por usuario: pendiente (hoy solo se notifica a admins).
+- Estado: cliente `ntfy`, `notify.send`, `AutomationModule` y telemetría de hardware/SMART
+  implementados (`0.6.0` en `jarvis`); activación del stack `notify` cableada en rama
+  `feat/homelab-improvements`, pendiente de despliegue y alta de usuario/token
+  ([procedimiento](../infra/ansible/docs/procedures/notify-calendar.md)). Tópicos ntfy por usuario:
+  pendiente (hoy solo se notifica a admins).
 - **Salida:** dashboard de estado y alertas ntfy ante condiciones simuladas no destructivas.
 
 ## Fase 8 — Acciones administrativas controladas
 - `apps/agent` con catálogo estático; TOTP para admin; confirmación firmada; auditoría.
 - Catálogo inicial: reiniciar contenedores de una lista, disparar backup, `restic check`,
   `apt` en modo simulación (listar actualizaciones).
-- Estado: `apps/agent`, tools L2 `host.*` / `gaming.*` y rol Ansible `agent` implementados en dev
-  (Wave 4), sin aplicar en el host; revisión de seguridad pendiente
-  ([procedimiento](../infra/ansible/docs/procedures/agent.md)).
+- Estado: `apps/agent`, tools L2 `host.*` / `gaming.*` y rol Ansible `agent` verificados en vivo
+  en `jarvis` ([procedimiento](../infra/ansible/docs/procedures/agent.md)). Backend TOTP 2FA
+  (ADR-0013) implementado en rama `feat/homelab-improvements`, pendiente de despliegue (`0.7.0`).
 - **Salida:** revisión de seguridad del agente; intento de acción fuera de catálogo rechazado.
 
 ## Fase 9 — Multimedia
 - Jellyfin (NVENC), Samba con usuarios propios; excepción LAN documentada.
-- Estado: automatización *arr + tools `media.*` + webhook → ntfy implementados en dev (Wave 3),
-  pendientes de despliegue y verificación en el host.
-- Gaming Mode (ADR-0017): rol `gaming` completo + tools `gaming.*` implementados en dev, pendientes
-  de aplicar y probar con el hardware ([procedimiento](../infra/ansible/docs/procedures/gaming.md)).
+- Estado: Jellyfin (NVENC), *arr, qBittorrent y tools `media.*` verificados en vivo en `jarvis`;
+  `media.request` con alcance por temporada implementado en rama `feat/homelab-improvements`
+  (pendiente de despliegue `0.7.0`).
+- Gaming Mode (ADR-0017): Gamescope + Steam + PCSX2 + DualSense + Sunshine/Moonlight verificados
+  en vivo en `jarvis` ([procedimiento](../infra/ansible/docs/procedures/gaming.md)). Desconexión
+  automática de DualSense al salir implementada en rama `feat/homelab-improvements`.
 
 ## Fase 10 — Cámaras
 - Elegir cámaras con RTSP/ONVIF y uso local sin nube; Frigate con detector en GPU y NVDEC.
 - Grabaciones en `/srv/data/frigate` con retención; nunca a proveedores cloud.
 - Evaluar VRAM conjunta con LLM antes de habilitar.
+- Estado: pendiente (junto con Mosquitto, [ADR-0019](./decisions/0019-mqtt-broker-mosquitto.md)).
 
 ## Fase 11 — Futuro
-- Wake word / satélites de voz (HA Assist), RAG con `pgvector`, backup offsite de datos
-  críticos, UPS + NUT (apagado ordenado), DNS local para el tailnet, router con VLANs.
+- Wake word / satélites de voz (HA Assist), RAG con `pgvector`, UPS + NUT (apagado ordenado),
+  router con VLANs.
+- Backup offsite cifrado con `restic` (ADR-0011): cableado opt-in en rol `backup` en rama
+  `feat/homelab-improvements` (`backup_offsite_enabled: false` por defecto, pendiente de activar).
+- DNS local para el tailnet con AdGuard Home (ADR-0021): infraestructura cableada en rama
+  `feat/homelab-improvements`, pendiente de despliegue
+  ([procedimiento](../infra/ansible/docs/procedures/adguard.md)).
 
 ## Orden recomendado y justificación
 

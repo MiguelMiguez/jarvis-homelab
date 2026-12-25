@@ -1,0 +1,45 @@
+# Stack dns: AdGuard Home (ADR-0021). Tailnet-only DNS adblocker and local name resolution.
+# Profile: dns (Phase 11). Docs: infra/compose/README.md
+#
+# Network exception (ADR-0021): DNS (53/tcp, 53/udp) binds ONLY to ADGUARD_TS_BIND_IP
+# (the host's tailscale0 IPv4), never to 0.0.0.0. The web UI and setup wizard bind to 127.0.0.1.
+# Allowlisted in infra/ansible/playbooks/deploy.yml (deploy_tailscale_dns_allowlist).
+name: jarvis-dns
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  adguardhome:
+    image: adguard/adguardhome:v0.107.73
+    profiles: [dns]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      TZ: ${TZ:-America/Argentina/Buenos_Aires}
+    volumes:
+      # roles/directories ensures /srv/appdata/adguard exists; work/ and conf/ are created on first run.
+      - /srv/appdata/adguard/work:/opt/adguardhome/work
+      - /srv/appdata/adguard/conf:/opt/adguardhome/conf
+    ports:
+      # Initial setup wizard: SSH tunnel only, never exposed through Caddy or UFW.
+      - "127.0.0.1:3001:3000"
+      # Web UI after initial setup: published by Caddy on :8445 for the tailnet.
+      - "127.0.0.1:3002:80"
+      # Tailscale-only DNS (ADR-0021). Never bind to 0.0.0.0 or the LAN interface.
+      - "${ADGUARD_TS_BIND_IP:?ADGUARD_TS_BIND_IP is required (Tailscale IPv4)}:53:53/tcp"
+      - "${ADGUARD_TS_BIND_IP:?ADGUARD_TS_BIND_IP is required (Tailscale IPv4)}:53:53/udp"
+    mem_limit: ${ADGUARD_MEM_LIMIT:-256m}
+    cpus: ${ADGUARD_CPUS:-1}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging: *logging

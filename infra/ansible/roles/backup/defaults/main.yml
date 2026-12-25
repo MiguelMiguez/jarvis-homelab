@@ -50,3 +50,20 @@ backup_check_schedule: "Sun *-*-* 04:30:00"
 # Machine-readable status file for JARVIS read-only monitoring (Phase 7).
 backup_status_dir: /var/lib/jarvis
 backup_status_file: /var/lib/jarvis/backup-status.json
+
+# Opt-in offsite encrypted restic backup (ADR-0011). Disabled by default (zero impact).
+# Copies already-encrypted snapshots from backup_repo_path without re-reading source disks.
+# Initialize the offsite repository once before enabling the timer (see procedures/backup.md).
+backup_offsite_enabled: false
+# Examples: s3:s3.amazonaws.com/bucket, b2:bucket-name:/jarvis, sftp:user@host:/path, rclone:remote:path
+backup_offsite_repo: ""
+# From Ansible Vault (vault_backup_offsite_password); falls back to backup_restic_password when empty.
+backup_offsite_password: ""
+# Dict of backend credential env vars from Vault (e.g. B2_ACCOUNT_ID/B2_ACCOUNT_KEY or
+# AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY). Rendered to backup_offsite_env_file (0600, no_log).
+backup_offsite_env: {}
+backup_offsite_env_file: /etc/jarvis/restic-offsite.env
+backup_offsite_password_file: /etc/jarvis/restic-offsite.pass
+backup_offsite_schedule: "*-*-* 04:00:00"
+backup_offsite_randomized_delay: "15m"
+backup_offsite_status_file: /var/lib/jarvis/backup-offsite-status.json

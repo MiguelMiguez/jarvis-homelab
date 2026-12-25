@@ -1,0 +1,11 @@
+# Managed by Ansible (role: backup). Manual changes will be overwritten.
+[Unit]
+Description=Daily JARVIS offsite restic backup timer
+
+[Timer]
+OnCalendar={{ backup_offsite_schedule }}
+Persistent=true
+RandomizedDelaySec={{ backup_offsite_randomized_delay }}
+
+[Install]
+WantedBy=timers.target

@@ -27,17 +27,24 @@
         or (item.key in deploy_docker_socket_allowlist
             and (item.value.volumes | map('string') | select('search', 'docker\.sock')
                  | reject('search', '(:ro$|.read_only.: True)') | list | length == 0))
-      # Published ports only on loopback (Caddy is the only edge).
+      # Published ports only on loopback (Caddy is the only edge), except allowlisted
+      # Tailscale-only DNS bindings (53/tcp, 53/udp) via ADGUARD_TS_BIND_IP (ADR-0021).
       - >-
-        item.value.ports | default([]) | map('string')
-        | reject('match', '^127\.0\.0\.1:') | reject('search', '.host_ip.: .127\.0\.0\.1.')
-        | list | length == 0
+        (item.value.ports | default([]) | map('string')
+         | reject('match', '^127\.0\.0\.1:') | reject('search', '.host_ip.: .127\.0\.0\.1.')
+         | list | length == 0)
+        or (item.key in (deploy_tailscale_dns_allowlist | default([]))
+            and (item.value.ports | default([]) | map('string')
+                 | reject('match', '^127\.0\.0\.1:') | reject('search', '.host_ip.: .127\.0\.0\.1.')
+                 | reject('match', '^\$\{ADGUARD_TS_BIND_IP[^}]*\}:53:53/(tcp|udp)$')
+                 | list | length == 0))
       # Host network only for allowlisted services.
       - item.value.network_mode | default('') != 'host' or item.key in deploy_host_network_allowlist
     fail_msg: >-
       Service "{{ item.key }}" in stack "{{ deploy_stack }}" violates the Compose policy
       (pinned image, no privileged, no block devices, no docker.sock outside the read-only proxy,
-      ports only on 127.0.0.1, host network only for {{ deploy_host_network_allowlist }}).
+      ports only on 127.0.0.1 except Tailscale-only DNS 53/tcp|udp for {{ deploy_tailscale_dns_allowlist | default([]) }},
+      host network only for {{ deploy_host_network_allowlist }}).
     quiet: true
   loop: "{{ deploy_compose.services | default({}) | dict2items }}"
   loop_control:

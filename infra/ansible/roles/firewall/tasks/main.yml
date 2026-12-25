@@ -34,6 +34,16 @@
     comment: "jarvis-tailscale-{{ item }}"
   loop: "{{ firewall_tailscale_tcp_ports | union([22]) }}"
 
+- name: Allow UDP ports on the Tailscale interface
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: "{{ firewall_tailscale_interface }}"
+    proto: udp
+    to_port: "{{ item | string }}"
+    comment: "jarvis-tailscale-udp-{{ item }}"
+  loop: "{{ firewall_tailscale_udp_ports }}"
+
 - name: Allow documented LAN exceptions
   community.general.ufw:
     rule: allow

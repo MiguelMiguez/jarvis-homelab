@@ -35,6 +35,7 @@ export interface AuthenticatedUser {
   username: string;
   displayName: string;
   role: UserRole;
+  totpEnabled?: boolean;
 }
 
 export interface AuthContext {

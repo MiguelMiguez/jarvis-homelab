@@ -17,6 +17,9 @@ caddy_homeassistant_upstream: 127.0.0.1:8123
 caddy_enable_ntfy: false
 caddy_ntfy_port: 8444
 caddy_ntfy_upstream: 127.0.0.1:8090
+caddy_enable_adguard: false
+caddy_adguard_port: 8445
+caddy_adguard_upstream: 127.0.0.1:3002
 caddy_enable_jellyfin: false
 caddy_jellyfin_port: 8920
 caddy_jellyfin_upstream: 127.0.0.1:8096

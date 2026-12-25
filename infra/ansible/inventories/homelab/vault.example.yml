@@ -26,10 +26,15 @@ vault_backup_restic_password: ''
 #       POSTGRES_PASSWORD: "..."
 #       SESSION_SECRET: "..."
 #       JARVIS_API_TAG: "0.1.0"
+#       # NTFY_TOKEN: "..." # publisher token from "ntfy token add" (ADR-0012; NTFY_BASE_URL is fixed in core/compose.yaml)
 #     ai:
 #       COMPOSE_PROFILES: "llm"
 #     notify:
+#       COMPOSE_PROFILES: "notify"
 #       NTFY_BASE_URL: "https://jarvis.<tailnet>.ts.net:8444"
+#     dns:
+#       COMPOSE_PROFILES: "dns"
+#       ADGUARD_TS_BIND_IP: "100.x.y.z" # from "tailscale ip -4" (ADR-0021)
 vault_deploy_stack_env: {}
 
 # Sunshine web UI credentials (gaming.yml, only when gaming_enable_sunshine is true).

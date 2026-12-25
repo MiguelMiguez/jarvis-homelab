@@ -3,8 +3,10 @@
 firewall_lan_subnet: 192.168.1.0/24
 
 firewall_tailscale_interface: tailscale0
-# docs/architecture/network-architecture.md section 4: 22, 443 (JARVIS), 8443 (HA), 8444 (ntfy)
+# docs/architecture/network-architecture.md section 4: 22, 443 (JARVIS), 53 (AdGuard DNS), 8443 (HA), 8444 (ntfy), 8445 (AdGuard UI)
 firewall_tailscale_tcp_ports: [22]
+# UDP ports allowed on the Tailscale interface (e.g. 53 for AdGuard Home DNS, ADR-0021).
+firewall_tailscale_udp_ports: []
 
 # Explicit LAN exceptions (future: 8096 Jellyfin, 445 Samba). Each needs documentation.
 firewall_lan_tcp_ports: []

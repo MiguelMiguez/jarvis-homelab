@@ -6,6 +6,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 import { MAX_FAILED_LOGINS } from '../src/auth/auth.constants.js';
 import { hashSessionToken } from '../src/auth/session-token.js';
+import { generateTotp } from '../src/auth/totp.crypto.js';
 import { UsersService } from '../src/auth/users.service.js';
 import { configureApp } from '../src/bootstrap/configure-app.js';
 import { PrismaService } from '../src/database/prisma.service.js';
@@ -60,6 +61,7 @@ describe('Auth (integration, PostgreSQL)', () => {
       username: user.username,
       displayName: user.username,
       role: 'member',
+      totpEnabled: false,
     });
     const raw = (res.headers['set-cookie'] as unknown as string[]).find((c) => c.startsWith('jarvis_session='))!;
     expect(raw).toMatch(/HttpOnly/i);
@@ -183,5 +185,75 @@ describe('Auth (integration, PostgreSQL)', () => {
     expect(res.body.items[0].requestId).toMatch(/^[0-9a-f-]{36}$/);
 
     await http().get('/api/v1/audit').query({ limit: '1000' }).set('Cookie', adminCookie).expect(400);
+  });
+
+  it('supports TOTP 2FA setup, enable, login/reauthenticate with TOTP or single-use recovery code, and disable', async () => {
+    const user = await createUser('admin');
+    const cookie = sessionCookie(await login(user.username).expect(200));
+
+    await http().get('/api/v1/auth/totp/status').set('Cookie', cookie).expect(200, {
+      enabled: false,
+      enabledAt: null,
+      recoveryCodesRemaining: 0,
+    });
+
+    const setupRes = await http().post('/api/v1/auth/totp/setup').set(CSRF).set('Cookie', cookie).expect(200);
+    const { secret, otpauthUri } = setupRes.body as { secret: string; otpauthUri: string };
+    expect(secret).toMatch(/^[A-Z2-7]{32}$/);
+    expect(otpauthUri).toContain(`secret=${secret}`);
+
+    const enableRes = await http()
+      .post('/api/v1/auth/totp/enable')
+      .set(CSRF)
+      .set('Cookie', cookie)
+      .send({ code: generateTotp(secret) })
+      .expect(200);
+    const recoveryCodes = enableRes.body.recoveryCodes as string[];
+    expect(enableRes.body.enabled).toBe(true);
+    expect(recoveryCodes).toHaveLength(8);
+
+    const noTotp = await http().post('/api/v1/auth/login').set(CSRF).send({ username: user.username, password: PASSWORD }).expect(401);
+    expect(noTotp.body).toMatchObject({ code: 'totp_required' });
+
+    await http()
+      .post('/api/v1/auth/login')
+      .set(CSRF)
+      .send({ username: user.username, password: PASSWORD, totpCode: '000000' })
+      .expect(401);
+
+    const login2fa = await http()
+      .post('/api/v1/auth/login')
+      .set(CSRF)
+      .send({ username: user.username, password: PASSWORD, totpCode: generateTotp(secret) })
+      .expect(200);
+    expect(login2fa.body.totpEnabled).toBe(true);
+    const cookie2fa = sessionCookie(login2fa);
+
+    // Step-up reauth accepts a single-use recovery code once and rejects replay
+    await http()
+      .post('/api/v1/auth/reauthenticate')
+      .set(CSRF)
+      .set('Cookie', cookie2fa)
+      .send({ password: PASSWORD, totpCode: recoveryCodes[0] })
+      .expect(204);
+    await http()
+      .post('/api/v1/auth/reauthenticate')
+      .set(CSRF)
+      .set('Cookie', cookie2fa)
+      .send({ password: PASSWORD, totpCode: recoveryCodes[0] })
+      .expect(401);
+
+    const statusAfter = await http().get('/api/v1/auth/totp/status').set('Cookie', cookie2fa).expect(200);
+    expect(statusAfter.body.recoveryCodesRemaining).toBe(7);
+
+    await http()
+      .post('/api/v1/auth/totp/disable')
+      .set(CSRF)
+      .set('Cookie', cookie2fa)
+      .send({ password: PASSWORD, code: recoveryCodes[1] })
+      .expect(204);
+
+    const loginAfterDisable = await login(user.username).expect(200);
+    expect(loginAfterDisable.body.totpEnabled).toBe(false);
   });
 });
