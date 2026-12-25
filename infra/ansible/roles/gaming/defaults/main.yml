@@ -73,6 +73,9 @@ gaming_nvidia_persistence: true
 # Optional: preload this Ollama model after restoring (empty = off; it loads lazily on first use).
 gaming_warm_ollama_model: ""
 gaming_warm_ollama_timeout: 90
+# Disconnect paired Bluetooth game controllers on session exit so they power off to save battery.
+gaming_disconnect_bluetooth_controllers: true
+gaming_bluetooth_controller_pattern: 'DualSense|DualShock|Wireless Controller|Xbox|Pro Controller|8BitDo|Gamepad'
 # Unit priority: cgroup weights (1-10000, default 100) and nice (applied as root before dropping to
 # gaming_user, so no capability is needed).
 gaming_cpu_weight: 1000

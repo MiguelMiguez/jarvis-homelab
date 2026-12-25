@@ -85,10 +85,12 @@ fi
 # --- Gamescope + Steam Big Picture ------------------------------------------------------------------
 # One-time maintenance (runbook: add PCSX2 as a non-Steam game): with this flag file present Steam
 # opens its desktop UI inside gamescope (mouse/keyboard) instead of Big Picture. Delete it afterwards.
+STEAM_DESKTOP_UI=0
 STEAM_UI_ARGS=(-gamepadui)
 if [ -e "${HOME}/.config/jarvis-gaming/steam-desktop-ui" ]; then
+  STEAM_DESKTOP_UI=1
   STEAM_UI_ARGS=()
-  log "steam-desktop-ui flag present: starting the Steam desktop UI (remove the flag when done)"
+  log "steam-desktop-ui flag present: starting the Steam desktop UI without gamescope -e (remove the flag when done)"
 fi
 
 GAMESCOPE_ARGS=(
@@ -98,7 +100,6 @@ GAMESCOPE_ARGS=(
   -r {{ gaming_refresh_rate | int }}
   -F {{ gaming_upscale_filter | quote }}
   -f
-  -e
 {% if gaming_adaptive_sync | bool %}
   --adaptive-sync
 {% endif %}
@@ -109,6 +110,9 @@ GAMESCOPE_ARGS=(
   {{ arg | quote }}
 {% endfor %}
 )
+if [ "$STEAM_DESKTOP_UI" -eq 0 ]; then
+  GAMESCOPE_ARGS+=(-e)
+fi
 
 log "starting gamescope ${GAMESCOPE_ARGS[*]}"
 "$GAMESCOPE" "${GAMESCOPE_ARGS[@]}" -- "$STEAM" "${STEAM_UI_ARGS[@]}"

@@ -15,6 +15,8 @@ readonly DOCKER=/usr/bin/docker
 readonly RETURN_VT={{ gaming_return_vt | int }}
 readonly WARM_MODEL={{ gaming_warm_ollama_model | quote }}
 readonly WARM_TIMEOUT={{ gaming_warm_ollama_timeout | int }}
+readonly DISCONNECT_BT_CONTROLLERS={{ 'true' if (gaming_disconnect_bluetooth_controllers | bool) else 'false' }}
+readonly BT_CONTROLLER_PATTERN={{ gaming_bluetooth_controller_pattern | quote }}
 
 BOOT=no
 [ "${1:-}" = "--boot" ] && BOOT=yes
@@ -111,7 +113,24 @@ if [ "$BOOT" = "no" ]; then
     fi
   fi
 
-  # 4) Give the HDMI output back to the text console.
+  # 4) Disconnect paired Bluetooth game controllers so they power off automatically to save battery.
+  if [ "$DISCONNECT_BT_CONTROLLERS" = "true" ] && [ "$had_session" = "yes" ] && command -v bluetoothctl >/dev/null 2>&1; then
+    while read -r _tag mac dev_name; do
+      [ -n "${mac:-}" ] && [ -n "${dev_name:-}" ] || continue
+      if ! [[ "$mac" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then
+        continue
+      fi
+      if printf '%s\n' "$dev_name" | grep -iqE "$BT_CONTROLLER_PATTERN"; then
+        if timeout 5 bluetoothctl disconnect "$mac" >/dev/null 2>&1; then
+          log "disconnected Bluetooth controller: ${dev_name} (${mac})"
+        else
+          log "could not disconnect Bluetooth controller: ${dev_name} (${mac})"
+        fi
+      fi
+    done < <(timeout 5 bluetoothctl devices Connected 2>/dev/null || true)
+  fi
+
+  # 5) Give the HDMI output back to the text console.
   chvt "$RETURN_VT" 2>/dev/null || true
 fi
 
