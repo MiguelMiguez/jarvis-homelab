@@ -335,8 +335,8 @@ export class EnvironmentVariables {
 
   @IsInt()
   @Min(2_000)
-  @Max(120_000)
-  VISION_TIMEOUT_MS: number = 45_000;
+  @Max(180_000)
+  VISION_TIMEOUT_MS: number = 90_000;
 
   // --- Proactive automation jobs (Phase 7) ---
   @Transform(toOptionalBoolean)

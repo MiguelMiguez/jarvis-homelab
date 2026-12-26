@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 WEBCAM_DEVICE = os.environ.get("WEBCAM_DEVICE", "/dev/video0")
@@ -21,7 +22,7 @@ WEBCAM_SIZE = os.environ.get("WEBCAM_SIZE", "1280x720")
 BIND_HOST = os.environ.get("VISION_BIND", "127.0.0.1")
 BIND_PORT = int(os.environ.get("VISION_PORT", "8099"))
 SNAPSHOT_SECRET = os.environ.get("VISION_SNAPSHOT_SECRET", "")
-CAPTURE_TIMEOUT_S = 8
+CAPTURE_TIMEOUT_S = 12
 MAX_JPEG_BYTES = 5 * 1024 * 1024
 
 capture_lock = threading.Lock()
@@ -58,46 +59,89 @@ class SnapshotHandler(BaseHTTPRequestHandler):
             return
 
         with capture_lock:
-            cmd = [
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "v4l2",
-                "-video_size",
-                WEBCAM_SIZE,
-                "-i",
-                WEBCAM_DEVICE,
-                "-frames:v",
-                "1",
-                "-f",
-                "image2pipe",
-                "-vcodec",
-                "mjpeg",
-                "-",
+            started = time.monotonic()
+            candidates = [
+                [
+                    "ffmpeg",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "v4l2",
+                    "-input_format",
+                    "mjpeg",
+                    "-video_size",
+                    WEBCAM_SIZE,
+                    "-i",
+                    WEBCAM_DEVICE,
+                    "-frames:v",
+                    "1",
+                    "-q:v",
+                    "5",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "mjpeg",
+                    "-",
+                ],
+                [
+                    "ffmpeg",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "v4l2",
+                    "-video_size",
+                    WEBCAM_SIZE,
+                    "-i",
+                    WEBCAM_DEVICE,
+                    "-frames:v",
+                    "1",
+                    "-q:v",
+                    "5",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "mjpeg",
+                    "-",
+                ],
             ]
-            try:
-                result = subprocess.run(
-                    cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    timeout=CAPTURE_TIMEOUT_S,
-                    check=False,
-                )
-            except subprocess.TimeoutExpired:
-                self._send_json(504, {"error": "capture_timeout"})
-                return
-            except FileNotFoundError:
-                self._send_json(503, {"error": "ffmpeg_missing"})
-                return
+            result: subprocess.CompletedProcess[bytes] | None = None
+            for idx, cmd in enumerate(candidates):
+                try:
+                    result = subprocess.run(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        timeout=CAPTURE_TIMEOUT_S,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    print(
+                        f"jarvis-webcam-snapshot: capture timed out after {CAPTURE_TIMEOUT_S}s (attempt {idx + 1})",
+                        flush=True,
+                    )
+                    self._send_json(504, {"error": "capture_timeout"})
+                    return
+                except FileNotFoundError:
+                    print("jarvis-webcam-snapshot: ffmpeg not found", flush=True)
+                    self._send_json(503, {"error": "ffmpeg_missing"})
+                    return
+                if result.returncode == 0 and result.stdout:
+                    break
+                err_msg = result.stderr.decode("utf-8", "replace").strip().splitlines()
+                detail = err_msg[-1] if err_msg else f"exit={result.returncode}"
+                print(f"jarvis-webcam-snapshot: attempt {idx + 1} failed ({detail})", flush=True)
 
-        if result.returncode != 0 or not result.stdout:
+        if result is None or result.returncode != 0 or not result.stdout:
             self._send_json(502, {"error": "capture_failed"})
             return
         if len(result.stdout) > MAX_JPEG_BYTES:
             self._send_json(502, {"error": "snapshot_too_large"})
             return
+
+        elapsed = time.monotonic() - started
+        print(f"jarvis-webcam-snapshot: captured {len(result.stdout)} bytes in {elapsed:.2f}s", flush=True)
 
         self.send_response(200)
         self.send_header("Content-Type", "image/jpeg")

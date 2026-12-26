@@ -138,4 +138,5 @@ voice_satellite_reply_mode: text
 voice_satellite_aec_enabled: false
 voice_satellite_audio_source: "alsa:plughw:CARD=C525,DEV=0"
 voice_satellite_webcam_device: /dev/v4l/by-id/usb-046d_HD_Webcam_C525_7A39CEA0-video-index0
+voice_satellite_webcam_size: 640x480
 voice_satellite_vision_bind: 0.0.0.0

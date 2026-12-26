@@ -43,8 +43,8 @@ export class VisionClient {
     }
 
     const combined = signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(10_000)])
-      : AbortSignal.timeout(10_000);
+      ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+      : AbortSignal.timeout(15_000);
 
     let res: Response;
     try {
@@ -100,7 +100,8 @@ export class VisionClient {
         body: JSON.stringify({
           model: cfg.model,
           stream: false,
-          keep_alive: '60s',
+          keep_alive: 0,
+          options: { num_predict: 220 },
           messages: [
             {
               role: 'user',

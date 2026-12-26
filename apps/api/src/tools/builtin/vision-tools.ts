@@ -37,7 +37,7 @@ export class VisionAnalyzeSnapshotTool implements ToolDefinition<VisionAnalyzeAr
     additionalProperties: false,
   };
   readonly argsType = VisionAnalyzeArgs;
-  readonly timeoutMs = 60_000;
+  readonly timeoutMs = 120_000;
 
   constructor(
     private readonly vision: VisionClient,

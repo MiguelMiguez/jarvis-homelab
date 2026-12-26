@@ -482,7 +482,7 @@ def send_turn(wav_bytes: bytes, conversation_id: str | None) -> tuple[str | None
     next_conv_id = conversation_id
 
     try:
-        with urllib.request.urlopen(req, timeout=90) as resp:
+        with urllib.request.urlopen(req, timeout=180) as resp:
             for raw_line in resp:
                 if stop_event.is_set():
                     break
