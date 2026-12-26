@@ -16,6 +16,7 @@ import json
 import math
 import os
 import queue
+import re
 import select
 import signal
 import socket
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import wave
@@ -48,9 +50,17 @@ STOP_PHRASES = (
     "basta",
 )
 
+WAKEWORD_MODE = "whisper" if os.environ.get("WAKEWORD_MODE", "openwakeword").strip().lower() == "whisper" else "openwakeword"
 WAKEWORD_HOST = os.environ.get("WAKEWORD_HOST", "127.0.0.1")
 WAKEWORD_PORT = int(os.environ.get("WAKEWORD_PORT", "10400"))
 WAKEWORD_NAME = os.environ.get("WAKEWORD_NAME", "hey_jarvis")
+STT_HOST = os.environ.get("STT_HOST", "127.0.0.1")
+STT_PORT = int(os.environ.get("STT_PORT", "10300"))
+WAKE_ALIASES = tuple(
+    a.strip().lower()
+    for a in os.environ.get("WAKE_ALIASES", "jarvis,charvis,yarvis,sharvis,harvis,jarbis,charbis").split(",")
+    if a.strip()
+)
 API_URL = os.environ.get("VOICE_SATELLITE_API_URL", "http://127.0.0.1:3000/api/v1/voice/satellite/turn")
 SATELLITE_SECRET = os.environ.get("VOICE_SATELLITE_SECRET", "")
 LANGUAGE = os.environ.get("VOICE_LANGUAGE", "es")
@@ -192,6 +202,122 @@ def stop_listening_led(proc: subprocess.Popen[bytes] | None) -> None:
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait(timeout=2)
+
+
+def blink_listening_led(duration_s: float = 0.5) -> None:
+    led = start_listening_led()
+    try:
+        time.sleep(duration_s)
+    finally:
+        stop_listening_led(led)
+
+
+def normalize_spanish(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", text.lower())
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+
+
+def parse_wake_transcript(text: str) -> tuple[bool, str]:
+    if not WAKE_ALIASES:
+        return False, ""
+    normalized = normalize_spanish(text).strip()
+    if not normalized:
+        return False, ""
+    aliases_pattern = "|".join(re.escape(alias) for alias in WAKE_ALIASES)
+    pattern = re.compile(rf"(?<![a-z0-9])(?:(?:hey|che|ok|oye|hola|ey)[\s,!.:;-]+)?(?:{aliases_pattern})(?![a-z0-9])")
+    match = pattern.search(normalized)
+    if not match:
+        return False, ""
+    remainder = re.sub(r"^[\s,!.:;?¿¡-]+|[\s,!.:;?¿¡-]+$", "", normalized[match.end():]).strip()
+    return True, remainder
+
+
+def transcribe_whisper(pcm: bytes) -> str:
+    sock = socket.create_connection((STT_HOST, STT_PORT), timeout=10.0)
+    sock.settimeout(15.0)
+    reader = WyomingReader()
+    try:
+        sock.sendall(encode_wyoming_event("transcribe", {"language": LANGUAGE}))
+        sock.sendall(encode_wyoming_event("audio-start", {"rate": SAMPLE_RATE, "width": SAMPLE_WIDTH, "channels": CHANNELS}))
+        for i in range(0, len(pcm), 4096):
+            sock.sendall(
+                encode_wyoming_event(
+                    "audio-chunk",
+                    {"rate": SAMPLE_RATE, "width": SAMPLE_WIDTH, "channels": CHANNELS},
+                    pcm[i : i + 4096],
+                )
+            )
+        sock.sendall(encode_wyoming_event("audio-stop"))
+        while not stop_event.is_set():
+            resp = sock.recv(4096)
+            if not resp:
+                break
+            for ev in reader.push(resp):
+                if ev["type"] == "transcript":
+                    return str(ev["data"].get("text") or "").strip()
+                if ev["type"] == "error":
+                    return ""
+        return ""
+    finally:
+        sock.close()
+
+
+def wait_for_whisper_wakeword(rec_stdout: object) -> tuple[bool, bytes | None]:
+    preroll_max = 4
+    preroll: list[bytes] = []
+    recorded = bytearray()
+    started = False
+    silence_chunks = 0
+    max_silence_chunks = max(1, SILENCE_MS // FRAME_MS)
+    max_end = 0.0
+    rms_samples: list[float] = []
+    logged_stream = False
+
+    while not stop_event.is_set():
+        now = time.monotonic()
+        chunk = read_exact(rec_stdout, CHUNK_BYTES)
+        if len(chunk) < CHUNK_BYTES:
+            return False, None
+        rms = pcm_rms(chunk)
+        if not logged_stream:
+            rms_samples.append(rms)
+            if len(rms_samples) >= 12:
+                avg_rms = sum(rms_samples) / len(rms_samples)
+                log(f"audio stream active (ambient_rms={avg_rms:.0f}, vad_threshold={VAD_RMS_THRESHOLD:.0f})")
+                logged_stream = True
+        if not started:
+            preroll.append(chunk)
+            if len(preroll) > preroll_max:
+                preroll.pop(0)
+            if rms >= VAD_RMS_THRESHOLD:
+                started = True
+                recorded.clear()
+                for p in preroll:
+                    recorded.extend(p)
+                silence_chunks = 0
+                max_end = now + MAX_UTTERANCE_SECONDS
+        else:
+            recorded.extend(chunk)
+            if rms >= VAD_RMS_THRESHOLD:
+                silence_chunks = 0
+            else:
+                silence_chunks += 1
+            if silence_chunks >= max_silence_chunks or now >= max_end:
+                pcm_bytes = bytes(recorded)
+                started = False
+                recorded.clear()
+                preroll.clear()
+                if len(pcm_bytes) < CHUNK_BYTES * 5:
+                    continue
+                text = transcribe_whisper(pcm_bytes)
+                matched, remainder = parse_wake_transcript(text)
+                if not matched:
+                    continue
+                log("wake word detected (whisper)")
+                if len(remainder) >= 3:
+                    return True, build_wav(pcm_bytes)
+                return True, None
+    return False, None
 
 
 def start_recorder() -> subprocess.Popen[bytes]:
@@ -406,27 +532,42 @@ def main() -> int:
     conversation_id: str | None = None
     log(
         f"listening for '{WAKEWORD_NAME}' "
-        f"(source={AUDIO_SOURCE or 'default'}, replyMode={REPLY_MODE}, vadRms={VAD_RMS_THRESHOLD:.0f})"
+        f"(mode={WAKEWORD_MODE}, source={AUDIO_SOURCE or 'default'}, replyMode={REPLY_MODE}, vadRms={VAD_RMS_THRESHOLD:.0f})"
     )
 
     while not stop_event.is_set():
         rec = start_recorder()
         if rec.stdout is None:
-            log("failed to open pw-record stdout")
+            log("failed to open recorder stdout")
             time.sleep(3)
             continue
 
         try:
-            detected = wait_for_wakeword(rec.stdout)
+            if WAKEWORD_MODE == "whisper":
+                detected, direct_wav = wait_for_whisper_wakeword(rec.stdout)
+            else:
+                detected, direct_wav = wait_for_wakeword(rec.stdout), None
             if not detected:
                 if not stop_event.is_set():
                     log("wakeword loop ended; retrying in 2s")
                     time.sleep(2)
                 continue
 
-            if REPLY_MODE != "text":
-                play_wav(chime)
-            in_followup = False
+            if direct_wav is not None:
+                if REPLY_MODE == "text":
+                    blink_listening_led(0.5)
+                else:
+                    play_wav(chime)
+                conversation_id, transcript = send_turn(direct_wav, conversation_id)
+                if not transcript or is_stop_phrase(transcript) or FOLLOWUP_SECONDS <= 0:
+                    log("ending conversation window")
+                    continue
+                in_followup = True
+            else:
+                if REPLY_MODE != "text":
+                    play_wav(chime)
+                in_followup = False
+
             while not stop_event.is_set():
                 wait_s = FOLLOWUP_SECONDS if in_followup else 5.0
                 led = start_listening_led()

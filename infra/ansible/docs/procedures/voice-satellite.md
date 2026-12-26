@@ -83,5 +83,6 @@ ansible-playbook -i inventories/prod/hosts.yml playbooks/voice-satellite.yml
 6. Confirmar que `https://<tu-ts-net>/api/v1/voice/satellite/turn` devuelve `404` desde Caddy.
 
 ## 6. Calibración rápida
-- Si se dispara demasiado o muy poco: ajustar `OPENWAKEWORD_THRESHOLD` (por defecto `0.5`, subir a `0.65` reduce falsos positivos).
-- Si corta frases antes de tiempo o nunca cierra: ajustar `voice_satellite_vad_rms_threshold` (`450`) y `voice_satellite_silence_ms` (`1200`).
+- **Idioma / acento español:** `voice_satellite_wakeword_mode: whisper` usa `faster-whisper` local en GPU (`127.0.0.1:10300`) y detecta `jarvis`, `hey jarvis`, `che jarvis`, `charvis`, etc. (`voice_satellite_wake_aliases`). Acepta tanto **2 tiempos** (*"Jarvis"* → se enciende el LED → pregunta → se apaga el LED) como **1 frase directa** (*"Jarvis, ¿qué hora es?"* → parpadea el LED y responde directo). Nunca registra conversaciones que no incluyan la palabra de activación.
+- Con `voice_satellite_wakeword_mode: openwakeword`: si se dispara demasiado o muy poco, ajustar `OPENWAKEWORD_THRESHOLD` (por defecto `0.5`, subir a `0.65` reduce falsos positivos).
+- Si corta frases antes de tiempo o nunca cierra: ajustar `voice_satellite_vad_rms_threshold` (`450`, o `650` para webcam USB con ganancia alta) y `voice_satellite_silence_ms` (`1200`).

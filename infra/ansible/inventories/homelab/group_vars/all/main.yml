@@ -131,7 +131,9 @@ gaming_enable_sunshine: true
 gaming_sunshine_admin_ips: []
 
 # --- voice_satellite (ADR-0027, playbooks/voice-satellite.yml) ---
-# Logitech HD Webcam C525 (046d:0826): direct ALSA mic capture + text-only replies (Web Chat + journalctl).
+# Logitech HD Webcam C525 (046d:0826): local Whisper wake-word (Spanish/rioplatense) + direct ALSA mic + text replies.
+voice_satellite_wakeword_mode: whisper
+voice_satellite_vad_rms_threshold: 650
 voice_satellite_reply_mode: text
 voice_satellite_aec_enabled: false
 voice_satellite_audio_source: "alsa:plughw:CARD=C525,DEV=0"

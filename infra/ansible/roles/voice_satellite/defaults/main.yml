@@ -18,10 +18,14 @@ voice_satellite_packages:
   - ffmpeg
   - v4l-utils
 
-# Wyoming openWakeWord (stack ai, profile voice/wakeword).
+# Wake-word engine: "openwakeword" (TCP 10400, English model) or "whisper" (local STT GPU, Spanish/rioplatense).
+voice_satellite_wakeword_mode: openwakeword
 voice_satellite_wakeword_host: 127.0.0.1
 voice_satellite_wakeword_port: 10400
 voice_satellite_wakeword_name: hey_jarvis
+voice_satellite_stt_host: 127.0.0.1
+voice_satellite_stt_port: 10300
+voice_satellite_wake_aliases: "jarvis,charvis,yarvis,sharvis,harvis,jarbis,charbis"
 
 # Loopback-only JARVIS API endpoint (blocked in Caddy with 404).
 voice_satellite_api_url: http://127.0.0.1:3000/api/v1/voice/satellite/turn
