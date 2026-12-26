@@ -1,7 +1,7 @@
 # Stacks Docker Compose de JARVIS
 
-> Estado: **implementado y validado de forma estática + pruebas de arranque en desarrollo**.
-> **No** se desplegó en el servidor real. La GPU no se probó (ver [VALIDATION.md](./VALIDATION.md)).
+> Estado (2026-12-25): **desplegado y verificado en `jarvis`** (15 contenedores saludables en los
+> stacks `core`, `ai`, `home`, `notify`, `media` y `dns`; solo `cameras` sigue pendiente para Fase 10).
 > Arquitectura: [system-architecture](../../docs/architecture/system-architecture.md),
 > [network-architecture](../../docs/architecture/network-architecture.md),
 > [ADR-0002](../../docs/decisions/0002-bare-metal-ubuntu-docker-compose.md),
@@ -12,23 +12,20 @@
 | Stack | Servicios | Profiles | Fase del roadmap | ADR |
 |---|---|---|---|---|
 | [`core`](./core/compose.yaml) | `postgres`, `api`, `docker-socket-proxy` | `db`, `app`, `panel` | 4 (db/app), 7 (panel) | 0006, 0010, 0013 |
-| [`ai`](./ai/compose.yaml) | `ollama`, `whisper`, `piper` | `llm`, `voice` | 3 (llm), 6 (voice) | 0007, 0008 |
+| [`ai`](./ai/compose.yaml) | `ollama`, `whisper`, `piper`, `searxng` | `llm`, `voice`, `search` | 3 (llm), 6 (voice/search) | 0007, 0008, 0024 |
 | [`home`](./home/compose.yaml) | `homeassistant` | `home` | 6 | 0009 |
 | [`notify`](./notify/compose.yaml) | `ntfy` | `notify` | 7 | 0012 |
 | [`media`](./media/compose.yaml) | `jellyfin`, `radarr`, `sonarr`, `prowlarr`, `qbittorrent` | `jellyfin`, `arr`, `downloads` | 9 | 0018 |
+| [`dns`](./dns/compose.yaml) | `adguardhome` | `dns` | 11 | 0021 |
 | [`cameras`](./cameras/compose.yaml) | `frigate` | `frigate` | 10 | 0015 |
 
 **Fuera de alcance:** no hay compose para estos servicios hasta que su ADR pase a *Aceptada*.
-Excepción: la parte *arr de [ADR-0018](../../docs/decisions/0018-media-automation-and-calendar.md)
-(Radarr, Sonarr, Prowlarr, qBittorrent) ya tiene compose (Wave 3), implementado y probado solo en
-desarrollo y **pendiente de verificación en el host**; el ADR sigue en *Propuesta* hasta que el dueño
-lo acepte.
+Excepciones ya implementadas y verificadas en `jarvis`: `media` (*arr + qBittorrent, [ADR-0018](../../docs/decisions/0018-media-automation-and-calendar.md)) y `dns` (AdGuard Home, [ADR-0021](../../docs/decisions/0021-dns-adblocker-adguard-home.md)); ambos ADR siguen en *Propuesta* hasta que el dueño los acepte.
 
 | Servicio | Stack previsto | ADR (Propuesta) |
 |---|---|---|
 | Mosquitto (MQTT) | `home` | [0019](../../docs/decisions/0019-mqtt-broker-mosquitto.md) |
 | n8n | `workflows` | [0020](../../docs/decisions/0020-workflow-automation-n8n.md) |
-| AdGuard Home | `network` | [0021](../../docs/decisions/0021-dns-adblocker-adguard-home.md) |
 | Open WebUI | `ai` (profile opcional) | [0022](../../docs/decisions/0022-auxiliary-llm-ui-open-webui.md) |
 
 **Frontend:** no es un contenedor en producción. `apps/web` se compila a estáticos y los
@@ -56,7 +53,7 @@ infra/compose/
 |---|---|
 | Nada se despliega por defecto | **Todos** los servicios tienen `profiles`. `docker compose up -d` sin profile no levanta nada. Para fijar qué arranca en cada servidor se usa `COMPOSE_PROFILES` en el `.env`. |
 | Imágenes fijadas | Tag de versión exacto verificado en el registry (nunca `latest`). `jarvis/api` y `jarvis/api-migrate` se construyen localmente y usan `JARVIS_API_TAG` obligatorio. |
-| Puertos | Solo `127.0.0.1:<puerto>`. Caddy (host) es el único borde. Postgres y socket-proxy **no** publican puertos. |
+| Puertos | Solo `127.0.0.1:<puerto>`. Caddy (host) es el único borde. Postgres y socket-proxy **no** publican puertos. **Única excepción documentada ([ADR-0021](../../docs/decisions/0021-dns-adblocker-adguard-home.md)):** DNS `53/tcp` y `53/udp` de `adguardhome` enlazados exclusivamente a `${ADGUARD_TS_BIND_IP}` (`tailscale0`, nunca `0.0.0.0`). |
 | Redes privadas | Red `internal` por stack para bases de datos y el proxy. Redes compartidas `internal` entre stacks (§4). |
 | Privilegios | Sin `privileged`. `no-new-privileges` en todos. `cap_drop: [ALL]` donde la imagen lo permite y caps mínimas explícitas donde el init las necesita (§6). |
 | Secretos | Variables `${VAR:?}` obligatorias en `.env` (0600, renderizado desde Ansible Vault). `.env` ignorado por git. |
@@ -146,6 +143,8 @@ verificado.
 | `/srv/appdata/postgres` | M.2 | postgres → `/var/lib/postgresql/data` | Base de datos JARVIS | Crítico | Sí, vía `pg_dump -Fc` (no el directorio en caliente) |
 | `/srv/appdata/homeassistant` | M.2 | homeassistant → `/config` | Config, tokens, historial de HA | Crítico | Sí |
 | `/srv/appdata/ntfy` | M.2 | ntfy → `/var/lib/ntfy` | Usuarios, tokens, caché de mensajes | Crítico | Sí |
+| `/srv/appdata/adguard/{work,conf}` | M.2 | adguardhome → `/opt/adguardhome/{work,conf}` | Config, filtros, query log de AdGuard Home | Importante | Sí |
+| `/srv/appdata/searxng` | M.2 | searxng → `/etc/searxng` | `settings.yml` de SearXNG | Importante | Sí |
 | `/srv/appdata/jellyfin` | M.2 | jellyfin → `/config` | Usuarios, biblioteca indexada, metadatos | Importante | Sí |
 | `/srv/appdata/radarr` | M.2 | radarr → `/config` | Config, API key, base SQLite | Importante | Sí |
 | `/srv/appdata/sonarr` | M.2 | sonarr → `/config` | Config, API key, base SQLite | Importante | Sí |
@@ -190,9 +189,9 @@ verificado.
 - Imágenes con soporte NVIDIA según su documentación: `ollama/ollama`, `linuxserver/faster-whisper`
   (tag `gpu` = Turing en adelante; `gpu-legacy` = pre-Turing), `jellyfin/jellyfin` (variables
   `NVIDIA_*` en la imagen) y `frigate:*-tensorrt` (build oficial amd64 para NVIDIA).
-- **No verificado**: nada de esto se ejecutó con GPU. Criterio de salida de la Fase 1:
-  `nvidia-smi` dentro de un contenedor. Después, en cada stack: `docker compose exec <svc> nvidia-smi`
-  y `nvidia-smi` en el host mientras el servicio trabaja.
+- **Verificado en vivo en `jarvis` (RTX 2060 12 GB, `nvidia-driver-580-server-open`, CUDA 13.0):**
+  `nvidia-smi` operativo en contenedores; Ollama (`qwen3:8b`, ~7,7 GiB VRAM), `faster-whisper` GPU y
+  Jellyfin (NVENC + HEVC/HEVC10/VP9 HW decoding + CUDA tone-mapping) funcionando en producción.
 - La aceleración de Jellyfin (NVENC/NVDEC) y el detector de Frigate se activan desde **su propia
   configuración**. El compose solo expone la GPU.
 
@@ -205,12 +204,14 @@ Límites por defecto. Se configuran por `.env` y los consumos son estimados (sys
 | postgres | 1g | — | — |
 | api | 512m | — | — |
 | docker-socket-proxy | 64m | — | — |
-| ollama | 4g | — | 5–6,5 GB (7–8B Q4) |
+| ollama | `4g` (en `jarvis`: `OLLAMA_MEM_LIMIT=6g`) | — | ~7,7 GiB (`qwen3:8b`) |
 | whisper | 1536m | — | 1–2 GB |
 | piper | 512m | 2 | — |
+| searxng | 256m | — | — |
 | homeassistant | 1g | — | — |
 | ntfy | 128m | — | — |
-| jellyfin | 1536m | 2 | ~0,3 GB/stream |
+| adguardhome | 256m | 1 | — |
+| jellyfin | `1536m` (en `jarvis`: `JELLYFIN_MEM_LIMIT=3g`) | 2 | ~0,3 GB/stream |
 | radarr | 512m | 1 | — |
 | sonarr | 512m | 1 | — |
 | prowlarr | 256m | 1 | — |
@@ -401,8 +402,9 @@ Diferencias de `compose.dev.yaml` con producción:
   independiente de `core` para avisar aunque la API esté caída.
 - **Dependencias:** red `jarvis-notify`. Caddy publica `:8444` en el tailnet. `NTFY_BASE_URL` es obligatorio.
 - **Iniciar / detener:** `--profile notify up -d` / `--profile notify stop`.
-- **Primer uso:** crear usuarios y permisos dentro del contenedor:
-  `exec ntfy ntfy user add --role=admin <usuario>` y `exec ntfy ntfy access <usuario> <topic> rw`.
+- **Primer uso:** crear el usuario admin y el usuario de servicio (`jarvis`), dando ACL `rw` **solo al usuario `user`** (los admins ya tienen acceso total; `ntfy access <admin>` devuelve error):
+  `exec ntfy ntfy user add --role=admin <admin>`, `exec ntfy ntfy user add --role=user jarvis`, `exec ntfy ntfy access jarvis jarvis rw` y `exec ntfy ntfy token add jarvis`.
+  Ver [notify-calendar.md](../ansible/docs/procedures/notify-calendar.md).
 - **Actualizar:** §9.2.
 - **Recuperar datos:** igual que `home`, con `/srv/appdata/ntfy` y `--profile notify`.
 
@@ -412,8 +414,9 @@ Diferencias de `compose.dev.yaml` con producción:
   solo lectura) y automatización *arr (Wave 3, ADR-0018): `radarr` (películas), `sonarr` (series),
   `prowlarr` (indexadores) y, opcional, `qbittorrent` (descargas, sin VPN paga obligatoria).
   JARVIS los usa con las tools `media.*` y recibe un webhook al completar cada importación.
-- **Estado:** implementado y probado en desarrollo (tests unitarios, servicios simulados);
-  **pendiente de verificación en el host** (tags de imagen, permisos `PUID/PGID`, GPU, webhook real).
+- **Estado:** desplegado y verificado en vivo en `jarvis` (Jellyfin NVENC/NVDEC/CUDA tone-mapping,
+  `JELLYFIN_MEM_LIMIT=3g`, Sonarr + qBittorrent conectados, `media.request` con `season` y `episodes`
+  / `EpisodeSearch` en `0.7.3`; fix `0.7.4` de polling de episodios en rama).
 - **Profiles:** `jellyfin` (Jellyfin) | `arr` (radarr, sonarr, prowlarr) | `downloads` (qbittorrent).
 - **Dependencias:** `/srv/data` y `/srv/fast` montados, red externa `jarvis-media`, GPU (opcional: sin
   ella Jellyfin transcodifica en CPU, limitado a 2 cores). Excepción LAN documentada en
@@ -465,6 +468,17 @@ Diferencias de `compose.dev.yaml` con producción:
 - **Recuperar datos:** restaurar `/srv/appdata/<servicio>` desde restic (como en `home`). La
   multimedia y las descargas no tienen backup (re-obtenibles) y la caché se regenera.
 
+### dns
+
+- **Qué hace:** AdGuard Home (`adguard/adguardhome:v0.107.73`, [ADR-0021](../../docs/decisions/0021-dns-adblocker-adguard-home.md)),
+  DNS con bloqueo de anuncios y rastreadores para el tailnet.
+- **Estado:** desplegado y verificado en vivo en `jarvis` (`100.112.88.56:53` TCP/UDP, wizard
+  `127.0.0.1:3001` por túnel SSH, panel `127.0.0.1:3002` publicado por Caddy en `:8445`,
+  *Global Nameserver* + *Override local DNS* activos en Tailscale).
+- **Excepción de red:** `53/tcp` y `53/udp` se enlazan exclusivamente a `ADGUARD_TS_BIND_IP`
+  (allowlisted en `playbooks/deploy.yml`). Procedimiento completo: [adguard.md](../ansible/docs/procedures/adguard.md).
+- **Iniciar / detener:** `--profile dns up -d` / `--profile dns stop`.
+
 ### cameras
 
 - **Qué hace:** NVR Frigate con decodificación y detección en GPU. Las grabaciones quedan en
@@ -498,6 +512,8 @@ Cada `<stack>/.env.example` documenta todas sus variables. Obligatorias o secret
 | core | `HOST_AGENT_SOCKET_PATH`, `GAMING_TV_HDMI_SOURCE` | opcional | defaults del compose (`/run/jarvis-agent/agent.sock`, `HDMI1`) |
 | core | `GAMING_TV_RESTORE_SOURCE`, `GAMING_CLOUD_FALLBACK` | opcional | defaults del compose (vacío = no tocar el TV al salir; `false` = sin derivar a cloud durante Gaming Mode) |
 | notify | `NTFY_BASE_URL` | obligatorio | Vault |
+| notify | `NTFY_UPSTREAM_BASE_URL` | opcional (solo iOS push relay) | Vault (vacío = sin salir del tailnet) |
+| dns | `ADGUARD_TS_BIND_IP` | obligatorio (`tailscale0` IPv4) | Vault (`100.112.88.56`) |
 | cameras | `FRIGATE_RTSP_PASSWORD` | secreto, opcional | Vault |
 
 El resto (`TZ`, límites de memoria/CPU, modelos, `COMPOSE_PROFILES`) tiene valores por defecto en el

@@ -1,6 +1,8 @@
 # Arquitectura de red
 
-> Estado: **propuesta**. Puertos y direcciones son de diseño; se confirman en el despliegue.
+> Estado (2026-12-25): **desplegado y verificado en `jarvis`** (`enp7s0` `192.168.0.200`,
+> `tailscale0` `100.112.88.56`, `jarvis.tail698388.ts.net`). Pendientes: Frigate (Fase 10) y
+> router/AP propio con VLANs (futuro).
 
 ## 1. Topología
 
@@ -28,10 +30,10 @@ flowchart LR
 
 | Elemento | Valor | Nota |
 |---|---|---|
-| IP LAN del servidor | Reserva DHCP en el router | Si el router no lo permite: IP estática en netplan **fuera** del rango DHCP |
-| Nombre Tailscale | `jarvis.<tailnet>.ts.net` | MagicDNS activado |
-| IP Tailscale | 100.x.y.z | Asignada por Tailscale, estable |
-| Interfaz física | Realtek RTL8111H (1 GbE) | Verificar nombre (`enp*s0`) en la instalación |
+| IP LAN del servidor | `192.168.0.200` (reserva DHCP) | Enlace en `enp7s0` |
+| Nombre Tailscale | `jarvis.tail698388.ts.net` | MagicDNS activado |
+| IP Tailscale | `100.112.88.56` | Asignada por Tailscale, estable (`tailscale0`) |
+| Interfaz física | Realtek RTL8111H (1 GbE) | `enp7s0` (confirmada en `jarvis`) |
 
 ## 3. Puntos de entrada y puertos
 
@@ -43,7 +45,11 @@ escucha en interfaces externas, y UFW decide qué interfaz puede llegar a cada p
 | JARVIS web + API | `127.0.0.1:3000` (api) | `:443` | ✔ | ✖ (opcional futuro) |
 | Home Assistant | `0.0.0.0:8123` (host network) | `:8443` → 8123 | ✔ | ✖ (8123 bloqueado por UFW) |
 | ntfy | `127.0.0.1:8090` | `:8444` | ✔ | ✖ |
-| Jellyfin (futuro) | `127.0.0.1:8096` | `:8920` (TLS) / LAN `:8096` (HTTP) | ✔ | ✔ (excepción documentada) |
+| Jellyfin | `127.0.0.1:8096` | `:8920` (TLS) / LAN `:8096` (HTTP) | ✔ | ✔ (excepción documentada) |
+| Radarr / Sonarr / Prowlarr / qBittorrent | `127.0.0.1:7878` / `8989` / `9696` / `8085` | — (túnel SSH local) | ✖ (solo loopback) | ✖ |
+| AdGuard Home (panel web) | `127.0.0.1:3002` (wizard: `127.0.0.1:3001` por túnel SSH) | `:8445` → 3002 | ✔ | ✖ |
+| AdGuard Home (DNS) | `100.112.88.56:53` (TCP/UDP) | — (directo en `tailscale0`, excepción ADR-0021) | ✔ | ✖ |
+| SearXNG | `127.0.0.1:8888` | — (red `jarvis-ai`) | ✖ | ✖ |
 | Frigate (futuro) | `127.0.0.1:8971` (UI autenticada) | a definir en Fase 10 | ✔ | ✖ |
 | Sunshine (opcional, solo durante Gaming Mode) | proceso del host, TCP 47984/47989/48010, UDP 47998–48000 | — (directo, no pasa por Caddy) | ✔ | ✔ (excepción documentada, solo streaming) |
 | Sunshine web UI (emparejamiento) | proceso del host, TCP 47990 | — (túnel SSH a `127.0.0.1:47990`) | ✖ por defecto; ✔ solo desde `gaming_sunshine_admin_ips` | ✖ |
@@ -76,10 +82,10 @@ Política por defecto: `deny incoming`, `allow outgoing`.
 
 | Regla | Origen | Puerto |
 |---|---|---|
-| Permitir | `tailscale0` | 443, 8443, 8444, 22 |
-| Permitir | Subred LAN | 22 |
+| Permitir | `tailscale0` | TCP 22, 53, 443, 8443, 8444, 8445, 8920; UDP 53 |
+| Permitir | Subred LAN | TCP 22, 8096 (Jellyfin) |
 | Permitir (Fase 6) | Subred LAN | UDP 5353 (mDNS), UDP 1900 (SSDP) — autodescubrimiento HA (Samsung Tizen, IoT) |
-| Permitir (futuro) | Subred LAN | 8096 (Jellyfin), 445 (Samba) |
+| Permitir (futuro) | Subred LAN | TCP 445 (Samba) |
 | Permitir (opcional, `gaming_enable_sunshine`) | `tailscale0` | TCP 47984, 47989, 48010; UDP 47998–48000 — Sunshine/Moonlight (rol `gaming`, reglas `jarvis-sunshine-ts-*`) |
 | Permitir (opcional, `gaming_enable_sunshine` + `gaming_sunshine_admin_ips` no vacío) | `tailscale0`, solo desde esas IP Tailscale | TCP 47990 (web UI de Sunshine, reglas `jarvis-sunshine-webui-*`). Por defecto no existe: túnel SSH |
 | Permitir (opcional, `gaming_enable_sunshine` + `gaming_sunshine_allow_lan`) | Subred LAN | TCP 47984, 47989, 48010; UDP 47998–48000 — **sin** la web UI 47990 (reglas `jarvis-sunshine-lan-*`) |
@@ -108,8 +114,11 @@ verificación con `ss -tlnp` tras cada despliegue y escaneo desde otro equipo de
 
 - Tailscale SSH: opcional; se mantiene OpenSSH con claves como base.
 - **Antigravity Remote SSH:** OpenSSH mantiene `AllowTcpForwarding local` (con `GatewayPorts no`) para permitir la conexión remota desde Antigravity App en la PC principal sin `FORWARDING_PROHIBITED`.
-- DNS del tailnet: MagicDNS. Un DNS local con bloqueo de publicidad es futuro, y solo para
-  el tailnet al principio (si el servidor cae, la LAN de la casa no pierde DNS).
+- DNS del tailnet: **MagicDNS** + **AdGuard Home** (`100.112.88.56:53`, ADR-0021) configurado como
+  *Global Nameserver* con **Override local DNS** (verificado con `nslookup` desde Windows:
+  `doubleclick.net` → `0.0.0.0` / `::`, `jarvis.tail698388.ts.net` → `100.112.88.56`).
+  La LAN doméstica mantiene el DNS del router: si `jarvis` se apaga, solo los clientes con
+  Tailscale activo pierden resolución DNS hasta desactivar el override.
 
 ## 6. TLS
 

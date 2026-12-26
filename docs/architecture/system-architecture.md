@@ -1,7 +1,8 @@
 # Arquitectura del sistema
 
-> Estado: **propuesta**. Nada de esto está implementado. Las cifras de RAM/VRAM son
-> estimaciones a validar con mediciones reales (ver [roadmap](../roadmap.md)).
+> Estado (2026-12-25): **desplegado y verificado en `jarvis`** (15 contenedores Docker saludables
+> en los stacks `core`, `ai`, `home`, `notify`, `media` y `dns`; `cameras` sigue siendo futuro).
+> Las cifras de RAM/VRAM reflejan límites ajustados en operación real (ver §5 y [roadmap](../roadmap.md)).
 
 ## 1. Vista de contexto
 
@@ -47,6 +48,7 @@ flowchart TB
       OLL[Ollama<br/>GPU]
       STT[wyoming-faster-whisper<br/>GPU]
       TTS[wyoming-piper<br/>CPU]
+      SX[SearXNG<br/>búsqueda local]
     end
     subgraph home[stack: home]
       HA[Home Assistant<br/>network_mode: host]
@@ -54,8 +56,12 @@ flowchart TB
     subgraph notify[stack: notify]
       NT[ntfy]
     end
-    subgraph media[stack: media - futuro]
+    subgraph media[stack: media]
       JF[Jellyfin]
+      ARR[Radarr / Sonarr / Prowlarr / qBittorrent]
+    end
+    subgraph dns[stack: dns]
+      AG[AdGuard Home<br/>tailscale0:53]
     end
     subgraph cameras[stack: cameras - futuro]
       FR[Frigate]
@@ -66,12 +72,17 @@ flowchart TB
   CADDY -->|/api| API
   CADDY --> HA
   CADDY --> NT
+  CADDY --> JF
+  CADDY --> AG
   API --> PG
   API --> OLL
   API --> STT
   API --> TTS
+  API --> SX
   API --> HA
   API --> NT
+  API --> JF
+  API --> ARR
   API --> DSP
   API -.->|unix socket| AGENT
   HA --> STT
@@ -85,10 +96,11 @@ flowchart TB
 | Stack | Servicios | Motivo de agrupación |
 |---|---|---|
 | `core` | `api`, `postgres`, `docker-socket-proxy` | Ciclo de vida de la aplicación JARVIS |
-| `ai` | `ollama`, `whisper`, `piper` | Comparten GPU; se reinician juntos sin tocar el core |
+| `ai` | `ollama`, `whisper`, `piper`, `searxng` | IA local, voz y búsqueda web privada |
 | `home` | `homeassistant` | Debe seguir funcionando aunque JARVIS falle |
 | `notify` | `ntfy` | Independiente: avisa incluso si `core` está caído |
-| `media` (futuro) | `jellyfin` | Carga pesada de disco/GPU, aislable |
+| `media` | `jellyfin`, `radarr`, `sonarr`, `prowlarr`, `qbittorrent` | Multimedia y automatización *arr (ADR-0018) |
+| `dns` | `adguardhome` | DNS y bloqueo de anuncios solo en `tailscale0` (ADR-0021) |
 | `cameras` (futuro) | `frigate` | Compite por VRAM/CPU; se habilita solo con cámaras compradas |
 
 Implementación, profiles, redes y volúmenes: [`infra/compose/README.md`](../../infra/compose/README.md).
@@ -150,13 +162,21 @@ invariantes y flujo de invocación: [apps/api/README.md › ToolsModule](../../a
 
 | Tool | Nivel | Estado | Ejemplo |
 |---|---|---|---|
-| `system.api_health` | L0 | Implementada | "¿Está bien la API?" |
-| `ai.list_providers`, `ai.my_usage` | L0 | Implementadas | "¿Qué modelos hay?" / "¿Cuánto usé este mes?" |
-| `homelab.status` | L0 | Implementada (host, disco de Docker, base, contenedores, Ollama; GPU y `/srv/*` pendientes del agente) | "¿Cómo está el servidor?" |
-| `storage.usage` | L0 | Planeada | "¿Cuánto espacio queda?" |
-| `home.get_state` | L0 | Planeada (Fase 6) | "¿Está prendida la luz del living?" |
-| `home.call_service` (dominios permitidos) | L1 | Planeada (Fase 6) | "Apagá la luz del living" |
-| `homelab.request_action` (catálogo) | L2 | Planeada (Fase 8) | "Reiniciá Home Assistant" → confirmación |
+| `system.api_health`, `system.current_time` | L0 | Implementada (live) | "¿Está bien la API?" / "¿Qué hora es?" |
+| `ai.list_providers`, `ai.my_usage` | L0 | Implementadas (live) | "¿Qué modelos hay?" / "¿Cuánto usé este mes?" |
+| `homelab.status` | L0 | Implementada (live: host, discos, base, contenedores, Ollama, GPU, hardware/SMART y backups) | "¿Cómo está el servidor?" |
+| `web.search` | L0 | Implementada (live, SearXNG) | "Buscá novedades de…" |
+| `memory.*` / `reminder.*` | L0 / L1 | Implementadas (live, personales) | "Recordame…" / "Anotá que…" |
+| `home.list_entities`, `home.get_state`, `home.calendar_events` | L0 | Implementadas (live; `calendar_events` consulta todos los calendarios por defecto) | "¿Qué tengo en mi calendario esta semana?" |
+| `home.call_service` (dominios permitidos) | L1 | Implementada (live) | "Apagá la luz del living" |
+| `home.calendar_create_event` | L1 (`admin`) | Implementada (live desde `0.7.2`) | "Agendame vacaciones del 16 al 24 de enero" |
+| `home.run_script` | L2 (`admin`) | Implementada (live) | "Ejecutá el script modo cine" → confirmación |
+| `notify.send` | L1 (`admin`) | Implementada (live, `ntfy`) | "Mandame una notificación de prueba" |
+| `media.search`, `media.status` | L0 | Implementadas (live) | "¿Cómo van las descargas?" |
+| `media.play_on_tv` | L1 | Implementada (live) | "Prendé el TV en Jellyfin" |
+| `media.request` (`season` + `episodes` opcional) | L2 (`admin`) | Implementada (live `0.7.3`; polling `0.7.4` en rama) | "Bajá los capítulos 1, 2 y 3 de la T2 de From" |
+| `gaming.status` | L0 (`admin`) | Implementada (live) | "¿Está activo el modo juego?" |
+| `host.restart_service`, `host.backup_run`, `host.backup_check`, `host.apt_list_upgrades`, `gaming.start`, `gaming.stop` | L2 (`admin`) | Implementadas (live vía `jarvis-agent`) | "Reiniciá Home Assistant" → confirmación |
 | formatear, borrar, shell, cambiar firewall | L3 | **No existe** (ni representable) | — |
 
 ### Modelo de datos inicial (PostgreSQL)
@@ -166,7 +186,8 @@ Esquema: [`apps/api/prisma/schema.prisma`](../../apps/api/prisma/schema.prisma).
 
 | Tabla | Estado | Notas |
 |---|---|---|
-| `users`, `sessions` | Creada | Hash argon2id; sesiones revocables; se guarda el SHA-256 del token, nunca el token; `reauthenticated_at` para step-up |
+| `users`, `sessions` | Creada (migración TOTP aplicada en `0.7.0`) | Hash argon2id; campos TOTP cifrados (AES-256-GCM) y códigos de recuperación de un solo uso; sesiones revocables (HMAC-SHA256 del token); `reauthenticated_at` para step-up |
+| `user_profiles`, `memories`, `reminders` | Creada | Perfil personal (zona horaria, locale, bio, rutinas), recuerdos y recordatorios por usuario con `notified_at` |
 | `conversations`, `messages` | Creada | Mensajes con proveedor/modelo usado y tokens. Conversación con `sensitivity` (`standard`/`sensitive`, un solo sentido, impuesto por trigger). Borrar un usuario con conversaciones está restringido (FK `RESTRICT`) |
 | `settings` | Creada | Clave/valor JSON no secreto (proveedores habilitados, modelos por defecto, presupuestos); claves API en `.env`, no en DB |
 | `tool_invocations` | Creada | Tool, argumentos validados, nivel (`L0`–`L2`; **`L3` no existe en el enum**), estado, resultado |
@@ -217,12 +238,12 @@ Migraciones versionadas desde el inicio con Prisma ORM 7
 | Ubuntu + servicios del host | 1,0 GB |
 | PostgreSQL (`shared_buffers` 512 MB) | 0,7–1,0 GB |
 | jarvis-api | 0,3–0,5 GB |
-| Ollama (memoria de host con modelo 100 % en GPU) | 1–2 GB |
-| faster-whisper + Piper | 0,7–1,2 GB |
-| Home Assistant | 0,4–0,8 GB |
-| ntfy, Caddy, proxy | 0,1 GB |
-| **Subtotal MVP + Siguiente** | **~4,2–6,6 GB** |
-| Jellyfin (futuro) | 0,5–1,5 GB |
+| Ollama (memoria de host con modelo 100 % en GPU) | `mem_limit: 6g` (ajustado en producción; evitó OOM de `llama-server` con 4 GB) |
+| faster-whisper + Piper | 0,7–1,2 GB (`whisper` 1,5 GB límite, `piper` 512 MB límite) |
+| Home Assistant | 0,4–0,8 GB (límite 1 GB) |
+| ntfy, AdGuard Home, SearXNG, Caddy, proxy | ~0,4–0,7 GB (`adguardhome` 256 MB, `searxng` 256 MB, `ntfy` 128 MB) |
+| Jellyfin (activo) | `mem_limit: 3g` (ajustado en producción; evitó OOM de `ffmpeg` 4K HDR con 1,5 GB) |
+| *arr + qBittorrent (activos) | ~0,5–0,8 GB reales (límites: radarr/sonarr/qbittorrent 512 MB, prowlarr 256 MB) |
 | Frigate (futuro, 2–4 cámaras) | 1–2 GB |
 
 Cada contenedor tendrá `mem_limit`. Swapfile de 4 GB en M.2 como red de seguridad.
@@ -231,7 +252,7 @@ Cada contenedor tendrá `mem_limit`. Swapfile de 4 GB en M.2 como red de segurid
 
 | Consumidor | Estimado | Política |
 |---|---|---|
-| LLM 7–8B Q4 + contexto 8k | 5–6,5 GB | `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_KEEP_ALIVE` corto |
+| LLM 7–8B (`qwen3:8b` medido en `jarvis`) | ~7,7 GiB VRAM | `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_KEEP_ALIVE` corto |
 | faster-whisper `small`/`medium` int8 | 1–2 GB | Modelo fijo |
 | Frigate detector (futuro) | ~1 GB | Solo si hay cámaras |
 | Jellyfin NVENC (futuro) | ~0,3 GB/stream | Limitar streams simultáneos |

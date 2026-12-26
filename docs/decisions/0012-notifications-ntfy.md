@@ -36,3 +36,12 @@ del mismo puerto `Notifier`, manteniendo `ntfy` como respaldo de infraestructura
 
 ## Consecuencias
 Mensajes sin datos sensibles en el cuerpo; enlace a JARVIS para el detalle.
+
+## Estado de implementación
+- **Verificado en vivo en `jarvis` (2026-12-25):** stack `notify` (`binwiederhier/ntfy:v2.38.4`)
+  en `127.0.0.1:8090`, publicado por Caddy en `https://jarvis.tail698388.ts.net:8444` con
+  `NTFY_AUTH_DEFAULT_ACCESS=deny-all`, usuario admin (`miguel`), usuario de servicio (`jarvis` con
+  ACL `rw` y token) y soporte opcional de `NTFY_UPSTREAM_BASE_URL` para push en iOS. Tool
+  `notify.send`, recordatorios, alertas de salud y resumen matutino operativos.
+- **Pendiente:** tópicos `ntfy` por usuario (hoy el tópico `jarvis` es único y pertenece al admin).
+- El **Estado** de este ADR sigue en *Propuesta*: aceptarlo es decisión del dueño.

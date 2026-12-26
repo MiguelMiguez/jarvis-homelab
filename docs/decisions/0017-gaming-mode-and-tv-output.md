@@ -92,9 +92,10 @@ un LLM local cargado en VRAM y una sesión de gaming 2K/4K sin degradación.
     (`GAMING_CLOUD_FALLBACK=true`, `CLOUD_ENABLED=true`, solo conversaciones `standard`, con presupuesto).
     `gaming.stop` puede volver el TV a `GAMING_TV_RESTORE_SOURCE`. El aviso de salud por ntfy ignora
     esos contenedores detenidos mientras dura la sesión.
-- **Pendiente de verificación en el host:** todo lo que depende del hardware (Gamescope + NVIDIA KMS en
-  el TV, audio HDMI, DualSense, primera ejecución de Steam, PCSX2 dentro de Gamescope, Sunshine/Moonlight)
-  y la corrida real de `gaming.yml`.
+- **Verificado en vivo en `jarvis` (2026-12-25):** Gamescope + Steam Big Picture + PCSX2 Flatpak
+  (BIOS escribible en español y 4 ISOs en `/srv/data/roms/ps2`), DualSense Bluetooth (con
+  desconexión automática al salir de Gaming Mode) y Sunshine/Moonlight emparejados en PC, celular
+  y tablet.
 - **Revisión de seguridad de ADR-0010 (2026-12-23), cambios en Gaming Mode:** la sesión corre como la
   cuenta dedicada **`jarvis-gaming`** (no el admin: contraseña bloqueada, solo `video`/`render`/`audio`,
   sin SSH); DualSense y `/dev/uinput` solo con `uaccess` (se quita el grupo `input`, también al admin);

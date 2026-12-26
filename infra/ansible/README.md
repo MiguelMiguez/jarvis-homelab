@@ -4,8 +4,9 @@ Configuración reproducible del servidor (Ubuntu Server 26.04 LTS) con Ansible, 
 [ADR-0016](../../docs/decisions/0016-ansible-host-config-secrets.md). El control node es
 **WSL2 Ubuntu** en la notebook del owner, conectado al servidor por SSH.
 
-> **Estado:** los playbooks fueron validados solo de forma estática (ver
-> [Validación](#validación)). **Ninguno fue ejecutado todavía contra un host real.**
+> **Estado (2026-12-25):** roles y playbooks aplicados y verificados en **`jarvis`**
+> (incluidos `caddy`, `backup`, `agent`, `gaming`, `notify` y `dns`/AdGuard Home). La copia offsite
+> en `backup` es opt-in (`backup_offsite_enabled: false` por defecto).
 
 ## Contenido
 
@@ -48,20 +49,20 @@ infra/ansible/
 
 | Rol | Qué hace | Qué NO hace |
 |---|---|---|
-| `common` | Paquetes base, zona horaria, `unattended-upgrades` solo seguridad | Reiniciar el host |
+| `common` | Paquetes base, zona horaria, `unattended-upgrades` solo seguridad, GRUB Zen 1 (`processor.max_cstate=1 idle=nomwait rcu_nocbs=0-7`) | Reiniciar el host |
 | `users` | Usuario admin, claves SSH públicas, cuentas de servicio sin login | Guardar contraseñas en texto plano |
-| `ssh` | Drop-in de hardening validado con `sshd -t`, `reload` | Cambiar el puerto; aplicar sin claves verificadas |
-| `firewall` | UFW deny-by-default; SSH desde LAN y `tailscale0`; puertos de apps solo por `tailscale0` | Deshabilitar UFW; abrir TCP a "any" |
+| `ssh` | Drop-in de hardening validado con `sshd -t`, `reload` (`AllowTcpForwarding local`, `GatewayPorts no`) | Cambiar el puerto; aplicar sin claves verificadas |
+| `firewall` | UFW deny-by-default; SSH desde LAN y `tailscale0`; puertos TCP y UDP (`53/udp` AdGuard) solo por `tailscale0` | Deshabilitar UFW; abrir TCP a "any" |
 | `docker` | Docker Engine, Compose, `daemon.json` (rotación de logs, bind por defecto `127.0.0.1`) | Agregar usuarios al grupo `docker` (salvo lista explícita) |
-| `nvidia` | Driver fijado por variable, `nvidia-container-toolkit`, persistencia | Elegir driver solo; reiniciar |
+| `nvidia` | Driver fijado por variable (`nvidia-driver-580-server-open`), `nvidia-container-toolkit`, persistencia | Elegir driver solo; reiniciar |
 | `storage` | Verifica modelo + serie + by-id + UUID + label + centinela; con doble autorización: fstab por UUID, montaje, `chattr +i` | `mkfs`, `parted`, `wipefs`, `dd` (prohibidos, ADR-0004) |
 | `tailscale` | Instala y une al tailnet con auth key del Vault, tag `tag:homelab` | Funnel; `--reset` de un nodo ya logueado |
-| `directories` | `/opt/jarvis`, `/srv/appdata/*`, subdirectorios de datos | Escribir en un disco sin montaje + centinela verificados |
-| `monitoring` | smartmontools/smartd, lm-sensors, nvme-cli, sysstat, límite de journald | Prometheus/Grafana (ADR-0014) |
-| `backup` | `restic` + `pg_dump -Fc` + timers systemd con pre-chequeo de montaje y centinela | Borrar/modificar datos de origen; copiar PGDATA en caliente |
-| `caddy` | Caddy en el host con TLS automático de Tailscale (`ts.net`), proxy `/api/*` + estáticos | Abrir puerto 80; exponer servicios fuera de `tailscale0` |
+| `directories` | `/opt/jarvis`, `/srv/appdata/*` (incluye `ntfy`, `adguard`), subdirectorios de datos | Escribir en un disco sin montaje + centinela verificados |
+| `monitoring` | smartmontools/smartd, lm-sensors, nvme-cli, sysstat, límite de journald, timers de telemetría hardware/SMART JSON | Prometheus/Grafana (ADR-0014) |
+| `backup` | `restic` + `pg_dump -Fc` + timers systemd con pre-chequeo de montaje y centinela; copia offsite opt-in (`backup_offsite_enabled`) | Borrar/modificar datos de origen; copiar PGDATA en caliente |
+| `caddy` | Caddy en el host con TLS automático de Tailscale (`ts.net`), `:443`, `:8443` HA, `:8444` ntfy, `:8445` AdGuard, `:8920` / LAN `:8096` Jellyfin | Abrir puerto 80; exponer servicios fuera de `tailscale0` |
 | `agent` | Usuario `jarvis-agent`, Node 24 fijado con SHA-256, build no-root de `apps/agent`, servicio systemd con socket Unix `0660`, regla polkit (solo `start`/`stop` de 3 unidades exactas) | Acciones fuera del catálogo; shell; reiniciar el contenedor `api` |
-| `gaming` | Gaming Mode bajo demanda (ADR-0017): sesión kiosk de logind en `tty7` (`jarvis-gaming.service`, deshabilitada al boot), Gamescope + Steam (`i386`, libs NVIDIA de 32 bits, KMS), PCSX2 Flatpak, DualSense (bluez, udev), Sunshine opcional con UFW solo `tailscale0`/LAN, helpers root que detienen y restauran los contenedores pesados | Instalar un escritorio o display manager; arrancar al boot; reiniciar el host; abrir puertos a "any" |
+| `gaming` | Gaming Mode bajo demanda (ADR-0017): sesión kiosk de logind en `tty7` (`jarvis-gaming.service`, deshabilitada al boot), Gamescope + Steam (`i386`, libs NVIDIA de 32 bits, KMS), PCSX2 Flatpak, DualSense (bluez, udev, desconexión Bluetooth automática al salir), Sunshine opcional con UFW solo `tailscale0`/LAN, helpers root que detienen y restauran los contenedores pesados | Instalar un escritorio o display manager; arrancar al boot; reiniciar el host; abrir puertos a "any" |
 
 ## 1. Preparar el control node (WSL2 Ubuntu)
 
@@ -165,14 +166,15 @@ make preflight ENV=homelab
   Puertos de aplicaciones solo por `tailscale0`. UDP 41641 desactivado por defecto.
 - Secretos solo en Ansible Vault (gitignored); tareas con secretos usan `no_log: true`.
 - `deploy.yml` rechaza stacks que monten `docker.sock` (salvo `docker-socket-proxy` en `:ro`),
-  publiquen puertos fuera de `127.0.0.1`, usen `privileged`, dispositivos de bloque o `:latest`.
+  publiquen puertos fuera de `127.0.0.1` (salvo la excepción allowlisted de AdGuard Home
+  `tailscale0:53`, ADR-0021), usen `privileged`, dispositivos de bloque o `:latest`.
 
-## Supuestos no verificados
+## Supuestos verificados en Ubuntu 26.04.1 (`jarvis`)
 
-- Disponibilidad de los repos de Docker, Tailscale y NVIDIA para el codename de Ubuntu 26.04.
-  Si `apt` falla, ver [recovery.md](./docs/recovery.md#repositorio-apt-no-disponible).
-- Rama de driver NVIDIA adecuada para RTX 2060 en 26.04 (se elige con `ubuntu-drivers list --gpgpu`).
-- Que Ubuntu 26.04 mantenga `ssh.service` + socket activation como en 24.04.
+- Repositorios APT de Docker, Tailscale y NVIDIA operativos en `jarvis`.
+- Driver NVIDIA fijado y verificado: `nvidia-driver-580-server-open` con módulo precompilado
+  `linux-modules-nvidia-580-server-open-generic` (`580.196.07`, CUDA 13.0).
+- `ssh.service` + hardening aplicado y verificado con `AllowTcpForwarding local`.
 
 ## Validación
 

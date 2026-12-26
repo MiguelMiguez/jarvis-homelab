@@ -32,3 +32,14 @@ Pocos usuarios (owner + familia). Tailscale ya autentica dispositivos, pero no d
 
 ## Consecuencias
 Revisar SSO si el número de servicios con login crece.
+
+## Estado de implementación
+- **Verificado en vivo en `jarvis`:** cuentas locales con `argon2id`, sesiones en cookie
+  `httpOnly`/`Secure`/`SameSite=Strict` revocables (HMAC-SHA256 en DB), RBAC (`admin`/`member`),
+  CSRF por header `X-Jarvis-CSRF: 1`, rate limiting y step-up (`reauthenticate`, 5 min).
+- **TOTP 2FA (backend en producción desde `0.7.0`, UI pendiente):** implementado con `node:crypto`
+  (RFC 6238, secreto cifrado AES-256-GCM en DB) + 8 códigos de recuperación de un solo uso
+  (migración `20261225000000_user_totp` aplicada). Endpoints: `GET/POST /api/v1/auth/totp/*`.
+  Compatible hacia atrás mientras `totpEnabledAt` sea `null`. Pendiente: UI de inscripción en
+  `apps/web`.
+- El **Estado** de este ADR sigue en *Propuesta*: aceptarlo es decisión del dueño.

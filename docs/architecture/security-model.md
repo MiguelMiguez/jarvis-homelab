@@ -1,15 +1,17 @@
 # Modelo de seguridad
 
-> Estado: **propuesta, implementación parcial**. Implementados y verificados con tests en
-> `apps/api` (no desplegados): validación de configuración y entradas, auditoría append-only,
-> `L3` no representable en la base, sesiones argon2id + cookie `httpOnly`/`Secure`/`SameSite=Strict`
-> revocables, RBAC, CSRF por header propio, límites de login y step-up; política de egreso a cloud
-> (contexto sensible solo local, conversación sensible de un solo sentido), cloud apagado por defecto
-> y presupuesto mensual; herramientas por lista permitida estática con validación estricta,
-> lectura/escritura separadas y L2 nunca ejecutado sin aprobación humana (confirmación firmada que
-> ata herramienta + argumentos + vencimiento, step-up ≤ 5 min, un solo uso, vencimiento a 10 min).
-> Pendientes: TOTP (Fase 8) y aviso ntfy de acciones L2.
-> El resto no fue implementado ni verificado todavía.
+> Estado (2026-12-25): **desplegado y verificado en `jarvis`** (`apps/api` hasta `0.7.3`,
+> `jarvis-agent`, Caddy, UFW, Tailscale, `ntfy`, AdGuard Home solo en `tailscale0` según ADR-0021).
+> Implementados y activos en producción: validación de configuración y entradas, auditoría
+> append-only, `L3` no representable en la base, sesiones argon2id + cookie
+> `httpOnly`/`Secure`/`SameSite=Strict` revocables, RBAC, CSRF por header propio, límites de login
+> y step-up; política de egreso a cloud (contexto sensible solo local, conversación sensible de un
+> solo sentido), cloud apagado por defecto y presupuesto mensual; herramientas por lista permitida
+> estática con validación estricta, lectura/escritura separadas y L2 nunca ejecutado sin aprobación
+> humana (confirmación firmada, step-up ≤ 5 min, un solo uso, vencimiento a 10 min); **backend TOTP
+> 2FA + códigos de recuperación** (migración `20261225000000_user_totp` aplicada en `0.7.0`).
+> Pendientes: UI de alta/gestión TOTP en `apps/web`, aviso `ntfy` automático por cada solicitud L2
+> y rol PostgreSQL de aplicación sin superusuario.
 
 ## 1. Activos
 
@@ -101,7 +103,8 @@ Reglas:
   aplicación sin superusuario ni ownership de las tablas.
 - Metadata de auditoría saneada antes de guardar (claves secretas redactadas, tamaño acotado) y
   `X-Request-Id` generado por el servidor para correlacionar logs y eventos.
-- TOTP para `admin`: Fase 8 (requisito para habilitar L2).
+- TOTP para `admin`: backend implementado y migrado en `0.7.0+` (compatible hacia atrás mientras
+  `totpEnabledAt` sea `null`); UI de inscripción en `apps/web` pendiente.
 
 ### LLM
 - System prompt no es un control de seguridad; los controles están en código.

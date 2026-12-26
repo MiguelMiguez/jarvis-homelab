@@ -43,3 +43,14 @@ un servidor DNS (`53/udp` y `53/tcp`) debe escuchar en una interfaz alcanzable p
 - Si se aprueba, actualizar `network-architecture.md` (regla UFW + puerto de panel en Caddy),
   `validate_stack.yml` (whitelist explícita de la interfaz `tailscale0:53`) y la consola de
   Tailscale (Nameservers).
+
+## Estado de implementación
+- **Verificado en vivo en `jarvis` (2026-12-25):** stack `dns` (`adguard/adguardhome:v0.107.73`)
+  con DNS (`53/tcp` y `53/udp`) enlazado **únicamente** a `100.112.88.56` (`tailscale0`, allowlisted
+  en `validate_stack.yml`), asistente inicial en `127.0.0.1:3001` (túnel SSH) y panel web en
+  `127.0.0.1:3002` publicado por Caddy en `https://jarvis.tail698388.ts.net:8445`.
+  `systemd-resolved` no se modificó (sigue en `127.0.0.53/54:53`). Configurado como *Global
+  Nameserver* + *Override local DNS* en Tailscale; verificado con `nslookup` (`doubleclick.net` →
+  `0.0.0.0` / `::`, `jarvis.tail698388.ts.net` → `100.112.88.56`). Procedimiento:
+  [adguard.md](../../infra/ansible/docs/procedures/adguard.md).
+- El **Estado** de este ADR sigue en *Propuesta*: aceptarlo es decisión del dueño.
