@@ -1,7 +1,8 @@
 # Plan de despliegue
 
-> Estado: **propuesta**. Ningún paso fue ejecutado. Cada etapa tiene una verificación
-> explícita: no se avanza si falla.
+> Estado (2026-12-25): **Etapas 1–5 ejecutadas y verificadas en `jarvis`** (stacks `core`, `ai`,
+> `notify`, `home`, `media` y `dns` saludables; `cameras` futuro). De la Etapa 0 siguen pendientes
+> `memtest86+`, estrés térmico y medición de consumo (ver [inventario](./hardware/hardware-inventory.md)).
 
 ## 0. Convenciones del host
 
@@ -58,24 +59,26 @@ Estructura implementada (detalle en [infra/ansible/README.md](../infra/ansible/R
 ```text
 infra/ansible/
 ├── inventories/{development,homelab}/   # hosts.example.yml, group_vars/all/{main.yml,vault.yml}
-├── playbooks/   # preflight, base, remote-access, storage, nvidia, docker, deploy, site
+├── playbooks/   # preflight, base, remote-access, storage, nvidia, docker, caddy, backup, deploy, agent, gaming, site
 └── roles/
-    ├── common       # paquetes, zona horaria, unattended-upgrades (solo seguridad)
+    ├── common       # paquetes, zona horaria, unattended-upgrades, GRUB Zen 1
     ├── users        # usuario admin, claves SSH, cuentas de servicio
     ├── ssh          # hardening con verificaciones anti-bloqueo
-    ├── firewall     # UFW según network-architecture.md
+    ├── firewall     # UFW según network-architecture.md (TCP y UDP por tailscale0)
     ├── tailscale    # instalación, tag, up (auth key en vault)
     ├── storage      # SOLO verificación: modelo, serie, by-id, UUID, label, centinela; fstab con nofail
     ├── directories  # /opt/jarvis, /srv/appdata, subdirectorios solo en discos verificados
     ├── nvidia       # driver fijado + nvidia-container-toolkit
     ├── docker       # Docker Engine + Compose plugin, daemon.json (log rotation)
-    └── monitoring   # smartd, sensores, sysstat, límite de journald
+    ├── monitoring   # smartd, sensores, sysstat, límite de journald, telemetría/SMART JSON
+    ├── caddy        # Caddy en host con HTTPS de Tailscale (:443, :8443, :8444, :8445, :8920, LAN :8096)
+    ├── backup       # restic + pg_dump + timers systemd (+ copia offsite opt-in)
+    ├── agent        # jarvis-agent (catálogo cerrado sobre socket Unix + polkit, ADR-0010)
+    └── gaming       # Gaming Mode bajo demanda: Gamescope, Steam, PCSX2, DualSense, Sunshine (ADR-0017)
 ```
 
-Pendientes para su fase: rol `caddy` (Fase 1) y rol `backup` (restic + timers, Fase 2).
-
 Orden de ejecución: `preflight → base (common, users, ssh, firewall, monitoring) → remote-access (tailscale)
-→ storage (+ directories) → nvidia → docker → deploy`.
+→ storage (+ directories) → nvidia → docker → caddy → backup → deploy` (y opt-in: `agent`, `gaming`).
 
 Reglas del rol `storage`:
 - Usa `ansible.posix.mount` con `src: UUID=...`, `opts: defaults,nofail,x-systemd.device-timeout=10s`,
@@ -114,16 +117,17 @@ Despliegue por stack, en orden, cada uno con
 `sudo docker compose --project-directory /opt/jarvis/compose/<stack> --profile <profile> up -d`
 (detalle en [infra/compose/README.md](../infra/compose/README.md)):
 
-| Orden | Stack | Verificación |
-|---|---|---|
-| 1 | `core` (postgres) | `pg_isready`; no hay puerto expuesto (`ss -tlnp`) |
-| 2 | `ai` (ollama) | Descargar un modelo 7–8B; `nvidia-smi` muestra uso de VRAM; medir tokens/s |
-| 3 | `core` (api) + build web en Caddy | `https://jarvis.<tailnet>.ts.net` carga con certificado válido desde el celular |
-| 4 | `notify` | Notificación de prueba llega al teléfono |
-| 5 | `home` | HA accesible en `:8443` por Tailscale y **no** desde LAN en 8123 |
-| 6 | `ai` (whisper, piper) | Transcripción de un audio de prueba; síntesis de voz |
-| 7 | `media` (futuro) | Transcodificación NVENC visible en `nvidia-smi` |
-| 8 | `cameras` (futuro) | VRAM medida con `ai` activo antes de dejarlo corriendo |
+| Orden | Stack | Estado | Verificación |
+|---|---|---|---|
+| 1 | `core` (postgres) | ✅ Live | `pg_isready`; no hay puerto expuesto (`ss -tlnp`) |
+| 2 | `ai` (ollama) | ✅ Live | `qwen3:8b` cargado en RTX 2060; `OLLAMA_MEM_LIMIT=6g` |
+| 3 | `core` (api) + build web en Caddy | ✅ Live | `https://jarvis.tail698388.ts.net` (`0.7.3` live; `0.7.4` en rama) |
+| 4 | `notify` (ntfy) | ✅ Live | `:8444`, `deny-all`, notificación push verificada en teléfono |
+| 5 | `home` (Home Assistant) | ✅ Live | `:8443` por Tailscale, Google Calendar (4 calendarios) + Samsung TV |
+| 6 | `ai` (whisper, piper, searxng) | ✅ Live | Transcripción GPU, síntesis TTS y búsqueda web privada |
+| 7 | `media` (jellyfin + *arr + qbittorrent) | ✅ Live | NVENC/NVDEC/CUDA tone-mapping (`JELLYFIN_MEM_LIMIT=3g`), Sonarr + qBittorrent |
+| 8 | `dns` (adguardhome) | ✅ Live | DNS `100.112.88.56:53` TCP/UDP, panel `:8445`, bloqueo verificado |
+| 9 | `cameras` (futuro) | ⏳ Pendiente | VRAM medida con `ai` activo antes de dejarlo corriendo |
 
 Cada `compose.yaml` debe incluir: imágenes fijadas, `restart: unless-stopped`, `mem_limit`,
 healthcheck, rotación de logs, `no-new-privileges`, puertos solo en `127.0.0.1`.

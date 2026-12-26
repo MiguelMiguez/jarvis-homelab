@@ -6,11 +6,12 @@ Arquitectura: [system-architecture.md](../../docs/architecture/system-architectu
 Seguridad: [security-model.md](../../docs/architecture/security-model.md) ·
 ORM: [ADR-0023](../../docs/decisions/0023-orm-prisma.md).
 
-> **Estado:** MVP del backend implementado por incrementos (1–9: health, persistencia, auditoría,
-> auth, proveedores de IA, chat SSE, herramientas, aprobaciones, estado del servidor), verificado
-> con tests y con pruebas manuales contra Ollama, PostgreSQL y docker-socket-proxy reales en
-> desarrollo. Trabajo adelantado de la Fase 4 del [roadmap](../../docs/roadmap.md). Imagen Docker
-> lista y probada con el `compose.yaml` del stack `core` en desarrollo. **Nada desplegado en el servidor.**
+> **Estado (2026-12-25):** backend desplegado y verificado en **`jarvis`** hasta **`0.7.3`**
+> (incluye auth + backend TOTP 2FA, chat SSE en segundo plano [ADR-0025](../../docs/decisions/0025-chat-background-generation.md),
+> perfil/memoria/recordatorios, voz Wyoming, SearXNG, Home Assistant + Google Calendar lectura/escritura,
+> `ntfy`, media *arr + Jellyfin + `media.request` con `season`/`episodes`, telemetría de hardware/SMART,
+> `jarvis-agent` y Gaming Mode). En rama `feat/homelab-improvements` queda **`0.7.4`** (`bdb1d8e`,
+> polling de episodios en Sonarr tras crear una serie nueva), pendiente de despliegue.
 
 ## Stack
 
@@ -128,7 +129,7 @@ Plantilla local: [.env.example](./.env.example). En contenedores las define
 | `AI_QUEUE_TIMEOUT_MS` | `60000` | Espera máxima por un lugar libre en el proveedor (luego `busy`) |
 | `CHAT_MAX_ACTIVE_GENERATIONS_PER_USER` | `3` | Respuestas del chat generándose a la vez por usuario (1–10, ADR-0025). Excedido → `429 too_many_generations` |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | En Compose: `http://ollama:11434` |
-| `OLLAMA_DEFAULT_MODEL` | `qwen2.5:7b` | **Supuesto** hasta el benchmark de la Fase 3 |
+| `OLLAMA_DEFAULT_MODEL` | `qwen2.5:7b` | Default en código; en `jarvis` se usa **`qwen3:8b`** ([benchmark Fase 3](../../docs/benchmarks/llm-phase3.md)) |
 | `OLLAMA_MAX_CONCURRENCY` | `1` | Generaciones simultáneas (una GPU) |
 | `OLLAMA_NUM_CTX` | `16384` | Ventana de contexto (tokens, 2048–65536) que se pide a Ollama. Mantenerla ≤ `OLLAMA_CONTEXT_LENGTH` del stack `ai` |
 | `CLOUD_ENABLED` | `false` | Habilita el proveedor cloud compatible con OpenAI |
@@ -142,6 +143,8 @@ Plantilla local: [.env.example](./.env.example). En contenedores las define
 | `DOCKER_PROXY_URL` | — | `docker-socket-proxy` (solo lectura). En Compose: `http://docker-socket-proxy:2375` (perfil `panel`). Sin valor: contenedores "no configurado" |
 | `SYSTEM_DISK_PATHS` | `/` | Rutas absolutas separadas por coma, medidas con `statfs`. `/` = el disco de `/var/lib/docker` |
 | `BACKUP_STATUS_PATH` | `/var/lib/jarvis/backup-status.json` | JSON que escribe el host tras cada backup exitoso (rol Ansible `backup`). Ruta absoluta sin `.`/`..`; solo configuración, nunca desde un pedido. En Compose: montaje `:ro` de `/var/lib/jarvis` |
+| `HARDWARE_STATUS_PATH` | `/var/lib/jarvis/hardware-status.json` | JSON periódico del colector de telemetría de hardware/GPU (rol Ansible `monitoring`) |
+| `SMART_STATUS_PATH` | `/var/lib/jarvis/smart-status.json` | JSON periódico del colector SMART de los 4 discos (rol Ansible `monitoring`) |
 | `SEARXNG_BASE_URL` | — | SearXNG local (ADR-0024). Sin valor: `web.search` responde "no configurado". En Compose: `http://searxng:8080` (opcional, perfil `search` del stack `ai`) |
 | `HA_BASE_URL` / `HA_TOKEN` | — | API REST de Home Assistant y token de larga duración. Hacen falta los dos; sin ellos las herramientas `home.*` fallan con "no configurado". En Compose la URL es fija: `http://host.docker.internal:8123` |
 | `NTFY_BASE_URL` | — | Servidor ntfy. Sin valor: no se envía ninguna notificación. En Compose: `http://ntfy:8080` (fija) |
@@ -155,6 +158,11 @@ Plantilla local: [.env.example](./.env.example). En contenedores las define
 | `GAMING_TV_HDMI_SOURCE` | `HDMI1` | Entrada del TV que `gaming.start` selecciona vía Home Assistant |
 | `GAMING_TV_RESTORE_SOURCE` | — | Entrada del TV que `gaming.stop` vuelve a seleccionar (p. ej. `TV`). Sin valor: el TV queda como está |
 | `GAMING_CLOUD_FALLBACK` | `false` | Con Gaming Mode activo, envía las consultas `standard` que irían al modelo local al proveedor cloud (requiere `CLOUD_ENABLED`). `false`: mensaje de espera, nada sale a cloud |
+| `RADARR_BASE_URL` / `RADARR_API_KEY` | — | Radarr en `http://radarr:7878` por `jarvis-media` (ADR-0018). Sin ambos: películas "no configurado" |
+| `SONARR_BASE_URL` / `SONARR_API_KEY` | — | Sonarr en `http://sonarr:8989` por `jarvis-media` (ADR-0018). Sin ambos: series "no configurado" |
+| `JELLYFIN_BASE_URL` / `JELLYFIN_API_KEY` | — | Jellyfin en `http://jellyfin:8096` por `jarvis-media`. Sin ambos: búsqueda en biblioteca local devuelve `[]` |
+| `SAMSUNG_TV_ENTITY_ID` | `media_player.samsung_tv` | Entidad `media_player.*` de Home Assistant que controla `media.play_on_tv` |
+| `MEDIA_WEBHOOK_SECRET` | — | Secreto compartido (≥ 32 chars sin espacios) para `POST /api/v1/webhooks/media` |
 
 Los módulos leen la configuración solo a través de `AppConfigService` (tipado), nunca de
 `process.env`. Excepción: `prisma.config.ts` (CLI de Prisma) arma la URL con las mismas variables.
@@ -165,18 +173,20 @@ Los módulos leen la configuración solo a través de `AppConfigService` (tipado
 |---|---|---|
 | `AppConfigModule` | ✅ Incremento 1 | Carga y validación de variables de entorno; `AppConfigService` tipado (global) |
 | `SystemModule` | ✅ Incremento 9 | Liveness, readiness y estado del servidor de solo lectura |
-| `IntegrationModule` | 🟡 Parcial | Clientes de solo lectura de Docker; SearXNG, Home Assistant y ntfy (Wave 2, pendiente de despliegue). Agente de host: Fase 8 |
-| `DatabaseModule` | ✅ Incremento 2 | `PrismaService`, esquema y migraciones |
-| `AuditModule` | ✅ Incremento 3 | Auditoría append-only: escritura, consulta y `GET /api/v1/audit` (admin) |
-| `AuthModule` | ✅ Incremento 4 | Sesiones, roles, CSRF, límites de login, step-up, alta del primer admin |
-| `AIProviderModule` | ✅ Incremento 5 | `LlmProvider`, Ollama, cloud abstracto + OpenAI-compatible, router, límites, métricas |
-| `ChatModule` | ✅ Incremento 6 | Conversaciones propias, sensibilidad de un solo sentido, mensajes con respuesta SSE generada en segundo plano, persistida y reanudable (ADR-0025) |
-| `ToolsModule` | ✅ Incremento 7 | Lista permitida estática de herramientas tipadas, validación, niveles de riesgo, registro de resultados |
-| `ApprovalModule` | ✅ Incremento 8 | Aprobación humana de acciones L2: confirmación firmada, step-up, un solo uso, vencimiento |
-| `ProfileModule` | 🟡 En desarrollo | Perfil personal, recuerdos y recordatorios por usuario (`/api/v1/profile*`), contexto personal solo para modelos locales |
-| `VoiceModule` | 🟡 En desarrollo | STT/TTS locales vía Wyoming (`/api/v1/voice/*`). Pendiente de verificar contra whisper/piper reales |
-| `AutomationModule` | 🟡 En desarrollo | Trabajos proactivos por ntfy: recordatorios vencidos, alertas del homelab, resumen matutino |
-| `AgentModule`, `SettingsModule` | ⏳ Posteriores | Ver arquitectura |
+| `IntegrationModule` | ✅ Live | Clientes: Docker RO, SearXNG, Home Assistant, ntfy, Media (*arr + Jellyfin) y `jarvis-agent` |
+| `DatabaseModule` | ✅ Live | `PrismaService`, esquema y migraciones (incluye `20261225000000_user_totp`) |
+| `AuditModule` | ✅ Live | Auditoría append-only: escritura, consulta y `GET /api/v1/audit` (admin) |
+| `AuthModule` | ✅ Live | Sesiones, roles, CSRF, límites de login, step-up, alta del primer admin y backend TOTP 2FA |
+| `AIProviderModule` | ✅ Live | `LlmProvider`, Ollama, cloud abstracto + OpenAI-compatible, router, límites, métricas |
+| `ChatModule` | ✅ Live | Conversaciones propias, sensibilidad de un solo sentido, mensajes con respuesta SSE generada en segundo plano, persistida y reanudable (ADR-0025) |
+| `ToolsModule` | ✅ Live | Lista permitida estática de herramientas tipadas, validación, niveles de riesgo, registro de resultados |
+| `ApprovalModule` | ✅ Live | Aprobación humana de acciones L2: confirmación firmada, step-up, un solo uso, vencimiento |
+| `ProfileModule` | ✅ Live | Perfil personal, recuerdos y recordatorios por usuario (`/api/v1/profile*`), contexto personal solo para modelos locales |
+| `VoiceModule` | ✅ Live | STT/TTS locales vía Wyoming (`/api/v1/voice/*`) |
+| `AutomationModule` | ✅ Live | Trabajos proactivos por ntfy: recordatorios vencidos, alertas del homelab, resumen matutino multi-calendario |
+| `GamingModule` | ✅ Live | Estado de Gaming Mode (`GamingModeStateService`) vía `jarvis-agent` (ADR-0017) |
+| `MediaModule` | ✅ Live | Webhook `POST /api/v1/webhooks/media` de Radarr/Sonarr (solo red interna `jarvis-media`, Caddy devuelve `404`) → aviso `ntfy` |
+| `SettingsModule` | ⏳ Posterior | Configuración persistida en DB (hoy se maneja vía `.env`/Vault) |
 
 ### AppConfigModule (`src/config`)
 
@@ -250,10 +260,14 @@ Además, `@RequireRecentAuth()` (guard por ruta) exige re-autenticación en los 
 
 | Método | Ruta | Acceso | Descripción |
 |---|---|---|---|
-| `POST` | `/api/v1/auth/login` | Público | `{ username, password }` → `200` usuario + cookie de sesión |
+| `POST` | `/api/v1/auth/login` | Público | `{ username, password, totpCode? }` → `200` usuario + cookie de sesión (`totpCode` requerido solo si el usuario tiene TOTP activo) |
 | `POST` | `/api/v1/auth/logout` | Sesión | Revoca la sesión en la base y borra la cookie → `204` |
 | `GET` | `/api/v1/auth/me` | Sesión | Usuario actual |
-| `POST` | `/api/v1/auth/reauthenticate` | Sesión | `{ password }` → `204`; habilita L2 por 5 min |
+| `POST` | `/api/v1/auth/reauthenticate` | Sesión | `{ password, totpCode? }` → `204`; habilita L2 por 5 min |
+| `GET` | `/api/v1/auth/totp/status` | Sesión | Estado de TOTP 2FA del usuario actual |
+| `POST` | `/api/v1/auth/totp/setup` | Sesión | Inicia alta TOTP; devuelve secreto y URI `otpauth://` (una sola vez) |
+| `POST` | `/api/v1/auth/totp/enable` | Sesión | `{ code }` → activa 2FA y devuelve 8 códigos de recuperación de un solo uso (una sola vez) |
+| `POST` | `/api/v1/auth/totp/disable` | Sesión | `{ password, code }` → desactiva TOTP tras confirmar contraseña y código TOTP/recuperación |
 
 | Aspecto | Implementación |
 |---|---|
@@ -428,7 +442,7 @@ que ve el modelo y lo que acepta el validador no pueden divergir).
 | `ai.my_usage` | `{ month? }` → uso de IA del propio usuario (pedidos, tokens, costo) |
 | `homelab.status` | Estado del servidor (mismo contenido que `GET /system/status`) |
 
-**Herramientas personales y de Wave 2** (pendientes de verificar contra servicios reales; `personal` = solo modelos locales):
+**Herramientas personales, integraciones y administración** (`personal` = solo modelos locales):
 
 | Id | Riesgo | Roles | Personal | Qué hace |
 |---|---|---|---|---|
@@ -436,10 +450,18 @@ que ve el modelo y lo que acepta el validador no pueden divergir).
 | `memory.recall` / `memory.remember` / `memory.forget` | L0 / L1 / L1 | admin, member | ✅ | Recuerdos del propio usuario |
 | `reminder.list` / `reminder.create` / `reminder.complete` | L0 / L1 / L1 | admin, member | ✅ | Recordatorios del propio usuario |
 | `web.search` | L0 | admin, member | — | Búsqueda en SearXNG local (máx. 5 resultados, fragmentos recortados) |
-| `home.list_entities` / `home.get_state` / `home.calendar_events` | L0 | admin, member | ✅ | Lectura de Home Assistant |
+| `home.list_entities` / `home.get_state` | L0 | admin, member | ✅ | Lectura de entidades y estados de Home Assistant |
+| `home.calendar_events` | L0 | admin, member | ✅ | Próximos eventos de Google Calendar vía HA (`entityId` opcional; si se omite, consulta todos los `calendar.*` ordenados por fecha) |
 | `home.call_service` | L1 | admin, member | ✅ | Un servicio permitido sobre **una** entidad (ver abajo) |
+| `home.calendar_create_event` | L1 | **admin** | ✅ | Crea eventos (día completo o con horario) vía `calendar.create_event`; si omite `entityId` usa el primer calendario editable (`supported_features`) |
 | `home.run_script` | **L2** | admin | ✅ | Ejecuta un `script.*` de Home Assistant **solo tras aprobación humana**; sin variables |
 | `notify.send` | L1 | **admin** | — | Push al tópico ntfy compartido (del admin) |
+| `media.search` / `media.status` | L0 | admin, member | ✅ | Busca en Jellyfin/Radarr/Sonarr y consulta cola de descargas |
+| `media.play_on_tv` | L1 | admin, member | ✅ | Enciende el TV Samsung vía HA y selecciona fuente/app (por defecto `Jellyfin`) |
+| `media.request` | **L2** | admin | ✅ | Agrega película (Radarr) o serie en Sonarr por temporada (`season`, default 1) o episodios puntuales (`episodes` + `EpisodeSearch`). Polling de episodios en rama (`0.7.4`) |
+| `gaming.status` | L0 | **admin** | ✅ | Consulta `gaming:status` en `jarvis-agent` (`{ active, state }`) |
+| `gaming.start` / `gaming.stop` | **L2** | admin | ✅ | Inicia/detiene Gaming Mode vía `jarvis-agent` |
+| `host.restart_service` / `host.backup_run` / `host.backup_check` / `host.apt_list_upgrades` | **L2** | admin | ✅ | Acciones del catálogo cerrado de `jarvis-agent` (ADR-0010) |
 
 **`home.call_service` (L1)** — validado en el DTO y de nuevo en `HomeAssistantClient.callService`
 (defensa en profundidad), con `forbidden` si el cliente recibe algo fuera de la política:
@@ -527,7 +549,7 @@ Cache de 5 s.
 | `database` | Readiness | |
 | `containers` | `docker-socket-proxy` vía `IntegrationModule` | Solo `GET /containers/json`; se exponen nombre, imagen, estado, salud y labels de Compose (sin env, mounts ni comandos) |
 | `ollama` | `GET /api/ps` | Modelos cargados y VRAM que usan |
-| `gpu` | — | No disponible: `nvidia-smi` no es accesible desde el contenedor de la API (agente de host, Fase 8) |
+| `gpu` / `hardware` / `smart` | `HARDWARE_STATUS_PATH` y `SMART_STATUS_PATH` | Telemetría en vivo escrita por los timers del host (rol Ansible `monitoring`: GPU RTX 2060, temperaturas, CPU/RAM/discos y SMART de los 4 discos) |
 | `backups` | `BACKUP_STATUS_PATH` | Igual que `GET /system/backups` |
 
 Contrato OpenAPI: cada sección es una clase concreta (`HostSectionDto`, `DisksSectionDto`,
@@ -608,7 +630,7 @@ solo lectura + notificaciones (nunca ejecutan acciones L2/L3). Desactivables con
 |---|---|---|
 | Recordatorios vencidos | 1 min | Recordatorios `pending` con `due_at <= ahora` y `notified_at IS NULL` (lotes de 20, más antiguos primero). Tras un envío exitoso guarda `notified_at` (con guarda `notified_at IS NULL` y mismo `due_at`): cada recordatorio se notifica una vez, también tras reiniciar, y los viejos ya notificados no bloquean a los nuevos |
 | Salud del homelab | 15 min | Advertencias de `GET /system/status`; avisa solo las nuevas (deduplicación en memoria: tras reiniciar se reenvían las activas) |
-| Resumen matutino | 15 min (envía una vez por día) | A la hora `MORNING_BRIEFING_HOUR` en la zona del perfil del **primer admin** (por fecha de alta; sin perfil → `America/Argentina/Buenos_Aires`): recordatorios pendientes de admins, eventos de las **próximas 24 h** del primer calendario de Home Assistant y alertas del servidor. La marca "ya enviado hoy" es en memoria |
+| Resumen matutino | 15 min (envía una vez por día) | A la hora `MORNING_BRIEFING_HOUR` en la zona del perfil del **primer admin** (por fecha de alta; sin perfil → `America/Argentina/Buenos_Aires`): recordatorios pendientes de admins, eventos de las **próximas 24 h** de **todos** los calendarios `calendar.*` de Home Assistant (etiquetados con el nombre del calendario cuando hay más de uno) y alertas del servidor. La marca "ya enviado hoy" es en memoria |
 
 **Limitación (multiusuario):** ntfy usa un **único tópico** (`NTFY_TOPIC`) que pertenece al admin.
 Por eso solo se notifican recordatorios de usuarios `admin` no deshabilitados, el resumen

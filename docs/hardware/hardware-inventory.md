@@ -11,7 +11,7 @@
 | RAM               | 16 GB DDR4 (2×8 GB)                 | 2×8 GB Mancer 3200 MHz CL19 (velocidad estable conjunta a verificar con memtest)                                           | Declarado  |
 | GPU               | NVIDIA RTX 2060 12 GB               | Turing (TU106), 2 fans, CUDA compute 7.5, NVENC/NVDEC, ~185 W                                                              | Declarado  |
 | Motherboard       | ASRock B450M-HDV R4.0               | Micro-ATX, 2 slots DDR4, 1× PCIe x16, 1× PCIe x1, 4× SATA3, 1× Ultra M.2 (PCIe Gen3 x4 / SATA), LAN Realtek RTL8111H 1 GbE | Comprado   |
-| M.2               | WD Green 240 GB **M.2 SATA** (`WDC WDS240G2G0B-00EPW0`) | Serie `19193A800725`, `ata-WDC_WDS240G2G0B-00EPW0_19193A800725` (223,6 GB útiles). SMART pendiente                        | Verificado |
+| M.2               | WD Green 240 GB **M.2 SATA** (`WDC WDS240G2G0B-00EPW0`) | Serie `19193A800725`, `ata-WDC_WDS240G2G0B-00EPW0_19193A800725` (223,6 GB útiles). SMART básico `PASSED` (verificado vía `jarvis-smart-status.timer`; `smartctl -a` detallado pendiente) | Verificado |
 | SSD SATA          | GIGABYTE 120 GB (`GP-GSTFS31120GNTD`, 2.5")             | Serie `SN200908969752`, `ata-GIGABYTE_GP-GSTFS31120GNTD_SN200908969752`, UUID `2aa3de40-3e4e-4c22-826c-143eb92109ee`      | Verificado |
 | HDD 1 TB          | Seagate 1 TB (`ST1000LM048-2E7172`, 2.5")               | Serie `ZDEDMHS5`, `ata-ST1000LM048-2E7172_ZDEDMHS5`, UUID `415bfd72-1b1a-4acd-b8c4-5b5aee7ca678`                          | Verificado |
 | HDD 500 GB        | Seagate 500 GB (`ST500LT012-1DG142`, 2.5")              | Serie `W3PLBC34`, `ata-ST500LT012-1DG142_W3PLBC34`, UUID `710b2476-54fb-409f-8472-df01f6584061`                           | Verificado |
@@ -69,7 +69,7 @@ Thermaltake Versa H16) y se formatean limpios de forma **manual** en la Etapa 2 
 | Ajuste                    | Valor                                             | Motivo                                                                                                    |
 | ------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | Actualización de BIOS     | Última estable que soporte Ryzen 1000             | Corrección de bugs. Verificar en la lista de CPUs soportadas que la versión mantenga soporte Summit Ridge |
-| Power Supply Idle Control | _Typical Current Idle_                            | Mitiga cuelgues en reposo conocidos de Zen 1 en Linux                                                     |
+| Global C-state Control    | _Disabled_ (**aplicado** en ASRock B450M-HDV R4.0) | Mitiga cuelgues en reposo de Zen 1 en Linux (`cpuidle` queda desactivado por completo). Nota: esta placa no expone _Power Supply Idle Control_; se combina con GRUB `processor.max_cstate=1 idle=nomwait rcu_nocbs=0-7` |
 | Restore on AC Power Loss  | _Power On_                                        | Vuelve solo tras un corte de luz                                                                          |
 | SVM (virtualización)      | Deshabilitado                                     | No se usa                                                                                                 |
 | Modo SATA                 | AHCI                                              | —                                                                                                         |
@@ -78,7 +78,7 @@ Thermaltake Versa H16) y se formatean limpios de forma **manual** en la Etapa 2 
 
 ## 5. Verificaciones pendientes (Fase 0)
 
-- [ ] `smartctl -a` de los cuatro discos; registrar número de serie, horas y sectores reasignados *(salud SMART básica `PASSED` verificada vía `preflight.yml` en los 3 discos SATA; pendiente `smartctl -a` detallado y el M.2 SATA)*.
+- [ ] `smartctl -a` detallado de los cuatro discos; registrar horas y sectores reasignados *(salud SMART básica `PASSED` y temperaturas ya verificadas en los 4 discos, incluido el M.2 SATA, vía `jarvis-smart-status.timer`)*.
 - [ ] memtest86+ al menos un ciclo completo con los 2×8 GB instalados *(prioritario: se observó un `Segmentation fault` de `gcc-15` durante `make -j8` compilando `nvidia-dkms-580-server-open`)*.
 - [ ] Prueba de estrés de CPU y GPU con temperaturas registradas dentro del Thermaltake Versa H16.
 - [ ] Fecha de fabricación del 1500X: verificar estabilidad bajo compilación paralela prolongada (bug de segfaults en lotes muy tempranos de Zen 1; ver nota de `memtest86+` arriba).

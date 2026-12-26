@@ -50,5 +50,6 @@ Un ADR aceptado no se edita en su sustancia: si cambia la decisión se crea uno 
 
 ## Decisiones pendientes
 
-- Modelos LLM concretos — Fase 3, con benchmark medido.
-- Destino de backup offsite — Fase 11.
+- Destino de backup offsite — Fase 11 (rol `backup` ya soporta copia offsite opt-in).
+- Aceptación formal de los ADR en estado *Propuesta* ya desplegados y verificados en `jarvis`.
+- *(Resuelto: modelos LLM Fase 3 — `qwen3:8b` en producción, ver [llm-phase3.md](../benchmarks/llm-phase3.md)).*

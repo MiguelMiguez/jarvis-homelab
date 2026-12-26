@@ -3,30 +3,35 @@
 Servidor doméstico autoadministrado con IA local, automatizaciones, servicios de red,
 almacenamiento y domótica, operado a través de un asistente llamado **JARVIS**.
 
-> **Estado del proyecto: diseño + infraestructura como código, sin desplegar.**
-> Existen la configuración de Ansible del host (`infra/ansible`, validada solo de forma
-> estática) y los stacks Docker Compose (`infra/compose`, validados de forma estática y con
-> pruebas de arranque en un entorno de desarrollo; ver [VALIDATION.md](./infra/compose/VALIDATION.md)).
-> Todavía no hay código de aplicación funcional: `apps/api` está en desarrollo por incrementos
-> ([README](./apps/api/README.md)). Nada fue instalado en el servidor aún
-> (Fase 0 del [roadmap](./docs/roadmap.md) sin iniciar).
+> **Estado del proyecto (2026-12-25): Fases 1–9 + AdGuard Home (Fase 11) operativas en `jarvis`.**
+> 15 contenedores Docker saludables (`core`, `ai`, `home`, `notify`, `media`, `dns`) + servicios
+> de host (Caddy, Tailscale, `jarvis-agent`, `jarvis-gaming.service`, backups `restic` y telemetría
+> de hardware/SMART). `apps/api` está verificado en vivo hasta **`0.7.3`** (`0.7.4` con polling de
+> episodios en Sonarr commiteado en `feat/homelab-improvements`, pendiente de despliegue).
+> Siguen pendientes: **`memtest86+`** y estrés térmico (Fase 0), UI de TOTP en `apps/web`,
+> activación de backup offsite `restic`, Frigate/Mosquitto (Fase 10), UPS/NUT, RAG (`pgvector`) y
+> wake word / satélites de voz (Fase 11).
 
 ## Qué es
 
 Un único servidor físico (Ryzen 5 1500X, 16 GB RAM, RTX 2060 12 GB) con Ubuntu Server
 26.04 LTS que ejecuta:
 
-| Área | Solución prevista | Fase |
+| Área | Solución | Estado |
 |---|---|---|
-| IA local | Ollama (GPU) | Actual (MVP) |
-| Proveedores cloud | Adaptadores en el backend (opcionales) | Actual (MVP+) |
-| Asistente JARVIS | React + Vite (web) / NestJS (API) / PostgreSQL | Actual (MVP) |
-| Voz | Wyoming: faster-whisper (STT) + Piper (TTS), push-to-talk | Siguiente |
-| Domótica | Home Assistant (contenedor) | Siguiente |
-| Notificaciones | ntfy autoalojado | Siguiente |
-| Administración del homelab | Panel de estado + catálogo de acciones permitidas | Siguiente |
-| Multimedia | Jellyfin + Samba | Futuro |
-| Cámaras | Integración HA → Frigate (cuando haya cámaras) | Futuro |
+| IA local | Ollama (GPU, `qwen3:8b`) | ✅ Operativo en `jarvis` |
+| Búsqueda web privada | SearXNG local (`web.search`, ADR-0024) | ✅ Operativo en `jarvis` |
+| Proveedores cloud | Adaptadores en el backend (apagados por defecto) | ✅ Implementado (opt-in) |
+| Asistente JARVIS | React + Vite (`apps/web`) / NestJS (`apps/api`) / PostgreSQL | ✅ Operativo (`0.7.3` live; `0.7.4` en rama) |
+| Voz | Wyoming: faster-whisper (GPU) + Piper (TTS), push-to-talk | ✅ Operativo en `jarvis` |
+| Domótica y calendario | Home Assistant + TV Samsung + Google Calendar (`home.calendar_*`) | ✅ Operativo en `jarvis` |
+| Notificaciones | ntfy autoalojado (`:8444`, `deny-all`) | ✅ Operativo en `jarvis` |
+| Administración del homelab | Panel de estado + telemetría/SMART + `jarvis-agent` (L2) | ✅ Operativo en `jarvis` (UI TOTP pendiente) |
+| Multimedia | Jellyfin (NVENC/NVDEC/CUDA) + Radarr/Sonarr/Prowlarr/qBittorrent | ✅ Operativo en `jarvis` (`0.7.4` polling pendiente) |
+| Gaming Mode | Gamescope + Steam + PCSX2 + DualSense + Sunshine/Moonlight | ✅ Operativo en `jarvis` |
+| DNS / bloqueo de anuncios | AdGuard Home solo en Tailscale (`100.112.88.56:53`, `:8445`) | ✅ Operativo en `jarvis` |
+| Cámaras / MQTT | Frigate + Mosquitto (ADR-0015, ADR-0019) | ⏳ Pendiente (Fase 10) |
+| Offsite / UPS / RAG | `restic` offsite (opt-in en rama), NUT, `pgvector`, wake word | ⏳ Pendiente (Fase 11) |
 
 Acceso **solo por LAN y Tailscale**. Ningún puerto se abre en el router del ISP.
 
@@ -47,7 +52,7 @@ Acceso **solo por LAN y Tailscale**. Ningún puerto se abre en el router del ISP
 | [docs/roadmap.md](./docs/roadmap.md) | Fases, entregables y criterios de salida |
 | [docs/decisions/](./docs/decisions/README.md) | Registros de decisiones de arquitectura (ADR) |
 
-## Estructura prevista del repositorio
+## Estructura del repositorio
 
 ```text
 jarvis-homelab/
@@ -63,11 +68,10 @@ jarvis-homelab/
 └── docs/
 ```
 
-Existen `docs/`, `infra/ansible/` ([README](./infra/ansible/README.md); validado solo de
-forma estática, no aplicado aún a un host) e `infra/compose/` ([README](./infra/compose/README.md);
-stacks `ai`, `cameras`, `core`, `home`, `media` y `notify`, validados en desarrollo) y `apps/api/`
-([README](./apps/api/README.md); backend NestJS en desarrollo por incrementos). `apps/web`,
-`apps/agent` y `packages/` se crean en las fases indicadas en el [roadmap](./docs/roadmap.md).
+Existen y están desplegados en `jarvis`: `docs/`, `infra/ansible/` ([README](./infra/ansible/README.md)),
+`infra/compose/` ([README](./infra/compose/README.md); stacks activos `core`, `ai`, `home`, `notify`,
+`media` y `dns`; `cameras` pendiente para Fase 10), `apps/api/` ([README](./apps/api/README.md)),
+`apps/web/`, `apps/agent/` y `packages/shared/`. Ver el detalle por fase en el [roadmap](./docs/roadmap.md).
 
 ## Principios
 

@@ -37,3 +37,12 @@ de 500 GB en el mismo equipo.
 
 ## Consecuencias
 JARVIS muestra estado y antigüedad del último backup y alerta si supera 36 h.
+
+## Estado de implementación
+- **Local (verificado en vivo en `jarvis`):** `restic`, `pg_dump -Fc`, timers systemd
+  (`jarvis-pgdump`, `jarvis-backup`, `jarvis-backup-check`) y restauración probados. El estado se
+  publica en `/var/lib/jarvis/backup-status.json`.
+- **Offsite (implementado opt-in en rama, sin activar):** el rol Ansible `backup` incluye soporte
+  para un segundo repositorio cifrado (`backup_offsite_enabled: false` por defecto) pendiente de
+  elegir destino cloud (S3/B2/R2/SFTP).
+- El **Estado** de este ADR sigue en *Propuesta*: aceptarlo es decisión del dueño.
