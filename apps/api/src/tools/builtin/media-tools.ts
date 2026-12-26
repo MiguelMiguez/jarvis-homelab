@@ -146,7 +146,7 @@ export class MediaRequestTool implements ToolDefinition<MediaRequestArgs> {
     additionalProperties: false,
   };
   readonly argsType = MediaRequestArgs;
-  readonly timeoutMs = 15_000;
+  readonly timeoutMs = 25_000;
 
   constructor(private readonly media: MediaClient) {}
 

@@ -96,6 +96,26 @@ interface ArrService {
 export const MEDIA_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 const OVERVIEW_MAX_LENGTH = 220;
+const EPISODE_POLL_MAX_ATTEMPTS = 20;
+const EPISODE_POLL_DELAY_MS = 500;
+const EPISODE_POLL_ABORT_MESSAGE = 'Tiempo de espera agotado al esperar episodios de Sonarr.';
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(new ToolError('execution_failed', EPISODE_POLL_ABORT_MESSAGE));
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new ToolError('execution_failed', EPISODE_POLL_ABORT_MESSAGE));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 /**
  * Overviews are third-party text (TMDB/TVDB) that reaches the model: control characters are
@@ -146,6 +166,7 @@ export class MediaClient {
   constructor(
     private readonly config: AppConfigService,
     private readonly fetchFn: typeof fetch = fetch,
+    private readonly sleepFn: (ms: number, signal: AbortSignal) => Promise<void> = abortableSleep,
   ) {}
 
   async searchLibrary(query: string, signal: AbortSignal): Promise<JellyfinItem[]> {
@@ -311,6 +332,7 @@ export class MediaClient {
         targetSeason,
         signal,
         requestedEpisodes,
+        false,
       );
       return { added: false, title: series.title, tvdbId: series.tvdbId, season: targetSeason, ...epResult };
     }
@@ -348,9 +370,33 @@ export class MediaClient {
         targetSeason,
         signal,
         requestedEpisodes,
+        true,
       );
     }
     return { added: true, title: series.title, tvdbId: series.tvdbId, season: targetSeason, ...epResult };
+  }
+
+  private async fetchSeasonEpisodes(
+    sonarr: ArrService,
+    seriesId: number,
+    season: number,
+    waitForPopulation: boolean,
+    signal: AbortSignal,
+  ): Promise<RawSonarrEpisode[]> {
+    const maxAttempts = waitForPopulation ? EPISODE_POLL_MAX_ATTEMPTS : 1;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const episodes = await this.arrJson<RawSonarrEpisode[]>(
+        sonarr,
+        `/api/v3/episode?seriesId=${seriesId}&seasonNumber=${season}`,
+        { method: 'GET' },
+        signal,
+      );
+      if (episodes.length > 0 || attempt === maxAttempts) {
+        return episodes;
+      }
+      await this.sleepFn(EPISODE_POLL_DELAY_MS, signal);
+    }
+    return [];
   }
 
   private async monitorAndSearchSeason(
@@ -359,13 +405,9 @@ export class MediaClient {
     season: number,
     signal: AbortSignal,
     requestedEpisodes?: number[],
+    waitForPopulation = false,
   ): Promise<{ episodes?: number[]; missingEpisodes?: number[] }> {
-    const episodes = await this.arrJson<RawSonarrEpisode[]>(
-      sonarr,
-      `/api/v3/episode?seriesId=${seriesId}&seasonNumber=${season}`,
-      { method: 'GET' },
-      signal,
-    );
+    const episodes = await this.fetchSeasonEpisodes(sonarr, seriesId, season, waitForPopulation, signal);
 
     if (!requestedEpisodes) {
       const episodeIds = episodes.map((e) => e.id).filter((id) => Number.isInteger(id) && id > 0);
