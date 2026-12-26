@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { ServiceUnavailableException } from '@nestjs/common';
 import type { Response } from 'express';
 import { vi } from 'vitest';
 import { buildWav } from './wav-utils.js';
@@ -34,7 +35,7 @@ describe('VoiceSatelliteService', () => {
           username: 'miguel',
           displayName: 'Miguel',
           role: 'admin',
-          isActive: true,
+          disabledAt: null,
         })),
       },
       conversation: {
@@ -105,7 +106,7 @@ describe('VoiceSatelliteService', () => {
           username: 'miguel',
           displayName: 'Miguel',
           role: 'admin',
-          isActive: true,
+          disabledAt: null,
         })),
       },
       conversation: {
@@ -161,6 +162,36 @@ describe('VoiceSatelliteService', () => {
     );
   });
 
+  it('rejects with ServiceUnavailableException when the configured user is disabled', async () => {
+    const config = { voice: { satellite: { secret: 's'.repeat(32), username: 'miguel' } } };
+    const prisma = {
+      user: {
+        findUnique: vi.fn(async () => ({
+          id: 'u-1',
+          username: 'miguel',
+          displayName: 'Miguel',
+          role: 'admin',
+          disabledAt: new Date('2026-12-01T00:00:00Z'),
+        })),
+      },
+      conversation: { findFirst: vi.fn() },
+    };
+    const service = new VoiceSatelliteService(
+      config as never,
+      prisma as never,
+      { transcribe: vi.fn(), synthesize: vi.fn() } as never,
+      { startReply: vi.fn(), cancelGeneration: vi.fn() } as never,
+      { record: vi.fn() } as never,
+    );
+
+    const wavBase64 = buildWav(Buffer.alloc(64), 16000, 2, 1).toString('base64');
+    const { res } = makeMockResponse();
+    await expect(service.handleTurn({ audioBase64: wavBase64 }, res)).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(prisma.conversation.findFirst).not.toHaveBeenCalled();
+  });
+
   it('short-circuits with done when STT returns an empty transcript', async () => {
     const config = { voice: { satellite: { secret: 's'.repeat(32), username: 'miguel' } } };
     const prisma = {
@@ -170,7 +201,7 @@ describe('VoiceSatelliteService', () => {
           username: 'miguel',
           displayName: 'Miguel',
           role: 'admin',
-          isActive: true,
+          disabledAt: null,
         })),
       },
       conversation: {

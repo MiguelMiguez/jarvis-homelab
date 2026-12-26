@@ -42,9 +42,9 @@ export class VoiceSatelliteService {
 
     const userRecord = await this.prisma.user.findUnique({
       where: { username: satellite.username },
-      select: { id: true, username: true, displayName: true, role: true, isActive: true },
+      select: { id: true, username: true, displayName: true, role: true, disabledAt: true },
     });
-    if (!userRecord || !userRecord.isActive) {
+    if (!userRecord || userRecord.disabledAt !== null) {
       throw new ServiceUnavailableException('Configured voice satellite user is missing or disabled');
     }
 
