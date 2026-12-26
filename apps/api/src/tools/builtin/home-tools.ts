@@ -7,11 +7,14 @@ import {
   IsString,
   Matches,
   Max,
+  MaxLength,
   Min,
+  MinLength,
   ValidateBy,
   type ValidationArguments,
 } from 'class-validator';
 import {
+  HA_CALENDAR_ENTITY_PATTERN,
   HA_DATA_KEY_PATTERN,
   HA_DATA_MAX_KEYS,
   HA_SCRIPT_ENTITY_PATTERN,
@@ -324,10 +327,107 @@ export class HomeCalendarEventsTool implements ToolDefinition<HomeCalendarEvents
   }
 }
 
+const CALENDAR_DATE_OR_DATETIME_PATTERN =
+  /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})?)?$/;
+
+export class HomeCalendarCreateEventArgs {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  summary!: string;
+
+  @IsString()
+  @Matches(CALENDAR_DATE_OR_DATETIME_PATTERN)
+  start!: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(CALENDAR_DATE_OR_DATETIME_PATTERN)
+  end?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(HA_CALENDAR_ENTITY_PATTERN)
+  entityId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  description?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  location?: string;
+}
+
+/** L1 admin-only: create an event in Google Calendar via Home Assistant's `calendar.create_event` service. */
+@Injectable()
+export class HomeCalendarCreateEventTool implements ToolDefinition<HomeCalendarCreateEventArgs> {
+  readonly id = 'home.calendar_create_event';
+  readonly description =
+    'Crea un evento en un calendario de Home Assistant (Google Calendar). Si se omite entityId, usa automáticamente el calendario editable principal. ' +
+    'Para eventos de día completo (YYYY-MM-DD), end es exclusivo (ej. del 16 al 24 inclusive → start="2027-01-16", end="2027-01-25"); ' +
+    'para eventos con horario (YYYY-MM-DDTHH:MM:SS), si se omite end dura 1 hora.';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  /** Admin-only: Google Calendar in Home Assistant belongs to the admin account. */
+  readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      summary: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'Título del evento.',
+      },
+      start: {
+        type: 'string',
+        pattern: CALENDAR_DATE_OR_DATETIME_PATTERN.source,
+        description: 'Inicio: YYYY-MM-DD para día completo o YYYY-MM-DDTHH:MM:SS para evento con horario.',
+      },
+      end: {
+        type: 'string',
+        pattern: CALENDAR_DATE_OR_DATETIME_PATTERN.source,
+        description:
+          'Fin opcional en el mismo formato que start. En día completo es exclusivo; en horario, por defecto +1 hora.',
+      },
+      entityId: {
+        type: 'string',
+        pattern: HA_CALENDAR_ENTITY_PATTERN.source,
+        description:
+          'Entidad calendar.* opcional. Si se omite, se usa el primer calendario editable disponible.',
+      },
+      description: {
+        type: 'string',
+        maxLength: 500,
+        description: 'Descripción o notas opcionales del evento.',
+      },
+      location: {
+        type: 'string',
+        maxLength: 200,
+        description: 'Ubicación opcional del evento.',
+      },
+    },
+    required: ['summary', 'start'],
+    additionalProperties: false,
+  };
+  readonly argsType = HomeCalendarCreateEventArgs;
+
+  constructor(private readonly ha: HomeAssistantClient) {}
+
+  execute(args: HomeCalendarCreateEventArgs, context: ToolContext) {
+    return this.ha.createCalendarEvent(args, context.signal);
+  }
+}
+
 export const HOME_TOOLS = [
   HomeListEntitiesTool,
   HomeGetStateTool,
   HomeCallServiceTool,
   HomeCalendarEventsTool,
+  HomeCalendarCreateEventTool,
   HomeRunScriptTool,
 ];

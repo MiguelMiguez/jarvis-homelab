@@ -62,6 +62,12 @@ Se buscan dos capacidades automatizadas clave:
   conectividad `api` ↔ *arr por `jarvis-media`, webhook real desde Radarr/Sonarr y encendido del TV.
 - El **Estado** de este ADR sigue en *Propuesta*: aceptarlo es decisión del dueño tras la verificación.
 - La parte de Google Calendar (sección 1) no forma parte de Wave 3.
+- **Google Calendar (lectura y escritura, 2026-12-25):** implementada sobre las entidades
+  `calendar.*` de Home Assistant (integración oficial OAuth) mediante las tools personales
+  `home.calendar_events` (L0, agrega todos los calendarios cuando se omite `entityId`) y
+  `home.calendar_create_event` (L1, solo `admin`, llama a `calendar.create_event` eligiendo el
+  primer calendario editable si se omite `entityId`), sin agregar `calendar` al allowlist genérico
+  `HA_SERVICE_ALLOWLIST`. El resumen matutino agrega todos los calendarios `calendar.*`.
 - **Endurecimiento de seguridad (2026-12-23):** `media.request` se elevó de L1 a **L2, solo `admin`**
   (aprobación humana + re-autenticación, como `home.run_script`), porque dispara descargas en el host.
   El webhook se autentica con un guard antes de validar el cuerpo (secreto de ≥ 32 caracteres
