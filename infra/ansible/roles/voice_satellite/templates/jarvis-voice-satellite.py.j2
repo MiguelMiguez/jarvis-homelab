@@ -217,6 +217,23 @@ def normalize_spanish(text: str) -> str:
     return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
 
 
+def edit_distance(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, start=1):
+        curr = [i]
+        for j, cb in enumerate(b, start=1):
+            cost = 0 if ca == cb else 1
+            curr.append(min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost))
+        prev = curr
+    return prev[-1]
+
+
 def parse_wake_transcript(text: str) -> tuple[bool, str]:
     if not WAKE_ALIASES:
         return False, ""
@@ -226,10 +243,17 @@ def parse_wake_transcript(text: str) -> tuple[bool, str]:
     aliases_pattern = "|".join(re.escape(alias) for alias in WAKE_ALIASES)
     pattern = re.compile(rf"(?<![a-z0-9])(?:(?:hey|che|ok|oye|hola|ey)[\s,!.:;-]+)?(?:{aliases_pattern})(?![a-z0-9])")
     match = pattern.search(normalized)
-    if not match:
-        return False, ""
-    remainder = re.sub(r"^[\s,!.:;?¿¡-]+|[\s,!.:;?¿¡-]+$", "", normalized[match.end():]).strip()
-    return True, remainder
+    if match:
+        remainder = re.sub(r"^[\s,!.:;?¿¡-]+|[\s,!.:;?¿¡-]+$", "", normalized[match.end():]).strip()
+        return True, remainder
+
+    fuzzy_targets = ("jarvis", "charvis", "yarvis")
+    for token_match in re.finditer(r"[a-z0-9]+", normalized):
+        token = token_match.group(0)
+        if 5 <= len(token) <= 8 and any(edit_distance(token, target) <= 1 for target in fuzzy_targets):
+            remainder = re.sub(r"^[\s,!.:;?¿¡-]+|[\s,!.:;?¿¡-]+$", "", normalized[token_match.end():]).strip()
+            return True, remainder
+    return False, ""
 
 
 def transcribe_whisper(pcm: bytes) -> str:
@@ -270,6 +294,7 @@ def wait_for_whisper_wakeword(rec_stdout: object) -> tuple[bool, bytes | None]:
     silence_chunks = 0
     max_silence_chunks = max(1, SILENCE_MS // FRAME_MS)
     max_end = 0.0
+    peak_rms = 0.0
     rms_samples: list[float] = []
     logged_stream = False
 
@@ -291,6 +316,7 @@ def wait_for_whisper_wakeword(rec_stdout: object) -> tuple[bool, bytes | None]:
                 preroll.pop(0)
             if rms >= VAD_RMS_THRESHOLD:
                 started = True
+                peak_rms = rms
                 recorded.clear()
                 for p in preroll:
                     recorded.extend(p)
@@ -298,20 +324,31 @@ def wait_for_whisper_wakeword(rec_stdout: object) -> tuple[bool, bytes | None]:
                 max_end = now + MAX_UTTERANCE_SECONDS
         else:
             recorded.extend(chunk)
+            if rms > peak_rms:
+                peak_rms = rms
             if rms >= VAD_RMS_THRESHOLD:
                 silence_chunks = 0
             else:
                 silence_chunks += 1
             if silence_chunks >= max_silence_chunks or now >= max_end:
                 pcm_bytes = bytes(recorded)
+                seg_peak = peak_rms
                 started = False
+                peak_rms = 0.0
                 recorded.clear()
                 preroll.clear()
                 if len(pcm_bytes) < CHUNK_BYTES * 5:
                     continue
-                text = transcribe_whisper(pcm_bytes)
+                try:
+                    text = transcribe_whisper(pcm_bytes)
+                except OSError as err:
+                    log(f"whisper wake check error: {err}")
+                    time.sleep(1)
+                    continue
                 matched, remainder = parse_wake_transcript(text)
                 if not matched:
+                    dur_s = len(pcm_bytes) / (SAMPLE_RATE * SAMPLE_WIDTH)
+                    log(f"vad checked ({dur_s:.1f}s, peak_rms={seg_peak:.0f}): no wake match")
                     continue
                 log("wake word detected (whisper)")
                 if len(remainder) >= 3:
