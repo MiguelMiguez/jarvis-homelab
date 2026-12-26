@@ -42,4 +42,12 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+    networks: [default, jarvis-dns]
     logging: *logging
+
+networks:
+  # Bridge with egress for DNS upstreams, blocklist updates and loopback/Tailscale publishing.
+  default: {}
+  # Shared internal network with core (api) for read-only stats (http://adguardhome:80).
+  jarvis-dns:
+    external: true

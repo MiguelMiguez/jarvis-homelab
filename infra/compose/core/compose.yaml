@@ -160,7 +160,7 @@ services:
       # Written periodically by the host telemetry collectors (Ansible role "monitoring").
       HARDWARE_STATUS_PATH: /var/lib/jarvis/hardware-status.json
       SMART_STATUS_PATH: /var/lib/jarvis/smart-status.json
-      # AdGuard Home read-only stats (ADR-0021, Stage 4). Optional; local/private hosts only.
+      # AdGuard Home read-only stats (ADR-0021, Stage 4) over jarvis-dns: http://adguardhome:80.
       ADGUARD_BASE_URL: ${ADGUARD_BASE_URL:-}
       ADGUARD_USERNAME: ${ADGUARD_USERNAME:-}
       ADGUARD_PASSWORD: ${ADGUARD_PASSWORD:-}
@@ -189,7 +189,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
-    networks: [default, db, docker-api, jarvis-ai, jarvis-notify, jarvis-media]
+    networks: [default, db, docker-api, jarvis-ai, jarvis-notify, jarvis-media, jarvis-dns]
     logging: *logging
 
   docker-socket-proxy:
@@ -232,4 +232,7 @@ networks:
     external: true
   # api → jellyfin/radarr/sonarr (media tools) and radarr/sonarr → api (webhook).
   jarvis-media:
+    external: true
+  # api → adguardhome (read-only stats at http://adguardhome:80).
+  jarvis-dns:
     external: true

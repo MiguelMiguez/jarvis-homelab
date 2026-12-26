@@ -112,6 +112,7 @@ flowchart LR
 | `jarvis-ai` | **externa**, internal | api, ollama, whisper, piper | Comunicación entre stacks |
 | `jarvis-notify` | **externa**, internal | api, ntfy | Comunicación entre stacks |
 | `jarvis-media` | **externa**, internal | api, jellyfin, radarr, sonarr | Tools `media.*` (api → servicios) y webhook (radarr/sonarr → `http://api:3000`). prowlarr y qbittorrent **no** están acá |
+| `jarvis-dns` | **externa**, internal | api, adguardhome | Estadísticas de solo lectura (`homelab.adguard_stats` / dashboard → `http://adguardhome:80`) |
 | `jarvis-media_jellyfin` | bridge | jellyfin | Salida a Internet (metadatos) y puerto en loopback. Aísla Jellyfin (expuesto en la LAN vía Caddy) de las *arr y del cliente torrent |
 | `jarvis-media_arr` | bridge | radarr, sonarr, prowlarr, qbittorrent | Salida a Internet (indexadores, trackers) y puertos en loopback. radarr/sonarr llegan a `http://prowlarr:9696` y `http://qbittorrent:8085` por esta red; la `api` y jellyfin no la ven |
 
@@ -124,6 +125,7 @@ En el servidor las crea Ansible (`deploy.yml`). En desarrollo, a mano:
 docker network create --internal jarvis-ai
 docker network create --internal jarvis-notify
 docker network create --internal jarvis-media
+docker network create --internal jarvis-dns
 ```
 
 **Home Assistant → API**: la API llega a HA por `host.docker.internal:8123` (gateway del host).
@@ -287,7 +289,8 @@ cd infra/compose/<stack>
 cp .env.example .env            # completar las variables obligatorias con valores de desarrollo
 docker network create --internal jarvis-ai      # una vez
 docker network create --internal jarvis-notify  # una vez
-docker network create --internal jarvis-media   # una vez
+docker network create --internal jarvis-media
+docker network create --internal jarvis-dns   # una vez
 docker compose -f compose.yaml -f compose.dev.yaml --profile <p> up
 ```
 

@@ -16,7 +16,7 @@
     # Only these services may publish DNS (53/tcp, 53/udp) on the Tailscale IPv4 (ADR-0021).
     deploy_tailscale_dns_allowlist: [adguardhome]
     # Internal networks shared across stacks; declared "external" in the compose files.
-    deploy_shared_networks: [jarvis-ai, jarvis-notify, jarvis-media]
+    deploy_shared_networks: [jarvis-ai, jarvis-notify, jarvis-media, jarvis-dns]
     # jarvis-agent group (roles/agent). The api container joins it (group_add: JARVIS_AGENT_GID)
     # to use the agent Unix socket; its gid is rendered into the core .env automatically.
     deploy_agent_group: jarvis-agent

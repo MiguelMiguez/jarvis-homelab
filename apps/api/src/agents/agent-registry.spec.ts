@@ -22,6 +22,12 @@ describe('AgentRegistry', () => {
   it('routes deterministically by prompt intent in auto mode', () => {
     expect(registry.resolve('auto', 'Revisá el diff del repositorio jarvis-homelab').id).toBe('developer');
     expect(registry.resolve(undefined, 'Investigá la documentación de https://example.com').id).toBe('research');
+    expect(
+      registry.resolve('auto', 'Quiero que entres a MiguelMiguez.dev y me digas que es lo que ves.').id,
+    ).toBe('research');
+    expect(registry.resolve('auto', 'Entrá a miguelmiguez.dev y decime qué ves').id).toBe('research');
+    expect(registry.resolve('auto', 'Mandame un mail a test@example.com').id).toBe('orchestrator');
+    expect(registry.resolve('auto', 'Revisá apps/api/src/app.module.ts en el repo').id).toBe('developer');
     expect(registry.resolve('auto', '¿Cómo están los contenedores Docker y el backup?').id).toBe('homelab');
     expect(registry.resolve('auto', 'Buscame una película en Jellyfin').id).toBe('media');
     expect(registry.resolve('auto', 'Revisá mi calendario de mañana').id).toBe('productivity');
