@@ -16,6 +16,7 @@ import json
 import math
 import os
 import queue
+import select
 import signal
 import socket
 import struct
@@ -30,7 +31,7 @@ import wave
 SAMPLE_RATE = 16_000
 SAMPLE_WIDTH = 2
 CHANNELS = 1
-FRAME_MS = 40
+FRAME_MS = 80
 CHUNK_SAMPLES = SAMPLE_RATE * FRAME_MS // 1000
 CHUNK_BYTES = CHUNK_SAMPLES * SAMPLE_WIDTH
 
@@ -186,8 +187,10 @@ def read_exact(stream: io.BufferedReader | object, size: int) -> bytes:
 
 def wait_for_wakeword(rec_stdout: object) -> bool:
     sock = socket.create_connection((WAKEWORD_HOST, WAKEWORD_PORT), timeout=5.0)
-    sock.settimeout(0.05)
+    sock.settimeout(5.0)
     reader = WyomingReader()
+    rms_samples: list[float] = []
+    logged_stream = False
     try:
         sock.sendall(encode_wyoming_event("detect", {"names": [WAKEWORD_NAME]}))
         sock.sendall(encode_wyoming_event("audio-start", {"rate": SAMPLE_RATE, "width": SAMPLE_WIDTH, "channels": CHANNELS}))
@@ -195,6 +198,12 @@ def wait_for_wakeword(rec_stdout: object) -> bool:
             chunk = read_exact(rec_stdout, CHUNK_BYTES)
             if len(chunk) < CHUNK_BYTES:
                 return False
+            if not logged_stream:
+                rms_samples.append(pcm_rms(chunk))
+                if len(rms_samples) >= 12:
+                    avg_rms = sum(rms_samples) / len(rms_samples)
+                    log(f"audio stream active (ambient_rms={avg_rms:.0f}, vad_threshold={VAD_RMS_THRESHOLD:.0f})")
+                    logged_stream = True
             sock.sendall(
                 encode_wyoming_event(
                     "audio-chunk",
@@ -202,23 +211,23 @@ def wait_for_wakeword(rec_stdout: object) -> bool:
                     chunk,
                 )
             )
-            try:
+            readable, _, _ = select.select([sock], [], [], 0)
+            if readable:
                 resp = sock.recv(4096)
-                if resp:
-                    for ev in reader.push(resp):
-                        if ev["type"] == "detection":
-                            name = ev["data"].get("name", WAKEWORD_NAME)
-                            log(f"wake word detected: {name}")
-                            return True
-            except socket.timeout:
-                continue
+                if not resp:
+                    return False
+                for ev in reader.push(resp):
+                    if ev["type"] == "detection":
+                        name = ev["data"].get("name", WAKEWORD_NAME)
+                        log(f"wake word detected: {name}")
+                        return True
         return False
     finally:
         sock.close()
 
 
 def capture_utterance(rec_stdout: object, wait_speech_seconds: float) -> bytes | None:
-    preroll_max = 8
+    preroll_max = 4
     preroll: list[bytes] = []
     recorded = bytearray()
     started = False
@@ -351,6 +360,10 @@ def main() -> int:
 
     chime = make_chime_wav()
     conversation_id: str | None = None
+    log(
+        f"listening for '{WAKEWORD_NAME}' "
+        f"(source={AUDIO_SOURCE or 'default'}, replyMode={REPLY_MODE}, vadRms={VAD_RMS_THRESHOLD:.0f})"
+    )
 
     while not stop_event.is_set():
         rec = start_recorder()
