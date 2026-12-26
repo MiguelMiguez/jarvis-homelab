@@ -60,7 +60,10 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     }
   }, [applyUser]);
 
-  const reauthenticate = useCallback((password: string) => authService.reauthenticate(password), []);
+  const reauthenticate = useCallback(
+    (password: string, totpCode?: string) => authService.reauthenticate(password, totpCode),
+    [],
+  );
 
   const hasRole = useCallback((roles: readonly UserRole[]) => user !== null && roles.includes(user.role), [user]);
 

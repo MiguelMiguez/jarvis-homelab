@@ -40,6 +40,7 @@ function setup({
   );
   const dockerClient: DockerReadClient = {
     listContainers: vi.fn(() => (containers instanceof Error ? Promise.reject(containers) : Promise.resolve(containers))),
+    getContainerLogs: vi.fn(async (name: string) => ({ container: name, lines: [], truncated: false })),
   };
   const reader: HostReader = {
     readFile: () => (hostFails ? Promise.reject(new Error('x')) : Promise.resolve('MemAvailable: 1024 kB')),

@@ -1,0 +1,25 @@
+# Managed by Ansible (role: voice_satellite). ADR-0027.
+[Unit]
+Description=JARVIS On-Demand Local USB Webcam Snapshot Helper
+After=network.target
+
+[Service]
+Type=simple
+User={{ voice_satellite_user }}
+Group={{ voice_satellite_user }}
+EnvironmentFile={{ voice_satellite_env_dir }}/satellite.env
+Environment=WEBCAM_DEVICE={{ voice_satellite_webcam_device }}
+Environment=WEBCAM_SIZE={{ voice_satellite_webcam_size }}
+Environment=VISION_BIND={{ voice_satellite_vision_bind }}
+Environment=VISION_PORT={{ voice_satellite_vision_port }}
+ExecStart=/usr/bin/python3 {{ voice_satellite_install_dir }}/webcam-snapshot.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

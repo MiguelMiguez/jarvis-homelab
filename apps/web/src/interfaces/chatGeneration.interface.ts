@@ -34,6 +34,8 @@ export interface ConversationGeneration {
   provider?: string;
   model?: string;
   locality?: ProviderLocality;
+  agentId?: string;
+  agentName?: string;
   /** Assistant message id, known from `start` (or `done`). */
   messageId?: string;
   toolActivity: ToolActivityItem[];
@@ -94,6 +96,7 @@ export type ChatGenerationAction =
 export interface SendReplyOptions {
   provider?: string;
   model?: string;
+  agentId?: string;
 }
 
 /** The assistant reply being rendered for the open conversation. */
@@ -106,6 +109,7 @@ export interface PendingReply {
   provider?: string;
   model?: string;
   locality?: ProviderLocality;
+  agentName?: string;
   toolActivity?: ToolActivityItem[];
   /** Attached to a generation started elsewhere (reload, another tab). */
   resumed?: boolean;

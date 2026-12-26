@@ -6,10 +6,12 @@ generator client {
   output              = "../src/generated/prisma"
   moduleFormat        = "esm"
   importFileExtension = "js"
+  previewFeatures     = ["postgresqlExtensions"]
 }
 
 datasource db {
-  provider = "postgresql"
+  provider   = "postgresql"
+  extensions = [vector]
 }
 
 // ---------------------------------------------------------------------------
@@ -49,7 +51,13 @@ model User {
   llmUsage         LlmUsage[]
   profile          UserProfile?
   memories         UserMemory[]
+  knowledgeChunks  KnowledgeChunk[]
   reminders        Reminder[]
+  projects         Project[]
+  tasks            Task[]
+  notes            Note[]
+  automations      Automation[]
+  automationRuns   AutomationRun[]
 
   @@map("users")
 }
@@ -101,8 +109,10 @@ model Conversation {
   userId      String                  @map("user_id") @db.Uuid
   title       String                  @db.VarChar(200)
   /// sensitive ⇒ only local providers (ADR-0007).
-  sensitivity ConversationSensitivity @default(standard)
-  createdAt   DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  sensitivity      ConversationSensitivity @default(standard)
+  summary          String?
+  summaryUpdatedAt DateTime?               @map("summary_updated_at") @db.Timestamptz(3)
+  createdAt        DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
   archivedAt  DateTime?               @map("archived_at") @db.Timestamptz(3)
 
@@ -342,8 +352,14 @@ model UserProfile {
   /// Daily routines, schedules, work hours.
   routines    String   @default("")
   /// Assistant style and personal preferences.
-  preferences String   @default("")
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  preferences     String   @default("")
+  /// Optional personal ntfy topic (overrides default admin topic for this user, Stage 6).
+  ntfyTopic       String?  @map("ntfy_topic") @db.VarChar(64)
+  /// Local hour (0–23) when quiet hours start (nullable = disabled).
+  quietHoursStart Int?     @map("quiet_hours_start")
+  /// Local hour (0–23) when quiet hours end (nullable = disabled).
+  quietHoursEnd   Int?     @map("quiet_hours_end")
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -356,8 +372,25 @@ enum MemoryCategory {
   routine
   fact
   project
+  decision
 
   @@map("memory_category")
+}
+
+enum MemoryKind {
+  fact
+  preference
+  decision
+  hypothesis
+
+  @@map("memory_kind")
+}
+
+enum MemoryStatus {
+  active
+  outdated
+
+  @@map("memory_status")
 }
 
 enum MemorySource {
@@ -367,20 +400,62 @@ enum MemorySource {
   @@map("memory_source")
 }
 
+enum KnowledgeSourceType {
+  note
+  project_doc
+  conversation_summary
+
+  @@map("knowledge_source_type")
+}
+
 model UserMemory {
-  id        String         @id @default(uuid(7)) @db.Uuid
-  userId    String         @map("user_id") @db.Uuid
-  category  MemoryCategory @default(general)
-  content   String         @db.VarChar(500)
-  source    MemorySource   @default(user)
-  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id             String                  @id @default(uuid(7)) @db.Uuid
+  userId         String                  @map("user_id") @db.Uuid
+  category       MemoryCategory          @default(general)
+  kind           MemoryKind              @default(fact)
+  status         MemoryStatus            @default(active)
+  project        String?                 @db.VarChar(64)
+  sourceDetail   String?                 @map("source_detail") @db.VarChar(200)
+  supersededById String?                 @map("superseded_by_id") @db.Uuid
+  content        String                  @db.VarChar(500)
+  source         MemorySource            @default(user)
+  embeddingModel String?                 @map("embedding_model") @db.VarChar(128)
+  embedding      Unsupported("vector")?
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  supersededBy UserMemory?  @relation("MemorySupersession", fields: [supersededById], references: [id], onDelete: SetNull)
+  supersedes   UserMemory[] @relation("MemorySupersession")
+
+  @@index([userId, category])
+  @@index([userId, status, updatedAt])
+  @@index([userId, project])
+  @@index([userId, updatedAt])
+  @@map("user_memories")
+}
+
+/// Chunked personal knowledge base (notes, project docs, conversation summaries) for local RAG (ADR-0026).
+model KnowledgeChunk {
+  id             String                  @id @default(uuid(7)) @db.Uuid
+  userId         String                  @map("user_id") @db.Uuid
+  sourceType     KnowledgeSourceType     @default(note) @map("source_type")
+  sourceKey      String                  @map("source_key") @db.VarChar(200)
+  title          String                  @db.VarChar(200)
+  project        String?                 @db.VarChar(64)
+  chunkIndex     Int                     @map("chunk_index")
+  content        String
+  embeddingModel String?                 @map("embedding_model") @db.VarChar(128)
+  embedding      Unsupported("vector")?
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([userId, category])
-  @@index([userId, updatedAt])
-  @@map("user_memories")
+  @@unique([userId, sourceType, sourceKey, chunkIndex])
+  @@index([userId, project])
+  @@index([userId, sourceType, updatedAt])
+  @@map("knowledge_chunks")
 }
 
 enum ReminderStatus {
@@ -408,5 +483,179 @@ model Reminder {
   @@index([userId, status, dueAt])
   @@index([status, notifiedAt, dueAt])
   @@map("reminders")
+}
+
+/// Periodic host/homelab metric snapshots for lightweight history and anomaly detection (ADR-0014, Stage 4).
+model MetricSample {
+  id                  String   @id @default(uuid(7)) @db.Uuid
+  capturedAt          DateTime @default(now()) @map("captured_at") @db.Timestamptz(3)
+  cpuLoad1m           Float?   @map("cpu_load_1m")
+  cpuUsagePct         Float?   @map("cpu_usage_pct")
+  cpuTempC            Float?   @map("cpu_temp_c")
+  memoryUsedPct       Float?   @map("memory_used_pct")
+  diskRootPct         Float?   @map("disk_root_pct")
+  diskDataPct         Float?   @map("disk_data_pct")
+  gpuTempC            Float?   @map("gpu_temp_c")
+  gpuUtilPct          Float?   @map("gpu_util_pct")
+  gpuVramPct          Float?   @map("gpu_vram_pct")
+  containersRunning   Int?     @map("containers_running")
+  containersUnhealthy Int?     @map("containers_unhealthy")
+  warningCount        Int      @default(0) @map("warning_count")
+
+  @@index([capturedAt])
+  @@map("metric_samples")
+}
+
+// ---------------------------------------------------------------------------
+// Personal productivity: projects, tasks, notes (sensitive ⇒ local LLM only)
+// ---------------------------------------------------------------------------
+
+enum ProjectStatus {
+  active
+  paused
+  completed
+  archived
+
+  @@map("project_status")
+}
+
+enum TaskStatus {
+  todo
+  in_progress
+  done
+  cancelled
+
+  @@map("task_status")
+}
+
+enum TaskPriority {
+  low
+  medium
+  high
+  urgent
+
+  @@map("task_priority")
+}
+
+model Project {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  userId      String        @map("user_id") @db.Uuid
+  name        String        @db.VarChar(120)
+  slug        String        @db.VarChar(64)
+  description String        @default("") @db.VarChar(2000)
+  status      ProjectStatus @default(active)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tasks Task[]
+  notes Note[]
+
+  @@unique([userId, slug])
+  @@index([userId, status, updatedAt])
+  @@map("projects")
+}
+
+model Task {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  userId      String       @map("user_id") @db.Uuid
+  projectId   String?      @map("project_id") @db.Uuid
+  title       String       @db.VarChar(200)
+  notes       String?      @db.VarChar(2000)
+  status      TaskStatus   @default(todo)
+  priority    TaskPriority @default(medium)
+  dueAt       DateTime?    @map("due_at") @db.Timestamptz(3)
+  completedAt DateTime?    @map("completed_at") @db.Timestamptz(3)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status, dueAt])
+  @@index([userId, projectId, status])
+  @@map("tasks")
+}
+
+model Note {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  projectId String?  @map("project_id") @db.Uuid
+  title     String   @db.VarChar(200)
+  content   String
+  tags      String[] @default([])
+  pinned    Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([userId, pinned, updatedAt])
+  @@index([userId, projectId, updatedAt])
+  @@map("notes")
+}
+
+// ---------------------------------------------------------------------------
+// Configurable user automations (safe L0/L1 catalog only, Stage 6)
+// ---------------------------------------------------------------------------
+
+enum AutomationActionType {
+  notify_digest
+  notify_message
+  homelab_health_report
+  endpoints_health_report
+  productivity_agenda
+
+  @@map("automation_action_type")
+}
+
+enum AutomationRunStatus {
+  succeeded
+  failed
+  skipped_quiet_hours
+
+  @@map("automation_run_status")
+}
+
+model Automation {
+  id                String               @id @default(uuid(7)) @db.Uuid
+  userId            String               @map("user_id") @db.Uuid
+  name              String               @db.VarChar(120)
+  description       String               @default("") @db.VarChar(500)
+  enabled           Boolean              @default(true)
+  scheduleHour      Int                  @map("schedule_hour")
+  scheduleMinute    Int                  @default(0) @map("schedule_minute")
+  daysOfWeek        Int[]                @default([0, 1, 2, 3, 4, 5, 6]) @map("days_of_week")
+  actionType        AutomationActionType @map("action_type")
+  actionConfig      Json                 @default("{}") @map("action_config")
+  respectQuietHours Boolean              @default(true) @map("respect_quiet_hours")
+  lastRunAt         DateTime?            @map("last_run_at") @db.Timestamptz(3)
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  runs AutomationRun[]
+
+  @@index([userId, enabled])
+  @@map("automations")
+}
+
+model AutomationRun {
+  id           String              @id @default(uuid(7)) @db.Uuid
+  automationId String              @map("automation_id") @db.Uuid
+  userId       String              @map("user_id") @db.Uuid
+  status       AutomationRunStatus
+  trigger      String              @db.VarChar(32)
+  summary      String              @db.VarChar(1000)
+  startedAt    DateTime            @default(now()) @map("started_at") @db.Timestamptz(3)
+  finishedAt   DateTime            @default(now()) @map("finished_at") @db.Timestamptz(3)
+
+  automation Automation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([automationId, startedAt])
+  @@index([userId, startedAt])
+  @@map("automation_runs")
 }
 

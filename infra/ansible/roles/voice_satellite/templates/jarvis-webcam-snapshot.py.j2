@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""
+Managed by Ansible (role: voice_satellite). ADR-0027.
+On-demand single-frame USB webcam snapshot HTTP helper (pure Python 3 stdlib).
+- Binds strictly to loopback (default 127.0.0.1:8099).
+- Authenticates GET /snapshot via X-Vision-Snapshot-Secret (constant-time compare, fail-closed 503).
+- Uses ffmpeg v4l2 -frames:v 1 so the webcam device is released immediately (LED stays off at rest).
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+WEBCAM_DEVICE = os.environ.get("WEBCAM_DEVICE", "/dev/video0")
+WEBCAM_SIZE = os.environ.get("WEBCAM_SIZE", "1280x720")
+BIND_HOST = os.environ.get("VISION_BIND", "127.0.0.1")
+BIND_PORT = int(os.environ.get("VISION_PORT", "8099"))
+SNAPSHOT_SECRET = os.environ.get("VISION_SNAPSHOT_SECRET", "")
+CAPTURE_TIMEOUT_S = 8
+MAX_JPEG_BYTES = 5 * 1024 * 1024
+
+capture_lock = threading.Lock()
+
+
+class SnapshotHandler(BaseHTTPRequestHandler):
+    def log_message(self, _format: str, *_args: object) -> None:
+        return
+
+    def _send_json(self, code: int, body: dict) -> None:
+        payload = json.dumps(body).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self) -> None:
+        if self.path == "/health":
+            self._send_json(200, {"status": "ok", "configured": len(SNAPSHOT_SECRET) >= 32})
+            return
+
+        if self.path != "/snapshot":
+            self._send_json(404, {"error": "not_found"})
+            return
+
+        if len(SNAPSHOT_SECRET) < 32:
+            self._send_json(503, {"error": "not_configured"})
+            return
+
+        provided = self.headers.get("X-Vision-Snapshot-Secret", "")
+        if not provided or not hmac.compare_digest(SNAPSHOT_SECRET, provided):
+            self._send_json(401, {"error": "unauthorized"})
+            return
+
+        with capture_lock:
+            cmd = [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "v4l2",
+                "-video_size",
+                WEBCAM_SIZE,
+                "-i",
+                WEBCAM_DEVICE,
+                "-frames:v",
+                "1",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "mjpeg",
+                "-",
+            ]
+            try:
+                result = subprocess.run(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=CAPTURE_TIMEOUT_S,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                self._send_json(504, {"error": "capture_timeout"})
+                return
+            except FileNotFoundError:
+                self._send_json(503, {"error": "ffmpeg_missing"})
+                return
+
+        if result.returncode != 0 or not result.stdout:
+            self._send_json(502, {"error": "capture_failed"})
+            return
+        if len(result.stdout) > MAX_JPEG_BYTES:
+            self._send_json(502, {"error": "snapshot_too_large"})
+            return
+
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(result.stdout)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(result.stdout)
+
+
+def main() -> int:
+    server = ThreadingHTTPServer((BIND_HOST, BIND_PORT), SnapshotHandler)
+    print(f"jarvis-webcam-snapshot: listening on {BIND_HOST}:{BIND_PORT}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

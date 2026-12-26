@@ -1,4 +1,4 @@
-import { AlertCircle, AtSign, Bot, Lock } from 'lucide-react';
+import { AlertCircle, AtSign, Bot, KeyRound, Lock } from 'lucide-react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/useAuth';
 import { Button } from '../../components/Button';
@@ -19,7 +19,7 @@ export const LoginPage = () => {
   const location = useLocation();
   // Only same-app paths (no open redirect).
   const target = safeRedirectTarget(location.state);
-  const { values, setField, fieldErrors, formError, submitting, handleSubmit } = useLoginForm(() =>
+  const { values, totpRequired, setField, fieldErrors, formError, submitting, handleSubmit } = useLoginForm(() =>
     navigate(target, { replace: true }),
   );
 
@@ -81,6 +81,29 @@ export const LoginPage = () => {
               />
             )}
           </FormField>
+
+          {totpRequired && (
+            <FormField
+              label="Código 2FA / recuperación"
+              error={fieldErrors.totpCode}
+              required
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  name="totpCode"
+                  type="text"
+                  icon={KeyRound}
+                  autoComplete="one-time-code"
+                  maxLength={32}
+                  placeholder="123456"
+                  value={values.totpCode ?? ''}
+                  disabled={submitting}
+                  onChange={(event) => setField('totpCode', event.target.value)}
+                />
+              )}
+            </FormField>
+          )}
 
           <Button type="submit" size="lg" fullWidth loading={submitting}>
             Iniciar sesión

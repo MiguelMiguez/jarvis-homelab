@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""
+Managed by Ansible (role: voice_satellite). ADR-0027.
+Pure Python 3 stdlib hands-free voice satellite:
+- Streams 16 kHz PCM from PipeWire (`pw-record`) to Wyoming openWakeWord over TCP.
+- On wake word detection, plays a short chime and captures speech using RMS energy VAD.
+- POSTs WAV (base64) to loopback-only `/api/v1/voice/satellite/turn` and plays each NDJSON
+  sentence WAV immediately via a dedicated playback worker thread (overlapping TTS & playback).
+- Maintains a configurable follow-up window for Alexa-style multi-turn conversations.
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import math
+import os
+import queue
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import wave
+
+SAMPLE_RATE = 16_000
+SAMPLE_WIDTH = 2
+CHANNELS = 1
+FRAME_MS = 40
+CHUNK_SAMPLES = SAMPLE_RATE * FRAME_MS // 1000
+CHUNK_BYTES = CHUNK_SAMPLES * SAMPLE_WIDTH
+
+STOP_PHRASES = (
+    "gracias",
+    "muchas gracias",
+    "eso es todo",
+    "nada mas",
+    "nada más",
+    "chau",
+    "adios",
+    "adiós",
+    "detener",
+    "basta",
+)
+
+WAKEWORD_HOST = os.environ.get("WAKEWORD_HOST", "127.0.0.1")
+WAKEWORD_PORT = int(os.environ.get("WAKEWORD_PORT", "10400"))
+WAKEWORD_NAME = os.environ.get("WAKEWORD_NAME", "hey_jarvis")
+API_URL = os.environ.get("VOICE_SATELLITE_API_URL", "http://127.0.0.1:3000/api/v1/voice/satellite/turn")
+SATELLITE_SECRET = os.environ.get("VOICE_SATELLITE_SECRET", "")
+LANGUAGE = os.environ.get("VOICE_LANGUAGE", "es")
+FOLLOWUP_SECONDS = float(os.environ.get("FOLLOWUP_SECONDS", "6"))
+MAX_UTTERANCE_SECONDS = float(os.environ.get("MAX_UTTERANCE_SECONDS", "12"))
+SILENCE_MS = int(os.environ.get("SILENCE_MS", "1200"))
+VAD_RMS_THRESHOLD = float(os.environ.get("VAD_RMS_THRESHOLD", "450"))
+AUDIO_SOURCE = os.environ.get("AUDIO_SOURCE", "").strip()
+AUDIO_SINK = os.environ.get("AUDIO_SINK", "").strip()
+
+stop_event = threading.Event()
+
+
+def log(msg: str) -> None:
+    print(f"jarvis-voice-satellite: {msg}", flush=True)
+
+
+def handle_signal(signum: int, _frame: object) -> None:
+    log(f"received signal {signum}, shutting down")
+    stop_event.set()
+
+
+def encode_wyoming_event(event_type: str, data: dict | None = None, payload: bytes | None = None) -> bytes:
+    data_bytes = json.dumps(data).encode("utf-8") if data else b""
+    payload_bytes = payload or b""
+    header: dict[str, object] = {"type": event_type}
+    if data_bytes:
+        header["data_length"] = len(data_bytes)
+    if payload_bytes:
+        header["payload_length"] = len(payload_bytes)
+    return json.dumps(header).encode("utf-8") + b"\n" + data_bytes + payload_bytes
+
+
+class WyomingReader:
+    def __init__(self) -> None:
+        self.buf = bytearray()
+
+    def push(self, chunk: bytes) -> list[dict]:
+        self.buf.extend(chunk)
+        events: list[dict] = []
+        while True:
+            nl = self.buf.find(b"\n")
+            if nl == -1:
+                break
+            header = json.loads(self.buf[:nl].decode("utf-8"))
+            data_len = int(header.get("data_length", 0))
+            payload_len = int(header.get("payload_length", 0))
+            total = nl + 1 + data_len + payload_len
+            if len(self.buf) < total:
+                break
+            data = dict(header.get("data") or {})
+            if data_len > 0:
+                extra = json.loads(self.buf[nl + 1 : nl + 1 + data_len].decode("utf-8"))
+                data.update(extra)
+            del self.buf[:total]
+            events.append({"type": header.get("type"), "data": data})
+        return events
+
+
+def pcm_rms(chunk: bytes) -> float:
+    count = len(chunk) // 2
+    if count == 0:
+        return 0.0
+    samples = struct.unpack(f"<{count}h", chunk[: count * 2])
+    return math.sqrt(sum(s * s for s in samples) / count)
+
+
+def build_wav(pcm: bytes, rate: int = SAMPLE_RATE, width: int = SAMPLE_WIDTH, channels: int = CHANNELS) -> bytes:
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(width)
+        wf.setframerate(rate)
+        wf.writeframes(pcm)
+    return out.getvalue()
+
+
+def make_chime_wav(freq_hz: float = 880.0, duration_s: float = 0.12) -> bytes:
+    total = int(SAMPLE_RATE * duration_s)
+    frames = bytearray()
+    for i in range(total):
+        env = math.sin(math.pi * i / total)
+        val = int(9000 * env * math.sin(2.0 * math.pi * freq_hz * i / SAMPLE_RATE))
+        frames.extend(struct.pack("<h", val))
+    return build_wav(bytes(frames))
+
+
+def play_wav(wav_bytes: bytes) -> None:
+    cmd = ["pw-play"]
+    if AUDIO_SINK:
+        cmd.extend(["--target", AUDIO_SINK])
+    cmd.append("-")
+    try:
+        subprocess.run(cmd, input=wav_bytes, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=30)
+    except (FileNotFoundError, subprocess.TimeoutExpired) as err:
+        log(f"pw-play error: {err}")
+
+
+def start_recorder() -> subprocess.Popen[bytes]:
+    cmd = ["pw-record", "--rate", str(SAMPLE_RATE), "--channels", str(CHANNELS), "--format", "s16"]
+    if AUDIO_SOURCE:
+        cmd.extend(["--target", AUDIO_SOURCE])
+    cmd.append("-")
+    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
+def read_exact(stream: io.BufferedReader | object, size: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < size and not stop_event.is_set():
+        chunk = stream.read(size - len(buf))  # type: ignore[union-attr]
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def wait_for_wakeword(rec_stdout: object) -> bool:
+    sock = socket.create_connection((WAKEWORD_HOST, WAKEWORD_PORT), timeout=5.0)
+    sock.settimeout(0.05)
+    reader = WyomingReader()
+    try:
+        sock.sendall(encode_wyoming_event("detect", {"names": [WAKEWORD_NAME]}))
+        sock.sendall(encode_wyoming_event("audio-start", {"rate": SAMPLE_RATE, "width": SAMPLE_WIDTH, "channels": CHANNELS}))
+        while not stop_event.is_set():
+            chunk = read_exact(rec_stdout, CHUNK_BYTES)
+            if len(chunk) < CHUNK_BYTES:
+                return False
+            sock.sendall(
+                encode_wyoming_event(
+                    "audio-chunk",
+                    {"rate": SAMPLE_RATE, "width": SAMPLE_WIDTH, "channels": CHANNELS},
+                    chunk,
+                )
+            )
+            try:
+                resp = sock.recv(4096)
+                if resp:
+                    for ev in reader.push(resp):
+                        if ev["type"] == "detection":
+                            name = ev["data"].get("name", WAKEWORD_NAME)
+                            log(f"wake word detected: {name}")
+                            return True
+            except socket.timeout:
+                continue
+        return False
+    finally:
+        sock.close()
+
+
+def capture_utterance(rec_stdout: object, wait_speech_seconds: float) -> bytes | None:
+    preroll_max = 8
+    preroll: list[bytes] = []
+    recorded = bytearray()
+    started = False
+    silence_chunks = 0
+    max_silence_chunks = max(1, SILENCE_MS // FRAME_MS)
+    start_time = time.monotonic()
+    speech_deadline = start_time + wait_speech_seconds
+    max_end = start_time + wait_speech_seconds + MAX_UTTERANCE_SECONDS
+
+    while not stop_event.is_set():
+        now = time.monotonic()
+        chunk = read_exact(rec_stdout, CHUNK_BYTES)
+        if len(chunk) < CHUNK_BYTES:
+            break
+        rms = pcm_rms(chunk)
+        if not started:
+            preroll.append(chunk)
+            if len(preroll) > preroll_max:
+                preroll.pop(0)
+            if rms >= VAD_RMS_THRESHOLD:
+                started = True
+                for p in preroll:
+                    recorded.extend(p)
+                silence_chunks = 0
+                max_end = now + MAX_UTTERANCE_SECONDS
+            elif now >= speech_deadline:
+                return None
+        else:
+            recorded.extend(chunk)
+            if rms >= VAD_RMS_THRESHOLD:
+                silence_chunks = 0
+            else:
+                silence_chunks += 1
+            if silence_chunks >= max_silence_chunks or now >= max_end:
+                break
+
+    if not started or len(recorded) < CHUNK_BYTES * 5:
+        return None
+    return build_wav(bytes(recorded))
+
+
+def is_stop_phrase(text: str) -> bool:
+    normalized = text.strip().lower().rstrip(".!?,;")
+    return any(normalized == phrase or normalized.endswith(f" {phrase}") for phrase in STOP_PHRASES)
+
+
+def send_turn(wav_bytes: bytes, conversation_id: str | None) -> tuple[str | None, str]:
+    payload: dict[str, object] = {
+        "audioBase64": base64.b64encode(wav_bytes).decode("ascii"),
+        "language": LANGUAGE,
+    }
+    if conversation_id:
+        payload["conversationId"] = conversation_id
+
+    req = urllib.request.Request(
+        API_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "X-Jarvis-CSRF": "1",
+            "X-Voice-Satellite-Secret": SATELLITE_SECRET,
+        },
+    )
+
+    audio_queue: queue.Queue[bytes | None] = queue.Queue()
+
+    def playback_worker() -> None:
+        while True:
+            item = audio_queue.get()
+            if item is None:
+                break
+            play_wav(item)
+
+    player = threading.Thread(target=playback_worker, daemon=True)
+    player.start()
+    transcript = ""
+    next_conv_id = conversation_id
+
+    try:
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            for raw_line in resp:
+                if stop_event.is_set():
+                    break
+                line = raw_line.decode("utf-8").strip()
+                if not line:
+                    continue
+                event = json.loads(line)
+                ev_type = event.get("type")
+                if ev_type == "transcript":
+                    transcript = str(event.get("text") or "")
+                    next_conv_id = event.get("conversationId") or next_conv_id
+                    log(f"transcript length={len(transcript)}")
+                elif ev_type == "audio" and event.get("audioBase64"):
+                    audio_queue.put(base64.b64decode(event["audioBase64"]))
+                elif ev_type == "done":
+                    next_conv_id = event.get("conversationId") or next_conv_id
+                elif ev_type == "error":
+                    log(f"api error: {event.get('message')}")
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as err:
+        log(f"turn request failed: {err}")
+    finally:
+        audio_queue.put(None)
+        player.join(timeout=60)
+
+    return next_conv_id, transcript
+
+
+def main() -> int:
+    if len(SATELLITE_SECRET) < 32:
+        log("VOICE_SATELLITE_SECRET is missing or too short; refusing to start.")
+        return 1
+
+    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, handle_signal)
+
+    chime = make_chime_wav()
+    conversation_id: str | None = None
+
+    while not stop_event.is_set():
+        rec = start_recorder()
+        if rec.stdout is None:
+            log("failed to open pw-record stdout")
+            time.sleep(3)
+            continue
+
+        try:
+            detected = wait_for_wakeword(rec.stdout)
+            if not detected or stop_event.is_set():
+                continue
+
+            play_wav(chime)
+            in_followup = False
+            while not stop_event.is_set():
+                wait_s = FOLLOWUP_SECONDS if in_followup else 5.0
+                wav = capture_utterance(rec.stdout, wait_s)
+                if not wav:
+                    log("no speech detected; returning to wake word standby")
+                    break
+                conversation_id, transcript = send_turn(wav, conversation_id)
+                if not transcript or is_stop_phrase(transcript):
+                    log("ending conversation window")
+                    break
+                in_followup = FOLLOWUP_SECONDS > 0
+                if not in_followup:
+                    break
+        except OSError as err:
+            log(f"wakeword connection error: {err}; retrying in 3s")
+            time.sleep(3)
+        finally:
+            rec.terminate()
+            try:
+                rec.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                rec.kill()
+
+    log("stopped cleanly")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

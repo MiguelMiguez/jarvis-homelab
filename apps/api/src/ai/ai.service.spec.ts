@@ -7,6 +7,7 @@ import { LlmRouter } from './llm-router.js';
 import type { ChatChunk, ChatRequest, LlmProvider, ModelInfo } from './llm.types.js';
 import { CloudLlmProvider } from './providers/cloud-llm.provider.js';
 import { collect, sleep } from './testing/fake-http.test-helper.js';
+import type { SettingsService } from '../settings/settings.service.js';
 import type { UsageService } from './usage.service.js';
 
 type Script = (signal: AbortSignal) => AsyncGenerator<ChatChunk>;
@@ -62,7 +63,20 @@ const cloudConfig: CloudProviderConfig = {
 
 function setup(
   script: Script,
-  { spent = 0, perMinute = 20, gamingActive = false, gamingCloudFallback = false } = {},
+  {
+    spent = 0,
+    perMinute = 20,
+    gamingActive = false,
+    gamingCloudFallback = false,
+    settings,
+  }: {
+    spent?: number;
+    perMinute?: number;
+    gamingActive?: boolean;
+    gamingCloudFallback?: boolean;
+    settings?: Pick<SettingsService, 'getEffectiveDefaultModel'> &
+      Partial<Pick<SettingsService, 'getEffectiveCloudBudgetUsd'>>;
+  } = {},
 ) {
   const local = new FakeLocal(script);
   const cloud = new FakeCloud(cloudConfig, { firstTokenMs: 1, idleMs: 1, totalMs: 1 });
@@ -81,6 +95,7 @@ function setup(
     usage as unknown as UsageService,
     config,
     gaming as unknown as GamingModeStateService,
+    settings as unknown as SettingsService | undefined,
   );
   return { service, local, cloud, usage, gaming };
 }
@@ -346,5 +361,56 @@ describe('AiService during Gaming Mode (ADR-0017)', () => {
         collect(overBudget.service.streamChat(input({ providerId: 'openai', pinnedRoute: true }))),
       ).rejects.toMatchObject({ code: 'budget_exceeded' });
     });
+  });
+});
+
+describe('AiService with SettingsService runtime overrides', () => {
+  it('uses settings.getEffectiveDefaultModel when input.model is omitted', async () => {
+    const settings = {
+      getEffectiveDefaultModel: vi.fn(async () => 'qwen3:8b'),
+    };
+    const { service, local } = setup(async function* () {
+      yield DONE;
+    }, { settings });
+
+    const events = await collect(service.streamChat(input()));
+
+    expect(settings.getEffectiveDefaultModel).toHaveBeenCalledWith(local);
+    expect(events[0]).toEqual({ type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' });
+    expect(local.calls[0]?.model).toBe('qwen3:8b');
+  });
+
+  it('keeps explicit input.model when not rerouted', async () => {
+    const settings = {
+      getEffectiveDefaultModel: vi.fn(async () => 'qwen3:8b'),
+    };
+    const { service, local } = setup(async function* () {
+      yield DONE;
+    }, { settings });
+
+    const events = await collect(service.streamChat(input({ model: 'qwen2.5:7b' })));
+
+    expect(settings.getEffectiveDefaultModel).not.toHaveBeenCalled();
+    expect(events[0]).toEqual({ type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' });
+    expect(local.calls[0]?.model).toBe('qwen2.5:7b');
+  });
+
+  it('ignores local input.model and uses cloud effective default model when rerouted during Gaming Mode', async () => {
+    const settings = {
+      getEffectiveDefaultModel: vi.fn(async (provider: LlmProvider) =>
+        provider.locality === 'cloud' ? 'gemini-runtime-model' : 'qwen3:8b',
+      ),
+      getEffectiveCloudBudgetUsd: vi.fn(async (provider: CloudLlmProvider) => provider.monthlyBudgetUsd),
+    };
+    const { service, local, cloud } = setup(async function* () {
+      yield DONE;
+    }, { gamingActive: true, gamingCloudFallback: true, settings });
+
+    const events = await collect(service.streamChat(input({ model: 'qwen2.5:7b' })));
+
+    expect(settings.getEffectiveDefaultModel).toHaveBeenCalledWith(cloud);
+    expect(events[0]).toEqual({ type: 'start', provider: 'openai', model: 'gemini-runtime-model', locality: 'cloud' });
+    expect(local.calls).toHaveLength(0);
+    expect(cloud.calls).toBe(1);
   });
 });

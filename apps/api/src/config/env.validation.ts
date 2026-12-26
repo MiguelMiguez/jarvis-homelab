@@ -2,6 +2,7 @@ import { plainToInstance, Transform, type TransformFnParams } from 'class-transf
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -228,10 +229,36 @@ export class EnvironmentVariables {
   @Matches(/^(\/(?!\.\.?(\/|$))[^/]+)+$/, { message: 'SMART_STATUS_PATH must be an absolute file path without . or .. segments' })
   SMART_STATUS_PATH: string = '/var/lib/jarvis/smart-status.json';
 
+  // --- Local embeddings for semantic memory / RAG (ADR-0026) ---
+  @IsIn(['none', 'ollama', 'openai-compatible'])
+  EMBEDDING_PROVIDER: 'none' | 'ollama' | 'openai-compatible' = 'none';
+
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true, disallow_auth: true })
+  EMBEDDING_BASE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  EMBEDDING_MODEL?: string;
+
+  @IsInt()
+  @Min(500)
+  @Max(30_000)
+  EMBEDDING_TIMEOUT_MS: number = 5_000;
+
   // --- Local private web search (SearXNG, ADR-0024) ---
   @IsOptional()
   @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true })
   SEARXNG_BASE_URL?: string;
+
+  // --- Read-only local Git repositories root (Stage 2) ---
+  @IsOptional()
+  @Matches(/^(\/(?!\.\.?(\/|$))[^/]+)+$/, {
+    message: 'GIT_REPOS_ROOT must be an absolute path without . or .. segments',
+  })
+  GIT_REPOS_ROOT?: string;
 
   // --- Home Assistant (Phase 6, ADR-0009, ADR-0018) ---
   @IsOptional()
@@ -254,7 +281,7 @@ export class EnvironmentVariables {
   @IsString()
   NTFY_TOKEN?: string;
 
-  // --- Voice pipeline (Wyoming TCP, Phase 6, ADR-0008) ---
+  // --- Voice pipeline (Wyoming TCP, Phase 6, ADR-0008, ADR-0027) ---
   @IsOptional()
   @IsString()
   WYOMING_STT_HOST?: string;
@@ -272,6 +299,44 @@ export class EnvironmentVariables {
   @Min(1)
   @Max(65535)
   WYOMING_TTS_PORT: number = 10200;
+
+  @IsOptional()
+  @IsString()
+  WYOMING_WAKEWORD_HOST?: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  WYOMING_WAKEWORD_PORT: number = 10400;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\S{32,}$/)
+  VOICE_SATELLITE_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-z0-9._-]{2,32}$/)
+  VOICE_SATELLITE_USER?: string;
+
+  // --- On-demand local USB vision (ADR-0027) ---
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true, disallow_auth: true })
+  VISION_SNAPSHOT_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  VISION_SNAPSHOT_SECRET?: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  VISION_OLLAMA_MODEL: string = 'qwen2.5vl:7b';
+
+  @IsInt()
+  @Min(2_000)
+  @Max(120_000)
+  VISION_TIMEOUT_MS: number = 45_000;
 
   // --- Proactive automation jobs (Phase 7) ---
   @Transform(toOptionalBoolean)
@@ -318,6 +383,21 @@ export class EnvironmentVariables {
   @Matches(/^\S{32,}$/)
   MEDIA_WEBHOOK_SECRET?: string;
 
+  // --- AdGuard Home read-only stats (ADR-0021, Stage 4) ---
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true, disallow_auth: true })
+  ADGUARD_BASE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  ADGUARD_USERNAME?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  ADGUARD_PASSWORD?: string;
+
   // --- Host agent & Gaming Mode (Phase 8 & 9, ADR-0010, ADR-0017) ---
   @IsOptional()
   @Matches(/^(\/(?!\.\.?(\/|$))[^/]+)+$/, {
@@ -348,6 +428,27 @@ export class EnvironmentVariables {
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const LOCAL_SPECIAL_HOSTS = new Set([...LOOPBACK_HOSTS, 'host.docker.internal']);
+
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (LOCAL_SPECIAL_HOSTS.has(host)) return true;
+  // Docker internal service names have no dot (e.g. "ollama", "embeddings").
+  if (!host.includes('.') && !host.includes(':')) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4) return false;
+  const a = Number(ipv4[1]);
+  const b = Number(ipv4[2]);
+  const c = Number(ipv4[3]);
+  const d = Number(ipv4[4]);
+  if ([a, b, c, d].some((octet) => octet < 0 || octet > 255)) return false;
+  if (a === 10 || a === 127) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  // Tailscale CGNAT range (100.64.0.0/10).
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
 
 /** Rules that involve several variables (class-validator only sees one property at a time). */
 function crossFieldErrors(env: EnvironmentVariables): string[] {
@@ -367,6 +468,32 @@ function crossFieldErrors(env: EnvironmentVariables): string[] {
     }
     if (env.CLOUD_PROVIDER_ID === 'ollama') {
       errors.push('  - CLOUD_PROVIDER_ID: "ollama" is reserved for the local provider');
+    }
+  }
+  if (env.EMBEDDING_PROVIDER !== 'none') {
+    for (const key of ['EMBEDDING_BASE_URL', 'EMBEDDING_MODEL'] as const) {
+      if (!env[key]) errors.push(`  - ${key}: required when EMBEDDING_PROVIDER is enabled`);
+    }
+    if (env.EMBEDDING_BASE_URL) {
+      const url = new URL(env.EMBEDDING_BASE_URL);
+      if (!isPrivateOrLocalHostname(url.hostname)) {
+        errors.push('  - EMBEDDING_BASE_URL: must target a local or private host (ADR-0007, ADR-0026)');
+      }
+    }
+  }
+  if (Boolean(env.VOICE_SATELLITE_SECRET) !== Boolean(env.VOICE_SATELLITE_USER)) {
+    errors.push('  - VOICE_SATELLITE_SECRET / VOICE_SATELLITE_USER: both must be set together (ADR-0027)');
+  }
+  if (env.VISION_SNAPSHOT_URL) {
+    const url = new URL(env.VISION_SNAPSHOT_URL);
+    if (!isPrivateOrLocalHostname(url.hostname)) {
+      errors.push('  - VISION_SNAPSHOT_URL: must target a local or private host (ADR-0027)');
+    }
+  }
+  if (env.ADGUARD_BASE_URL) {
+    const url = new URL(env.ADGUARD_BASE_URL);
+    if (!isPrivateOrLocalHostname(url.hostname)) {
+      errors.push('  - ADGUARD_BASE_URL: must target a local or private host (ADR-0021)');
     }
   }
   return errors;

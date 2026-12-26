@@ -1,8 +1,9 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { FixedWindowLimiter } from '../common/fixed-window-limiter.js';
 import { AppConfigService } from '../config/app-config.service.js';
 import { GAMING_MODE_HOLD_MESSAGE } from '../gaming/gaming-mode.constants.js';
 import { GamingModeStateService } from '../gaming/gaming-mode.state.js';
+import { SettingsService } from '../settings/settings.service.js';
 import { LlmError, toLlmError } from './llm-error.js';
 import { LlmRouter, type RouteDecision, type RouteRequest } from './llm-router.js';
 import {
@@ -71,6 +72,7 @@ export class AiService {
     private readonly usage: UsageService,
     private readonly config: AppConfigService,
     private readonly gaming: GamingModeStateService,
+    @Optional() private readonly settings?: SettingsService,
   ) {
     this.userLimiter = new FixedWindowLimiter(config.ai.userRequestsPerMinute, 60_000);
     this.slots = new Map(providers.map((p) => [p.id, new Semaphore(p.maxConcurrency)]));
@@ -117,7 +119,10 @@ export class AiService {
       return;
     }
     const provider = route.provider;
-    const model = input.model && !route.rerouted ? input.model : provider.defaultModel;
+    const model =
+      input.model && !route.rerouted
+        ? input.model
+        : ((await this.settings?.getEffectiveDefaultModel(provider)) ?? provider.defaultModel);
     await this.assertWithinBudget(provider);
 
     // Linked to the caller's signal, and aborted when the consumer stops iterating early.
@@ -186,17 +191,19 @@ export class AiService {
 
   private async assertWithinBudget(provider: LlmProvider): Promise<void> {
     if (!(provider instanceof CloudLlmProvider)) return;
+    const budget = (await this.settings?.getEffectiveCloudBudgetUsd(provider)) ?? provider.monthlyBudgetUsd;
     const spent = await this.usage.monthToDateCostUsd(provider.id);
-    if (spent >= provider.monthlyBudgetUsd) {
+    if (spent >= budget) {
       throw new LlmError(
         'budget_exceeded',
-        `Monthly budget for ${provider.id} reached (${spent.toFixed(2)} / ${provider.monthlyBudgetUsd} USD)`,
+        `Monthly budget for ${provider.id} reached (${spent.toFixed(2)} / ${budget} USD)`,
       );
     }
   }
 
   private async withinBudget(provider: LlmProvider): Promise<boolean> {
     if (!(provider instanceof CloudLlmProvider)) return true;
-    return (await this.usage.monthToDateCostUsd(provider.id)) < provider.monthlyBudgetUsd;
+    const budget = (await this.settings?.getEffectiveCloudBudgetUsd(provider)) ?? provider.monthlyBudgetUsd;
+    return (await this.usage.monthToDateCostUsd(provider.id)) < budget;
   }
 }

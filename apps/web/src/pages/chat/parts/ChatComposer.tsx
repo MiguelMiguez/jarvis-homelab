@@ -33,6 +33,10 @@ interface ChatComposerProps {
   onModelChange: (value: string) => void;
   modelOptions: ModelOption[];
   modelsLoading: boolean;
+  /** Optional specialist agent selector (defaults to automatic routing). */
+  agentId?: string;
+  onAgentChange?: (value: string) => void;
+  agentOptions?: ModelOption[];
   /** Only for a conversation that does not exist yet (sensitivity is set at creation). */
   newSensitivity?: ConversationSensitivity;
   onNewSensitivityChange?: (value: ConversationSensitivity) => void;
@@ -61,6 +65,9 @@ export const ChatComposer = ({
   onModelChange,
   modelOptions,
   modelsLoading,
+  agentId,
+  onAgentChange,
+  agentOptions,
   newSensitivity,
   onNewSensitivityChange,
   voice,
@@ -87,6 +94,17 @@ export const ChatComposer = ({
       onChange: onModelChange,
     },
   ];
+  if (agentOptions && agentOptions.length > 0 && onAgentChange) {
+    settings.unshift({
+      kind: 'select',
+      id: 'agent',
+      label: 'Agente',
+      options: agentOptions,
+      value: agentId ?? 'auto',
+      disabled: busy,
+      onChange: onAgentChange,
+    });
+  }
   if (newSensitivity && onNewSensitivityChange) {
     settings.unshift({
       kind: 'segmented',

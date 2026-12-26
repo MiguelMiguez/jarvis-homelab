@@ -52,4 +52,9 @@ describe('JSON body limits (e2e)', () => {
   it('applies the 100 kB limit to the other voice endpoints', async () => {
     await post('/api/v1/voice/synthesize', json(150_000)).expect(413);
   });
+
+  it('allows up to 4 MB on POST /api/v1/voice/satellite/turn and rejects over 4 MB with 413', async () => {
+    await post('/api/v1/voice/satellite/turn', json(1_000_000)).expect(503);
+    await post('/api/v1/voice/satellite/turn', json(4_300_000)).expect(413);
+  });
 });

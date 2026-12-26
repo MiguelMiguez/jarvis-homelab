@@ -126,12 +126,7 @@ export class ToolsService {
         status: 'pending_approval',
         approvalId: invocation.approval!.id,
       });
-      void this.ntfy?.sendBestEffort({
-        title: `JARVIS: aprobación L2 pendiente (${tool.id})`,
-        message: `Solicitada por ${user.username} (origen: ${request.source}). Revisá Aprobaciones antes de ${expiresAt.toISOString()}.`,
-        priority: 4,
-        tags: ['warning', 'shield'],
-      });
+      void this.notifyAdminsApprovalPending(tool.id, user.username, request.source, expiresAt);
       return {
         invocationId: invocation.id,
         toolId: tool.id,
@@ -302,6 +297,39 @@ export class ToolsService {
       );
     }
     return instanceToPlain(instance);
+  }
+
+  private async notifyAdminsApprovalPending(
+    toolId: string,
+    username: string,
+    source: string,
+    expiresAt: Date,
+  ): Promise<void> {
+    if (!this.ntfy) return;
+    const payload = {
+      title: `JARVIS: aprobación L2 pendiente (${toolId})`,
+      message: `Solicitada por ${username} (origen: ${source}). Revisá Aprobaciones antes de ${expiresAt.toISOString()}.`,
+      priority: 4 as const,
+      tags: ['warning', 'shield'],
+    };
+
+    const topics = new Set<string>();
+    if (typeof this.prisma.user?.findMany === 'function') {
+      const admins = await this.prisma.user
+        .findMany({
+          where: { role: 'admin', disabledAt: null },
+          select: { profile: { select: { ntfyTopic: true } } },
+        })
+        .catch(() => []);
+      for (const admin of admins) {
+        if (admin.profile?.ntfyTopic) topics.add(admin.profile.ntfyTopic);
+      }
+    }
+
+    await this.ntfy.sendBestEffort(payload);
+    for (const topic of topics) {
+      await this.ntfy.sendBestEffort({ ...payload, topic });
+    }
   }
 
   private auditDenied(request: InvokeRequest, reason: string, tool?: ToolDefinition) {

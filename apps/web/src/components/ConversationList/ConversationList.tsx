@@ -1,4 +1,4 @@
-import { Check, MessageSquare, Pencil, X } from 'lucide-react';
+import { Check, MessageSquare, Pencil, Search, X } from 'lucide-react';
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { cx } from '../../utils/classNames';
 import { Button } from '../Button';
@@ -6,6 +6,7 @@ import { EmptyState } from '../EmptyState';
 import { ErrorState } from '../ErrorState';
 import { IconButton } from '../IconButton';
 import { IndicatorDot, type IndicatorDotTone } from '../IndicatorDot';
+import { Input } from '../Input';
 import { Loader } from '../Loader';
 import type {
   ConversationListItem,
@@ -85,6 +86,7 @@ export const ConversationList = ({
   activeId,
   onSelect,
   onRename,
+  search,
   ariaLabel,
   untitledLabel = 'Sin título',
   renameLabel = 'Renombrar',
@@ -162,11 +164,23 @@ export const ConversationList = ({
 
   return (
     <nav className={cx('conversation-list', className)} aria-label={ariaLabel}>
-      {primaryAction && (
+      {(primaryAction || search) && (
         <div className="conversation-list__header">
-          <Button icon={primaryAction.icon} fullWidth onClick={primaryAction.onClick} disabled={primaryAction.disabled}>
-            {primaryAction.label}
-          </Button>
+          {primaryAction && (
+            <Button icon={primaryAction.icon} fullWidth onClick={primaryAction.onClick} disabled={primaryAction.disabled}>
+              {primaryAction.label}
+            </Button>
+          )}
+          {search && (
+            <Input
+              type="search"
+              icon={Search}
+              aria-label={search.ariaLabel ?? 'Buscar conversaciones'}
+              placeholder={search.placeholder ?? 'Buscar…'}
+              value={search.value}
+              onChange={(event) => search.onChange(event.target.value)}
+            />
+          )}
         </div>
       )}
       <div className="conversation-list__body">

@@ -101,6 +101,44 @@ describe('buildSystemPrompt', () => {
       expect(prompt).toMatch(/Fecha\/hora local: \S+/);
     }
   });
+
+  it('includes memory provenance and RAG knowledge chunks when present', () => {
+    const prompt = buildSystemPrompt({
+      ...personal,
+      memories: [
+        {
+          id: 'm1',
+          category: 'decision',
+          kind: 'decision',
+          project: 'jarvis',
+          content: 'Usar pgvector',
+          updatedAt: '2026-12-26T12:00:00.000Z',
+        },
+      ],
+      knowledgeChunks: [
+        {
+          title: 'ADR-0026',
+          sourceType: 'project_doc',
+          project: 'jarvis',
+          content: 'Búsqueda híbrida RRF sobre PG17.',
+        },
+      ],
+    });
+    expect(prompt).toContain('[decision | decision | proyecto: jarvis | 2026-12-26] (m1) Usar pgvector');
+    expect(prompt).toContain('--- Conocimiento relevante (RAG local) ---');
+    expect(prompt).toContain('[ADR-0026 · jarvis]');
+  });
+
+  it('includes rolling conversation summary and multi-step planning rule when applicable', () => {
+    const prompt = buildSystemPrompt(
+      personal,
+      { hasTools: true, hasPersonalTools: true },
+      'Decidimos usar pgvector y conservar FTS como respaldo.',
+    );
+    expect(prompt).toContain('--- Resumen previo de la conversación ---');
+    expect(prompt).toContain('Decidimos usar pgvector y conservar FTS como respaldo.');
+    expect(prompt).toContain('hechos confirmados, inferencias y recomendaciones');
+  });
 });
 
 describe('titleFrom', () => {

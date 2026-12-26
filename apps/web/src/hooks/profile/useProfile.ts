@@ -1,5 +1,7 @@
 import { useCallback, useState } from 'react';
 import type {
+  KnowledgeDocumentSummary,
+  KnowledgeDraft,
   MemoryDraft,
   ProfileFieldErrors,
   ProfileFormField,
@@ -13,12 +15,16 @@ import type {
 import {
   createMemory,
   createReminder,
+  deleteKnowledgeDocument,
   deleteMemory,
   getProfile,
+  listKnowledgeDocuments,
   listMemories,
   listReminders,
+  updateMemory,
   updateProfile,
   updateReminder,
+  upsertKnowledgeDocument,
 } from '../../services/profile.service';
 import { getErrorMessage } from '../../utils/errors';
 import { hasFieldErrors, validateProfileForm } from '../../utils/profileValidation';
@@ -28,16 +34,17 @@ import { useNotification } from '../useNotification';
 /** Applies a local change to the loaded overview (no-op while nothing is loaded). */
 export type ProfileOverviewUpdater = (update: (current: ProfileOverview) => ProfileOverview) => void;
 
-/** Profile + memories + pending reminders, loaded together (one loading/error state). */
+/** Profile + memories + RAG knowledge docs + pending reminders, loaded together. */
 export function useProfileOverview() {
   const resource = useAsyncResource<ProfileOverview>(
     async (signal) => {
-      const [profile, memories, reminders] = await Promise.all([
+      const [profile, memories, knowledgeDocs, reminders] = await Promise.all([
         getProfile({ signal }),
-        listMemories({}, { signal }),
+        listMemories({ status: 'all' }, { signal }),
+        listKnowledgeDocuments({}, { signal }),
         listReminders({ status: 'pending' }, { signal }),
       ]);
-      return { profile, memories, reminders };
+      return { profile, memories, knowledgeDocs, reminders };
     },
     'profile',
     'No se pudo cargar tu perfil',
@@ -97,13 +104,14 @@ export function useProfileForm(profile: UserProfile | null, update: ProfileOverv
   return { values, setField, fieldErrors, saving, save };
 }
 
-const EMPTY_MEMORY_DRAFT: MemoryDraft = { category: 'general', content: '' };
+const EMPTY_MEMORY_DRAFT: MemoryDraft = { category: 'general', kind: 'fact', project: '', content: '' };
 
-/** Add memories and delete them behind a confirmation dialog. */
+/** Add enriched memories, toggle active/outdated status, and delete behind a confirmation dialog. */
 export function useMemoryActions(update: ProfileOverviewUpdater) {
   const notification = useNotification();
   const [draft, setDraft] = useState<MemoryDraft>(EMPTY_MEMORY_DRAFT);
   const [adding, setAdding] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<UserMemory | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -114,16 +122,51 @@ export function useMemoryActions(update: ProfileOverviewUpdater) {
   const add = async () => {
     const content = draft.content.trim();
     if (!content) return;
+    const project = draft.project.trim() || undefined;
     setAdding(true);
     try {
-      const created = await createMemory({ category: draft.category, content });
-      update((current) => ({ ...current, memories: [created, ...current.memories] }));
+      const created = await createMemory({
+        category: draft.category,
+        kind: draft.kind,
+        project,
+        content,
+      });
+      const { potentialConflicts, ...memory } = created;
+      update((current) => ({ ...current, memories: [memory, ...current.memories] }));
       setDraft((current) => ({ ...current, content: '' }));
-      notification.success('Recuerdo guardado en tu memoria local.', { title: 'Recuerdo agregado' });
+      if (potentialConflicts && potentialConflicts.length > 0) {
+        notification.warning(
+          `Se detectaron ${potentialConflicts.length} recuerdo(s) activo(s) similar(es). Revisá si conviene marcarlos como desactualizados.`,
+          { title: 'Recuerdo guardado con posible conflicto' },
+        );
+      } else {
+        notification.success('Recuerdo guardado en tu memoria local.', { title: 'Recuerdo agregado' });
+      }
     } catch (reason) {
       notification.error(getErrorMessage(reason), { title: 'No se pudo guardar' });
     } finally {
       setAdding(false);
+    }
+  };
+
+  const toggleOutdated = async (memory: UserMemory) => {
+    const nextStatus = memory.status === 'active' ? 'outdated' : 'active';
+    setTogglingId(memory.id);
+    try {
+      const updated = await updateMemory(memory.id, { status: nextStatus });
+      update((current) => ({
+        ...current,
+        memories: current.memories.map((item) => (item.id === memory.id ? updated : item)),
+      }));
+      notification.success(
+        nextStatus === 'outdated'
+          ? 'Recuerdo marcado como desactualizado (no se usará en nuevos chats).'
+          : 'Recuerdo reactivado.',
+      );
+    } catch (reason) {
+      notification.error(getErrorMessage(reason), { title: 'No se pudo actualizar' });
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -150,6 +193,85 @@ export function useMemoryActions(update: ProfileOverviewUpdater) {
     setDraftField,
     adding,
     add,
+    togglingId,
+    toggleOutdated,
+    pendingDelete,
+    requestDelete: setPendingDelete,
+    cancelDelete,
+    confirmDelete,
+    deleting,
+  };
+}
+
+const EMPTY_KNOWLEDGE_DRAFT: KnowledgeDraft = { sourceType: 'note', title: '', project: '', content: '' };
+
+/** Index/replace and delete personal RAG knowledge documents. */
+export function useKnowledgeActions(update: ProfileOverviewUpdater) {
+  const notification = useNotification();
+  const [draft, setDraft] = useState<KnowledgeDraft>(EMPTY_KNOWLEDGE_DRAFT);
+  const [saving, setSaving] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<KnowledgeDocumentSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const setDraftField = useCallback(<K extends keyof KnowledgeDraft>(field: K, value: KnowledgeDraft[K]) => {
+    setDraft((current) => ({ ...current, [field]: value }));
+  }, []);
+
+  const save = async () => {
+    const title = draft.title.trim();
+    const content = draft.content.trim();
+    if (!title || !content) return;
+    setSaving(true);
+    try {
+      const saved = await upsertKnowledgeDocument({
+        sourceType: draft.sourceType,
+        title,
+        project: draft.project.trim() || undefined,
+        content,
+      });
+      update((current) => {
+        const filtered = current.knowledgeDocs.filter(
+          (doc) => !(doc.sourceType === saved.sourceType && doc.sourceKey === saved.sourceKey),
+        );
+        return { ...current, knowledgeDocs: [saved, ...filtered] };
+      });
+      setDraft((current) => ({ ...current, title: '', content: '' }));
+      notification.success(`Documento indexado en ${saved.chunkCount} fragmento(s).`, { title: 'Conocimiento guardado' });
+    } catch (reason) {
+      notification.error(getErrorMessage(reason), { title: 'No se pudo indexar' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    const { sourceType, sourceKey } = pendingDelete;
+    setDeleting(true);
+    try {
+      await deleteKnowledgeDocument(sourceType, sourceKey);
+      update((current) => ({
+        ...current,
+        knowledgeDocs: current.knowledgeDocs.filter(
+          (doc) => !(doc.sourceType === sourceType && doc.sourceKey === sourceKey),
+        ),
+      }));
+      notification.success('Documento eliminado de la base de conocimiento.');
+    } catch (reason) {
+      notification.error(getErrorMessage(reason), { title: 'No se pudo eliminar' });
+    } finally {
+      setDeleting(false);
+      setPendingDelete(null);
+    }
+  };
+
+  const cancelDelete = useCallback(() => setPendingDelete(null), []);
+
+  return {
+    draft,
+    setDraftField,
+    saving,
+    save,
     pendingDelete,
     requestDelete: setPendingDelete,
     cancelDelete,

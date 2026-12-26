@@ -36,6 +36,9 @@ export class NtfyClient {
     }
 
     const topic = msg.topic ?? ntfy.topic;
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(topic)) {
+      throw new ToolError('invalid_arguments', 'Tópico ntfy inválido.');
+    }
     const base = ntfy.baseUrl.replace(/\/+$/, '');
     const headers: Record<string, string> = {
       'content-type': 'text/plain; charset=utf-8',

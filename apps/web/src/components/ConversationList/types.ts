@@ -36,12 +36,21 @@ export interface ConversationListItemStatus {
   label: string;
 }
 
+export interface ConversationListSearch {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  ariaLabel?: string;
+}
+
 export interface ConversationListProps {
   items: readonly ConversationListItem[];
   activeId?: string;
   onSelect: (id: string) => void;
   /** Enables inline rename (Enter saves, Esc cancels). */
   onRename?: (id: string, title: string) => void | Promise<void>;
+  /** Optional search box rendered below the primary action. */
+  search?: ConversationListSearch;
   ariaLabel: string;
   /** Placeholder when a title is empty. */
   untitledLabel?: string;

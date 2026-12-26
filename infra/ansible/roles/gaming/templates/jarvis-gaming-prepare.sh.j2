@@ -21,6 +21,11 @@ readonly CONTAINERS=(
   {{ container | quote }}
 {% endfor %}
 )
+readonly HOST_UNITS=(
+{% for unit in gaming_stop_host_units | default([]) %}
+  {{ unit | quote }}
+{% endfor %}
+)
 
 log() { printf 'jarvis-gaming-prepare: %s\n' "$*"; }
 
@@ -50,6 +55,24 @@ unload_ollama_models() {
   done <<< "$models"
 }
 unload_ollama_models
+
+# 2b) Stop host systemd units that compete for CPU/mic/wakeword (e.g. jarvis-voice-satellite.service).
+for unit in "${HOST_UNITS[@]}"; do
+  [ -n "$unit" ] || continue
+  if ! [[ "$unit" =~ ^jarvis-[a-z0-9-]+\.service$ ]]; then
+    log "ignoring unexpected host unit entry"
+    continue
+  fi
+  if systemctl is-active --quiet "$unit" 2>/dev/null; then
+    grep -qxF -- "$unit" "${STATE_DIR}/stopped-units" 2>/dev/null \
+      || printf '%s\n' "$unit" >> "${STATE_DIR}/stopped-units"
+    if systemctl stop --no-block "$unit" >/dev/null 2>&1; then
+      log "stopped unit ${unit}"
+    else
+      log "could not stop unit ${unit}"
+    fi
+  fi
+done
 
 # 3) Stop the GPU/IO-heavy containers that are running. Each one is recorded BEFORE being stopped.
 to_stop=()

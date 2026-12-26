@@ -10,10 +10,13 @@ import { Select } from '../../components/Select';
 import { usePollingInterval, type PollingIntervalValue } from '../../hooks/dashboard/usePollingInterval';
 import { useSystemStatus } from '../../hooks/dashboard/useSystemStatus';
 import { formatTime } from '../../utils/format';
+import { AdguardSection } from './sections/AdguardSection';
 import { ContainersSection } from './sections/ContainersSection';
 import { DisksSection } from './sections/DisksSection';
+import { EndpointsHealthSection } from './sections/EndpointsHealthSection';
 import { GpuSection } from './sections/GpuSection';
 import { HostSection } from './sections/HostSection';
+import { MetricsHistorySection } from './sections/MetricsHistorySection';
 import { OllamaSection } from './sections/OllamaSection';
 import { RecentActivity } from './sections/RecentActivity';
 import { ServicesSection } from './sections/ServicesSection';
@@ -98,12 +101,18 @@ export const DashboardPage = () => {
 
         <SmartSection smart={data.smart} />
 
-        <ContainersSection containers={data.containers} />
+        <MetricsHistorySection />
+
+        <EndpointsHealthSection />
+
+        <ContainersSection containers={data.containers} canViewLogs={isAdmin} />
 
         <div className="dashboard-page__grid dashboard-page__grid--wide">
           <OllamaSection ollama={data.ollama} />
-          {isAdmin && <RecentActivity />}
+          {isAdmin && <AdguardSection />}
         </div>
+
+        {isAdmin && <RecentActivity />}
       </>
     );
   };

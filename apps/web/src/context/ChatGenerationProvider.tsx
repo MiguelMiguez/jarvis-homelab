@@ -188,7 +188,12 @@ export const ChatGenerationProvider = ({ children }: ChatGenerationProviderProps
       const outcome = await runStream(conversationId, (callbacks) =>
         streamMessage(
           conversationId,
-          { content, provider: options.provider || undefined, model: options.model || undefined },
+          {
+            content,
+            provider: options.provider || undefined,
+            model: options.model || undefined,
+            agentId: options.agentId && options.agentId !== 'auto' ? options.agentId : undefined,
+          },
           callbacks,
         ).then(() => true),
       );

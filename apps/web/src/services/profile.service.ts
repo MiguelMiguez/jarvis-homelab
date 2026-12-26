@@ -1,11 +1,18 @@
 import type {
   CreateMemoryRequest,
+  CreateMemoryResponse,
   CreateReminderRequest,
+  KnowledgeDocumentSummary,
+  KnowledgeSourceType,
   MemoryCategory,
+  MemoryKind,
+  MemoryStatusFilter,
   Reminder,
   ReminderStatus,
+  UpdateMemoryRequest,
   UpdateProfileRequest,
   UpdateReminderRequest,
+  UpsertKnowledgeDocumentRequest,
   UserMemory,
   UserProfile,
 } from '../interfaces';
@@ -24,18 +31,43 @@ export function updateProfile(body: UpdateProfileRequest): Promise<UserProfile> 
 }
 
 export function listMemories(
-  query: { category?: MemoryCategory; q?: string } = {},
+  query: {
+    category?: MemoryCategory;
+    kind?: MemoryKind;
+    status?: MemoryStatusFilter;
+    project?: string;
+    q?: string;
+  } = {},
   options: SignalOption = {},
 ): Promise<UserMemory[]> {
   return api.get<UserMemory[]>('/profile/memories', { ...options, query });
 }
 
-export function createMemory(body: CreateMemoryRequest): Promise<UserMemory> {
-  return api.post<UserMemory>('/profile/memories', body);
+export function createMemory(body: CreateMemoryRequest): Promise<CreateMemoryResponse> {
+  return api.post<CreateMemoryResponse>('/profile/memories', body);
+}
+
+export function updateMemory(id: string, body: UpdateMemoryRequest): Promise<UserMemory> {
+  return api.patch<UserMemory>(`/profile/memories/${encodeURIComponent(id)}`, body);
 }
 
 export function deleteMemory(id: string): Promise<void> {
   return api.delete<void>(`/profile/memories/${encodeURIComponent(id)}`);
+}
+
+export function listKnowledgeDocuments(
+  query: { project?: string } = {},
+  options: SignalOption = {},
+): Promise<KnowledgeDocumentSummary[]> {
+  return api.get<KnowledgeDocumentSummary[]>('/profile/knowledge', { ...options, query });
+}
+
+export function upsertKnowledgeDocument(body: UpsertKnowledgeDocumentRequest): Promise<KnowledgeDocumentSummary> {
+  return api.post<KnowledgeDocumentSummary>('/profile/knowledge', body);
+}
+
+export function deleteKnowledgeDocument(sourceType: KnowledgeSourceType, sourceKey: string): Promise<void> {
+  return api.delete<void>('/profile/knowledge', { query: { sourceType, sourceKey } });
 }
 
 export function listReminders(

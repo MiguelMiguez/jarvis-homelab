@@ -1,7 +1,16 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiPayloadTooLargeResponse, ApiTags, ApiTooManyRequestsResponse } from '@nestjs/swagger';
-import { ApiAuth } from '../auth/auth.decorators.js';
+import { Body, Controller, Get, Ip, Post, Res, UseGuards } from '@nestjs/common';
 import {
+  ApiHeader,
+  ApiOkResponse,
+  ApiOperation,
+  ApiPayloadTooLargeResponse,
+  ApiTags,
+  ApiTooManyRequestsResponse,
+} from '@nestjs/swagger';
+import type { Response } from 'express';
+import { ApiAuth, Public } from '../auth/auth.decorators.js';
+import {
+  SatelliteTurnRequestDto,
   SynthesizeRequestDto,
   SynthesizeResponseDto,
   TranscribeRequestDto,
@@ -9,6 +18,8 @@ import {
   VoiceStatusDto,
 } from './dto/voice.dto.js';
 import { VoiceRateLimitGuard } from './voice-rate-limit.guard.js';
+import { VOICE_SATELLITE_SECRET_HEADER, VoiceSatelliteSecretGuard } from './voice-satellite-secret.guard.js';
+import { VoiceSatelliteService } from './voice-satellite.service.js';
 import { extractPcmFromWav } from './wav-utils.js';
 import { WyomingClient } from './wyoming.client.js';
 
@@ -16,7 +27,10 @@ import { WyomingClient } from './wyoming.client.js';
 @ApiAuth()
 @Controller('voice')
 export class VoiceController {
-  constructor(private readonly wyoming: WyomingClient) {}
+  constructor(
+    private readonly wyoming: WyomingClient,
+    private readonly satellite: VoiceSatelliteService,
+  ) {}
 
   @Get('status')
   @ApiOperation({ summary: 'Check whether local Wyoming STT/TTS services are configured' })
@@ -46,5 +60,20 @@ export class VoiceController {
   async synthesize(@Body() body: SynthesizeRequestDto): Promise<SynthesizeResponseDto> {
     const wav = await this.wyoming.synthesize(body.text);
     return { audioBase64: wav.toString('base64'), mimeType: 'audio/wav' };
+  }
+
+  @Public()
+  @Post('satellite/turn')
+  @UseGuards(VoiceSatelliteSecretGuard)
+  @ApiHeader({ name: VOICE_SATELLITE_SECRET_HEADER, required: true })
+  @ApiOperation({ summary: 'Host-only hands-free voice turn (streams NDJSON transcript + sentence WAVs)' })
+  @ApiPayloadTooLargeResponse({ description: 'JSON body over 4 MB' })
+  @ApiTooManyRequestsResponse({ description: 'rate_limited (per IP)' })
+  async satelliteTurn(
+    @Body() body: SatelliteTurnRequestDto,
+    @Res() res: Response,
+    @Ip() ip?: string,
+  ): Promise<void> {
+    await this.satellite.handleTurn(body, res, ip);
   }
 }

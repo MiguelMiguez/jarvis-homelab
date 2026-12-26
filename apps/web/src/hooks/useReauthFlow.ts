@@ -28,16 +28,16 @@ export function isReauthCancelled(error: unknown): error is ReauthCancelledError
 export interface ReauthDialogState {
   open: boolean;
   submitting: boolean;
+  totpRequired: boolean;
   error: string | null;
-  onSubmit: (password: string) => void;
+  onSubmit: (password: string, totpCode?: string) => void;
   onCancel: () => void;
 }
 
 export interface UseReauthFlowResult {
   /**
    * Runs `action`; if the API answers 403 `reauthentication_required`, opens the dialog, calls
-   * POST /auth/reauthenticate with the password and retries `action` once. Rejects with
-   * ReauthCancelledError if the step-up does not complete, or with the action's own error.
+   * POST /auth/reauthenticate with the password (and TOTP if enabled) and retries `action` once.
    */
   runWithReauth: <T>(action: () => Promise<T>) => Promise<T>;
   /** Spread onto <ReauthDialog />. */
@@ -52,16 +52,17 @@ interface PendingAction {
 
 const REAUTH_ERROR_MESSAGES = {
   byStatus: {
-    401: 'Contraseña incorrecta',
+    401: 'Contraseña o código 2FA incorrectos',
     429: 'Demasiados intentos. Esperá unos minutos antes de reintentar.',
   },
 };
 
 export function useReauthFlow(): UseReauthFlowResult {
-  const { reauthenticate } = useAuth();
+  const { user, reauthenticate } = useAuth();
   const pending = useRef<PendingAction | null>(null);
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [totpRequired, setTotpRequired] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   /** Clears the prompt and rejects its promise. */
@@ -70,6 +71,7 @@ export function useReauthFlow(): UseReauthFlowResult {
     pending.current = null;
     setOpen(false);
     setSubmitting(false);
+    setTotpRequired(false);
     setError(null);
     current?.reject(new ReauthCancelledError(reason));
   }, []);
@@ -83,45 +85,53 @@ export function useReauthFlow(): UseReauthFlowResult {
     [],
   );
 
-  const runWithReauth = useCallback(<T,>(action: () => Promise<T>): Promise<T> => {
-    return action().catch((reason: unknown) => {
-      if (!isReauthRequired(reason)) throw reason;
-      // Only one step-up at a time: a previous prompt is replaced.
-      pending.current?.reject(new ReauthCancelledError('superseded'));
-      return new Promise<T>((resolve, reject) => {
-        pending.current = { run: action, resolve: (value) => resolve(value as T), reject };
-        setError(null);
-        setOpen(true);
+  const runWithReauth = useCallback(
+    <T,>(action: () => Promise<T>): Promise<T> => {
+      return action().catch((reason: unknown) => {
+        if (!isReauthRequired(reason)) throw reason;
+        // Only one step-up at a time: a previous prompt is replaced.
+        pending.current?.reject(new ReauthCancelledError('superseded'));
+        return new Promise<T>((resolve, reject) => {
+          pending.current = { run: action, resolve: (value) => resolve(value as T), reject };
+          setTotpRequired(Boolean(user?.totpEnabled));
+          setError(null);
+          setOpen(true);
+        });
       });
-    });
-  }, []);
+    },
+    [user?.totpEnabled],
+  );
 
   const onSubmit = useCallback(
-    (password: string) => {
+    (password: string, totpCode?: string) => {
       const current = pending.current;
       if (!current) return;
       setSubmitting(true);
       setError(null);
-      reauthenticate(password)
+      reauthenticate(password, totpCode)
         .then(() => {
           // Cancelled, replaced or unmounted while the password was being checked: do nothing.
           if (pending.current !== current) return;
           pending.current = null;
           setOpen(false);
           setSubmitting(false);
+          setTotpRequired(false);
           current.run().then(current.resolve, current.reject);
         })
         .catch(async (reason: unknown) => {
           const kind = await resolveReauthFailure(reason);
           if (pending.current !== current) return;
           if (kind === 'session_expired') {
-            // Not a wrong password: the session is gone. Close, clear auth -> ProtectedRoute
-            // redirects to /login (returning here afterwards).
             abandon('session_expired');
             notifyUnauthorized();
             return;
           }
           setSubmitting(false);
+          if (kind === 'totp_required') {
+            setTotpRequired(true);
+            setError('Ingresá el código de tu app autenticadora (o un código de recuperación).');
+            return;
+          }
           setError(getErrorMessage(reason, REAUTH_ERROR_MESSAGES));
         });
     },
@@ -130,5 +140,5 @@ export function useReauthFlow(): UseReauthFlowResult {
 
   const onCancel = useCallback(() => abandon('cancelled'), [abandon]);
 
-  return { runWithReauth, dialog: { open, submitting, error, onSubmit, onCancel } };
+  return { runWithReauth, dialog: { open, submitting, totpRequired, error, onSubmit, onCancel } };
 }

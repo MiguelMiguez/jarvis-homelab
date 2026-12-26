@@ -24,7 +24,7 @@ const conversationPath = (id: string) => `/conversations/${encodeURIComponent(id
 export function listConversations(query: ListConversationsQuery = {}, options: SignalOption = {}): Promise<ConversationPage> {
   return api.get<ConversationPage>('/conversations', {
     ...options,
-    query: { archived: query.archived, limit: query.limit, cursor: query.cursor },
+    query: { archived: query.archived, q: query.q, limit: query.limit, cursor: query.cursor },
   });
 }
 
@@ -69,6 +69,11 @@ export function resumeGeneration(
   options: { signal?: AbortSignal; onEvent: (event: SseEvent<ChatStreamEvents>) => void; onOpen?: () => void },
 ): Promise<boolean> {
   return getSse<ChatStreamEvents>(`${conversationPath(conversationId)}/generation/stream`, options);
+}
+
+/** Generates and persists a rolling summary of the conversation (indexes locally into RAG). */
+export function summarizeConversation(id: string): Promise<Conversation> {
+  return api.post<Conversation>(`${conversationPath(id)}/summarize`);
 }
 
 /**

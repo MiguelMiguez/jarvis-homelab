@@ -28,5 +28,8 @@ export const PROFILE_LIMITS = {
   localeMax: 16,
   longTextMax: 4000,
   memoryContentMax: 500,
+  memoryProjectMax: 64,
+  knowledgeTitleMax: 200,
+  knowledgeContentMax: 32_000,
   reminderTitleMax: 200,
 } as const;

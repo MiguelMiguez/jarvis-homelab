@@ -1,7 +1,24 @@
 import { Injectable } from '@nestjs/common';
-import { IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
-import type { MemoryCategory, ReminderStatus } from '../../generated/prisma/client.js';
-import { MEMORY_CATEGORIES, REMINDER_STATUSES } from '../../profile/dto/profile.dto.js';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+import type { MemoryCategory, MemoryKind, MemoryStatus, ReminderStatus } from '../../generated/prisma/client.js';
+import {
+  MEMORY_CATEGORIES,
+  MEMORY_KINDS,
+  MEMORY_STATUSES,
+  REMINDER_STATUSES,
+} from '../../profile/dto/profile.dto.js';
 import { formatLocalDateTime } from '../../profile/locale.js';
 import { ProfileService, type ChangeOrigin } from '../../profile/profile.service.js';
 import {
@@ -71,9 +88,22 @@ export class MemoryRecallArgs {
   category?: MemoryCategory;
 
   @IsOptional()
+  @IsIn(MEMORY_KINDS)
+  kind?: MemoryKind;
+
+  @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(64)
+  project?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
   query?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  includeOutdated?: boolean;
 
   @IsOptional()
   @IsInt()
@@ -82,11 +112,12 @@ export class MemoryRecallArgs {
   limit?: number;
 }
 
-/** L0: search or list the current user's personal memories. */
+/** L0: hybrid search or list of the current user's personal memories. */
 @Injectable()
 export class MemoryRecallTool implements ToolDefinition<MemoryRecallArgs> {
   readonly id = 'memory.recall';
-  readonly description = 'Busca o lista recuerdos personales guardados sobre el usuario.';
+  readonly description =
+    'Busca (búsqueda híbrida FTS + semántica cuando está disponible) o lista recuerdos personales guardados sobre el usuario.';
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -99,10 +130,24 @@ export class MemoryRecallTool implements ToolDefinition<MemoryRecallArgs> {
         enum: [...MEMORY_CATEGORIES],
         description: 'Categoría opcional para filtrar recuerdos.',
       },
+      kind: {
+        type: 'string',
+        enum: [...MEMORY_KINDS],
+        description: 'Tipo de procedencia opcional: fact, preference, decision o hypothesis.',
+      },
+      project: {
+        type: 'string',
+        maxLength: 64,
+        description: 'Nombre opcional del proyecto para filtrar recuerdos.',
+      },
       query: {
         type: 'string',
-        maxLength: 100,
-        description: 'Texto opcional para buscar dentro del contenido de los recuerdos.',
+        maxLength: 200,
+        description: 'Consulta opcional para búsqueda híbrida por significado o palabras clave.',
+      },
+      includeOutdated: {
+        type: 'boolean',
+        description: 'Si es true, incluye también recuerdos marcados como desactualizados.',
       },
       limit: LIMIT_PARAMETER,
     },
@@ -113,8 +158,26 @@ export class MemoryRecallTool implements ToolDefinition<MemoryRecallArgs> {
   constructor(private readonly profile: ProfileService) {}
 
   async execute(args: MemoryRecallArgs, context: ToolContext) {
+    if (args.query?.trim()) {
+      const { items, truncated } = await limited(args.limit, (take) =>
+        this.profile.searchMemories(context.user, args.query!, {
+          category: args.category,
+          kind: args.kind,
+          project: args.project,
+          includeOutdated: args.includeOutdated === true,
+          limit: take,
+        }),
+      );
+      return { count: items.length, truncated, memories: items };
+    }
     const { items, truncated } = await limited(args.limit, (take) =>
-      this.profile.listMemories(context.user, { category: args.category, q: args.query, limit: take }),
+      this.profile.listMemories(context.user, {
+        category: args.category,
+        kind: args.kind,
+        project: args.project,
+        status: args.includeOutdated === true ? 'all' : 'active',
+        limit: take,
+      }),
     );
     return { count: items.length, truncated, memories: items };
   }
@@ -125,18 +188,36 @@ export class MemoryRememberArgs {
   @IsIn(MEMORY_CATEGORIES)
   category?: MemoryCategory;
 
+  @IsOptional()
+  @IsIn(MEMORY_KINDS)
+  kind?: MemoryKind;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  project?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  sourceDetail?: string;
+
+  @IsOptional()
+  @IsUUID()
+  supersedesId?: string;
+
   @IsString()
   @MinLength(1)
   @MaxLength(500)
   content!: string;
 }
 
-/** L1: store a concise personal fact, preference, or routine learned from the user. */
+/** L1: store a concise personal fact, preference, routine or technical decision learned from the user. */
 @Injectable()
 export class MemoryRememberTool implements ToolDefinition<MemoryRememberArgs> {
   readonly id = 'memory.remember';
   readonly description =
-    'Guarda un recuerdo breve y útil sobre el usuario (preferencia, rutina, dato personal o proyecto).';
+    'Guarda un recuerdo breve y útil sobre el usuario (preferencia, rutina, dato, proyecto o decisión), con procedencia opcional y detección de conflictos.';
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -147,7 +228,27 @@ export class MemoryRememberTool implements ToolDefinition<MemoryRememberArgs> {
       category: {
         type: 'string',
         enum: [...MEMORY_CATEGORIES],
-        description: 'Categoría del recuerdo: general, preference, routine, fact o project.',
+        description: 'Categoría del recuerdo: general, preference, routine, fact, project o decision.',
+      },
+      kind: {
+        type: 'string',
+        enum: [...MEMORY_KINDS],
+        description: 'Naturaleza del dato: fact, preference, decision o hypothesis.',
+      },
+      project: {
+        type: 'string',
+        maxLength: 64,
+        description: 'Proyecto relacionado opcional (ej. jarvis-homelab).',
+      },
+      sourceDetail: {
+        type: 'string',
+        maxLength: 200,
+        description: 'Origen o contexto opcional de dónde surgió este recuerdo.',
+      },
+      supersedesId: {
+        type: 'string',
+        format: 'uuid',
+        description: 'UUID de un recuerdo previo que este nuevo dato reemplaza (lo marca como outdated).',
       },
       content: {
         type: 'string',
@@ -166,7 +267,85 @@ export class MemoryRememberTool implements ToolDefinition<MemoryRememberArgs> {
   execute(args: MemoryRememberArgs, context: ToolContext) {
     return this.profile.createMemory(
       context.user,
-      { category: args.category, content: args.content },
+      {
+        category: args.category,
+        kind: args.kind,
+        project: args.project,
+        sourceDetail: args.sourceDetail,
+        supersedesId: args.supersedesId,
+        content: args.content,
+      },
+      originOf(context),
+    );
+  }
+}
+
+export class MemoryUpdateArgs {
+  @IsUUID()
+  memoryId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  content?: string;
+
+  @IsOptional()
+  @IsIn(MEMORY_CATEGORIES)
+  category?: MemoryCategory;
+
+  @IsOptional()
+  @IsIn(MEMORY_KINDS)
+  kind?: MemoryKind;
+
+  @IsOptional()
+  @IsIn(MEMORY_STATUSES)
+  status?: MemoryStatus;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  project?: string;
+}
+
+/** L1: correct an existing memory or mark it outdated/active without deleting history. */
+@Injectable()
+export class MemoryUpdateTool implements ToolDefinition<MemoryUpdateArgs> {
+  readonly id = 'memory.update';
+  readonly description =
+    'Actualiza el texto, categoría, tipo, proyecto o estado (active/outdated) de un recuerdo personal por su ID.';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      memoryId: { type: 'string', format: 'uuid', description: 'UUID del recuerdo a modificar.' },
+      content: { type: 'string', minLength: 1, maxLength: 500, description: 'Nuevo texto del recuerdo.' },
+      category: { type: 'string', enum: [...MEMORY_CATEGORIES], description: 'Nueva categoría opcional.' },
+      kind: { type: 'string', enum: [...MEMORY_KINDS], description: 'Nuevo tipo opcional.' },
+      status: { type: 'string', enum: [...MEMORY_STATUSES], description: 'Estado: active o outdated.' },
+      project: { type: 'string', maxLength: 64, description: 'Proyecto opcional (cadena vacía para quitarlo).' },
+    },
+    required: ['memoryId'],
+    additionalProperties: false,
+  };
+  readonly argsType = MemoryUpdateArgs;
+
+  constructor(private readonly profile: ProfileService) {}
+
+  execute(args: MemoryUpdateArgs, context: ToolContext) {
+    return this.profile.updateMemory(
+      context.user,
+      args.memoryId,
+      {
+        content: args.content,
+        category: args.category,
+        kind: args.kind,
+        status: args.status,
+        project: args.project,
+      },
       originOf(context),
     );
   }
@@ -201,6 +380,107 @@ export class MemoryForgetTool implements ToolDefinition<MemoryForgetArgs> {
   async execute(args: MemoryForgetArgs, context: ToolContext) {
     await this.profile.deleteMemory(context.user, args.memoryId, originOf(context));
     return { deleted: true, memoryId: args.memoryId };
+  }
+}
+
+export class KnowledgeSearchArgs {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  query!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  project?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  limit?: number;
+}
+
+/** L0: search the current user's personal RAG knowledge chunks. */
+@Injectable()
+export class KnowledgeSearchTool implements ToolDefinition<KnowledgeSearchArgs> {
+  readonly id = 'knowledge.search';
+  readonly description =
+    'Busca fragmentos relevantes en la base de conocimiento personal (notas técnicas y documentación de proyectos).';
+  readonly category = 'read' as const;
+  readonly riskLevel = 'L0' as const;
+  readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      query: { type: 'string', minLength: 1, maxLength: 200, description: 'Pregunta o términos clave a buscar.' },
+      project: { type: 'string', maxLength: 64, description: 'Proyecto opcional para acotar la búsqueda.' },
+      limit: { type: 'integer', minimum: 1, maximum: 20, default: 6, description: 'Cantidad máxima de fragmentos (1-20).' },
+    },
+    required: ['query'],
+    additionalProperties: false,
+  };
+  readonly argsType = KnowledgeSearchArgs;
+
+  constructor(private readonly profile: ProfileService) {}
+
+  async execute(args: KnowledgeSearchArgs, context: ToolContext) {
+    const items = await this.profile.searchKnowledge(context.user, args.query, {
+      project: args.project,
+      limit: args.limit ?? 6,
+    });
+    return { count: items.length, results: items };
+  }
+}
+
+export class KnowledgeSaveNoteArgs {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  title!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(32_000)
+  content!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  project?: string;
+}
+
+/** L1: save or replace a technical note inside the user's personal RAG knowledge base. */
+@Injectable()
+export class KnowledgeSaveNoteTool implements ToolDefinition<KnowledgeSaveNoteArgs> {
+  readonly id = 'knowledge.save_note';
+  readonly description =
+    'Guarda o actualiza una nota o documento en la base de conocimiento personal (RAG local) para consultas futuras.';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      title: { type: 'string', minLength: 1, maxLength: 200, description: 'Título de la nota o documento.' },
+      content: { type: 'string', minLength: 1, maxLength: 32_000, description: 'Contenido completo a indexar.' },
+      project: { type: 'string', maxLength: 64, description: 'Proyecto asociado opcional.' },
+    },
+    required: ['title', 'content'],
+    additionalProperties: false,
+  };
+  readonly argsType = KnowledgeSaveNoteArgs;
+
+  constructor(private readonly profile: ProfileService) {}
+
+  execute(args: KnowledgeSaveNoteArgs, context: ToolContext) {
+    return this.profile.upsertKnowledgeDocument(
+      context.user,
+      { title: args.title, content: args.content, project: args.project, sourceType: 'note' },
+      originOf(context),
+    );
   }
 }
 
@@ -334,7 +614,10 @@ export const PERSONAL_TOOLS = [
   CurrentTimeTool,
   MemoryRecallTool,
   MemoryRememberTool,
+  MemoryUpdateTool,
   MemoryForgetTool,
+  KnowledgeSearchTool,
+  KnowledgeSaveNoteTool,
   ReminderListTool,
   ReminderCreateTool,
   ReminderCompleteTool,

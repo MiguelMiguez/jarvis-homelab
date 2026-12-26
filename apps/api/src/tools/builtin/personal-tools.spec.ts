@@ -5,10 +5,13 @@ import type { AuthenticatedUser } from '../../auth/auth.constants.js';
 import { assertValidTool } from '../tool-registry.js';
 import {
   CurrentTimeTool,
+  KnowledgeSaveNoteTool,
+  KnowledgeSearchTool,
   MemoryForgetTool,
   MemoryRecallArgs,
   MemoryRecallTool,
   MemoryRememberTool,
+  MemoryUpdateTool,
   ReminderCompleteTool,
   ReminderCreateTool,
   ReminderListArgs,
@@ -33,8 +36,12 @@ describe('Personal built-in tools', () => {
       updatedAt: null,
     })),
     listMemories: vi.fn(async () => []),
+    searchMemories: vi.fn(async () => []),
     createMemory: vi.fn(async (_u, dto) => ({ id: 'm1', category: dto.category ?? 'general', content: dto.content })),
+    updateMemory: vi.fn(async (_u, id, dto) => ({ id, ...dto })),
     deleteMemory: vi.fn(async () => undefined),
+    searchKnowledge: vi.fn(async () => []),
+    upsertKnowledgeDocument: vi.fn(async (_u, dto) => ({ sourceType: 'note', sourceKey: 'n', title: dto.title, chunkCount: 1 })),
     listReminders: vi.fn(async () => []),
     createReminder: vi.fn(async (_u, dto) => ({ id: 'r1', ...dto, status: 'pending' })),
     updateReminder: vi.fn(async (_u, id, dto) => ({ id, status: dto.status })),
@@ -44,7 +51,10 @@ describe('Personal built-in tools', () => {
     new CurrentTimeTool(profileMock as never),
     new MemoryRecallTool(profileMock as never),
     new MemoryRememberTool(profileMock as never),
+    new MemoryUpdateTool(profileMock as never),
     new MemoryForgetTool(profileMock as never),
+    new KnowledgeSearchTool(profileMock as never),
+    new KnowledgeSaveNoteTool(profileMock as never),
     new ReminderListTool(profileMock as never),
     new ReminderCreateTool(profileMock as never),
     new ReminderCompleteTool(profileMock as never),
@@ -64,15 +74,22 @@ describe('Personal built-in tools', () => {
     expect(res.localFormatted.length).toBeGreaterThan(5);
   });
 
-  it('memory.remember tags memories with source=assistant', async () => {
+  it('memory.remember passes provenance metadata and tags origin=assistant', async () => {
     const tool = new MemoryRememberTool(profileMock as never);
     await tool.execute(
-      { category: 'preference', content: 'Prefiere modo oscuro' },
+      { category: 'decision', kind: 'decision', project: 'jarvis', content: 'Usar pgvector' },
       { user: USER, invocationId: 'i2', signal: new AbortController().signal },
     );
     expect(profileMock.createMemory).toHaveBeenCalledWith(
       USER,
-      { category: 'preference', content: 'Prefiere modo oscuro' },
+      {
+        category: 'decision',
+        kind: 'decision',
+        project: 'jarvis',
+        sourceDetail: undefined,
+        supersedesId: undefined,
+        content: 'Usar pgvector',
+      },
       'assistant',
     );
   });
@@ -101,17 +118,44 @@ describe('Personal built-in tools', () => {
     expect(res.localFormatted.length).toBeGreaterThan(5);
   });
 
-  it('memory.recall defaults to 20 results and reports truncation', async () => {
+  it('memory.recall uses hybrid searchMemories when query is given and listMemories otherwise', async () => {
     const rows = Array.from({ length: 21 }, (_, i) => ({ id: `m${i}` }));
-    profileMock.listMemories.mockResolvedValueOnce(rows as never);
-    const res = await new MemoryRecallTool(profileMock as never).execute({ query: 'café' }, ctx());
-    expect(profileMock.listMemories).toHaveBeenLastCalledWith(USER, { category: undefined, q: 'café', limit: 21 });
+    profileMock.searchMemories.mockResolvedValueOnce(rows as never);
+    const res = await new MemoryRecallTool(profileMock as never).execute({ query: 'café', project: 'casa' }, ctx());
+    expect(profileMock.searchMemories).toHaveBeenLastCalledWith(USER, 'café', {
+      category: undefined,
+      kind: undefined,
+      project: 'casa',
+      includeOutdated: false,
+      limit: 21,
+    });
     expect(res).toMatchObject({ count: 20, truncated: true });
 
     profileMock.listMemories.mockResolvedValueOnce(rows.slice(0, 3) as never);
-    const small = await new MemoryRecallTool(profileMock as never).execute({ limit: 5 }, ctx());
-    expect(profileMock.listMemories).toHaveBeenLastCalledWith(USER, { category: undefined, q: undefined, limit: 6 });
+    const small = await new MemoryRecallTool(profileMock as never).execute({ limit: 5, includeOutdated: true }, ctx());
+    expect(profileMock.listMemories).toHaveBeenLastCalledWith(USER, {
+      category: undefined,
+      kind: undefined,
+      project: undefined,
+      status: 'all',
+      limit: 6,
+    });
     expect(small).toMatchObject({ count: 3, truncated: false });
+  });
+
+  it('knowledge.search and knowledge.save_note delegate to ProfileService', async () => {
+    await new KnowledgeSearchTool(profileMock as never).execute({ query: 'pgvector', project: 'jarvis' }, ctx('llm'));
+    expect(profileMock.searchKnowledge).toHaveBeenLastCalledWith(USER, 'pgvector', { project: 'jarvis', limit: 6 });
+
+    await new KnowledgeSaveNoteTool(profileMock as never).execute(
+      { title: 'Nota', content: 'Detalle técnico', project: 'jarvis' },
+      ctx('llm'),
+    );
+    expect(profileMock.upsertKnowledgeDocument).toHaveBeenLastCalledWith(
+      USER,
+      { title: 'Nota', content: 'Detalle técnico', project: 'jarvis', sourceType: 'note' },
+      'assistant',
+    );
   });
 
   it('reminder.list honours limit and reports truncation', async () => {
@@ -148,10 +192,29 @@ describe('Personal built-in tools', () => {
     await new ReminderCompleteTool(profileMock as never).execute({ reminderId: 'r1' }, ctx('user'));
     expect(profileMock.updateReminder).toHaveBeenLastCalledWith(USER, 'r1', { status: 'completed' }, 'user');
 
+    await new MemoryUpdateTool(profileMock as never).execute({ memoryId: 'm1', status: 'outdated' }, ctx('llm'));
+    expect(profileMock.updateMemory).toHaveBeenLastCalledWith(
+      USER,
+      'm1',
+      { content: undefined, category: undefined, kind: undefined, status: 'outdated', project: undefined },
+      'assistant',
+    );
+
     await new MemoryForgetTool(profileMock as never).execute({ memoryId: 'm1' }, ctx('llm'));
     expect(profileMock.deleteMemory).toHaveBeenLastCalledWith(USER, 'm1', 'assistant');
 
     await new MemoryRememberTool(profileMock as never).execute({ content: 'x' }, ctx('user'));
-    expect(profileMock.createMemory).toHaveBeenLastCalledWith(USER, { category: undefined, content: 'x' }, 'user');
+    expect(profileMock.createMemory).toHaveBeenLastCalledWith(
+      USER,
+      {
+        category: undefined,
+        kind: undefined,
+        project: undefined,
+        sourceDetail: undefined,
+        supersedesId: undefined,
+        content: 'x',
+      },
+      'user',
+    );
   });
 });

@@ -15,22 +15,26 @@ export interface ReauthDialogProps extends ReauthDialogState {
 interface ReauthFormProps {
   formId: string;
   submitting: boolean;
+  totpRequired: boolean;
   error: string | null;
-  onSubmit: (password: string) => void;
+  onSubmit: (password: string, totpCode?: string) => void;
 }
 
-/** Mounted only while the dialog is open, so the password never outlives the dialog. */
-const ReauthForm = ({ formId, submitting, error, onSubmit }: ReauthFormProps) => {
+/** Mounted only while the dialog is open, so credentials never outlive the dialog. */
+const ReauthForm = ({ formId, submitting, totpRequired, error, onSubmit }: ReauthFormProps) => {
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (password) onSubmit(password);
+    if (!password) return;
+    if (totpRequired && !totpCode.trim()) return;
+    onSubmit(password, totpCode.trim() || undefined);
   };
 
   return (
     <form id={formId} className="reauth-dialog__form" onSubmit={handleSubmit} noValidate>
-      <FormField label="Contraseña" error={error} required>
+      <FormField label="Contraseña" error={!totpRequired ? error : undefined} required>
         {(control) => (
           <Input
             {...control}
@@ -43,6 +47,22 @@ const ReauthForm = ({ formId, submitting, error, onSubmit }: ReauthFormProps) =>
           />
         )}
       </FormField>
+      {totpRequired && (
+        <FormField label="Código 2FA / recuperación" error={error} required>
+          {(control) => (
+            <Input
+              {...control}
+              type="text"
+              autoComplete="one-time-code"
+              maxLength={32}
+              placeholder="123456"
+              value={totpCode}
+              disabled={submitting}
+              onChange={(event) => setTotpCode(event.target.value)}
+            />
+          )}
+        </FormField>
+      )}
     </form>
   );
 };
@@ -51,6 +71,7 @@ const ReauthForm = ({ formId, submitting, error, onSubmit }: ReauthFormProps) =>
 export const ReauthDialog = ({
   open,
   submitting,
+  totpRequired,
   error,
   onSubmit,
   onCancel,
@@ -79,7 +100,13 @@ export const ReauthDialog = ({
         </>
       }
     >
-      <ReauthForm formId={formId} submitting={submitting} error={error} onSubmit={onSubmit} />
+      <ReauthForm
+        formId={formId}
+        submitting={submitting}
+        totpRequired={totpRequired}
+        error={error}
+        onSubmit={onSubmit}
+      />
     </Modal>
   );
 };

@@ -105,6 +105,37 @@ services:
     networks: [default, jarvis-ai]
     logging: *logging
 
+  openwakeword:
+    # Pinned tag verified on Docker Hub (ADR-0027); never "latest".
+    image: rhasspy/wyoming-openwakeword:2.1.0
+    profiles: [voice, wakeword]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    command:
+      [
+        "--preload-model",
+        "${OPENWAKEWORD_MODEL:-hey_jarvis}",
+        "--threshold",
+        "${OPENWAKEWORD_THRESHOLD:-0.5}",
+        "--trigger-level",
+        "${OPENWAKEWORD_TRIGGER_LEVEL:-1}",
+      ]
+    volumes:
+      - /srv/fast/openwakeword:/data
+    ports:
+      - "127.0.0.1:10400:10400"
+    mem_limit: ${OPENWAKEWORD_MEM_LIMIT:-256m}
+    cpus: ${OPENWAKEWORD_CPUS:-1}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import socket; s=socket.create_connection(('127.0.0.1',10400),3); s.close()\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    networks: [default, jarvis-ai]
+    logging: *logging
+
   searxng:
     # Pinned tag verified on Docker Hub on 2026-12-22 (searxng publishes date-commit tags; never
     # "latest"). Override with SEARXNG_TAG only with another verified tag (ADR-0024).

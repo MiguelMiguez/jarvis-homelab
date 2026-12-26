@@ -1,19 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import {
-  IsBoolean,
-  IsEnum,
-  IsInt,
-  IsNotEmpty,
-  IsNumber,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Matches,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
+import { IsBoolean, IsEnum, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { AGENT_SELECTOR_VALUES, type AgentSelector } from '../../agents/agent.types.js';
 import { ConversationSensitivity, MessageRole, MessageStatus } from '../../generated/prisma/client.js';
 import type { ActiveGenerationStatus } from '../chat-generation.js';
 
@@ -61,6 +49,13 @@ export class ListConversationsQueryDto {
   @IsBoolean()
   archived?: boolean;
 
+  @ApiPropertyOptional({ maxLength: 100, description: 'Case-insensitive search across title, summary and complete messages' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(100)
+  q?: string;
+
   @ApiPropertyOptional({ minimum: 1, maximum: 100, default: 20 })
   @IsOptional()
   @Type(() => Number)
@@ -104,6 +99,11 @@ export class SendMessageDto {
   @Min(0)
   @Max(2)
   temperature?: number;
+
+  @ApiPropertyOptional({ enum: AGENT_SELECTOR_VALUES, default: 'auto', description: 'Logical specialist agent (default: auto-routing)' })
+  @IsOptional()
+  @IsIn(AGENT_SELECTOR_VALUES)
+  agentId?: AgentSelector;
 }
 
 const ACTIVE_GENERATION_STATUSES: ActiveGenerationStatus[] = ['pending', 'streaming'];
@@ -124,6 +124,8 @@ export class ConversationDto {
   @ApiProperty({ format: 'uuid' }) id: string;
   @ApiProperty() title: string;
   @ApiProperty({ enum: ConversationSensitivity }) sensitivity: ConversationSensitivity;
+  @ApiPropertyOptional({ type: String, nullable: true }) summary: string | null;
+  @ApiPropertyOptional({ type: String, format: 'date-time', nullable: true }) summaryUpdatedAt: string | null;
   @ApiProperty({ format: 'date-time' }) createdAt: string;
   @ApiProperty({ format: 'date-time' }) updatedAt: string;
   @ApiPropertyOptional({ format: 'date-time', nullable: true }) archivedAt: string | null;

@@ -1,0 +1,113 @@
+---
+- name: Install voice satellite and webcam snapshot packages
+  ansible.builtin.apt:
+    name: "{{ voice_satellite_packages }}"
+    state: present
+    update_cache: false
+
+- name: Create dedicated unprivileged voice satellite user
+  ansible.builtin.user:
+    name: "{{ voice_satellite_user }}"
+    system: true
+    create_home: true
+    home: "/var/lib/{{ voice_satellite_user }}"
+    shell: /usr/sbin/nologin
+    password: "!"
+    groups: "{{ voice_satellite_groups }}"
+    append: false
+
+- name: Check linger status for voice satellite user
+  ansible.builtin.stat:
+    path: "/var/lib/systemd/linger/{{ voice_satellite_user }}"
+  register: voice_satellite_linger
+
+- name: Enable systemd linger for PipeWire user session
+  ansible.builtin.command:
+    cmd: "loginctl enable-linger {{ voice_satellite_user }}"
+  when: not voice_satellite_linger.stat.exists
+  changed_when: true
+
+- name: Read voice satellite user uid
+  ansible.builtin.command:
+    cmd: "id -u {{ voice_satellite_user }}"
+  register: voice_satellite_uid_cmd
+  changed_when: false
+  check_mode: false
+
+- name: Ensure voice satellite directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ voice_satellite_install_dir }}", owner: root, group: root, mode: "0755" }
+    - { path: "{{ voice_satellite_env_dir }}", owner: root, group: "{{ voice_satellite_user }}", mode: "0750" }
+    - { path: "/var/lib/{{ voice_satellite_user }}/.config/pipewire/pipewire.conf.d", owner: "{{ voice_satellite_user }}", group: "{{ voice_satellite_user }}", mode: "0755" }
+
+- name: Deploy PipeWire WebRTC echo-cancel drop-in
+  ansible.builtin.template:
+    src: 10-jarvis-aec.conf.j2
+    dest: "/var/lib/{{ voice_satellite_user }}/.config/pipewire/pipewire.conf.d/10-jarvis-aec.conf"
+    owner: "{{ voice_satellite_user }}"
+    group: "{{ voice_satellite_user }}"
+    mode: "0644"
+  when: voice_satellite_aec_enabled | bool
+  notify: Restart voice satellite
+
+- name: Deploy voice satellite and webcam snapshot scripts
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ voice_satellite_install_dir }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - { src: jarvis-voice-satellite.py.j2, dest: satellite.py }
+    - { src: jarvis-webcam-snapshot.py.j2, dest: webcam-snapshot.py }
+  notify:
+    - Restart voice satellite
+    - Restart webcam snapshot helper
+
+- name: Deploy voice satellite environment file (secrets only, mode 0600)
+  ansible.builtin.template:
+    src: satellite.env.j2
+    dest: "{{ voice_satellite_env_dir }}/satellite.env"
+    owner: "{{ voice_satellite_user }}"
+    group: "{{ voice_satellite_user }}"
+    mode: "0600"
+  no_log: true
+  notify:
+    - Restart voice satellite
+    - Restart webcam snapshot helper
+
+- name: Deploy systemd unit files
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/systemd/system/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: jarvis-voice-satellite.service.j2, dest: jarvis-voice-satellite.service }
+    - { src: jarvis-webcam-snapshot.service.j2, dest: jarvis-webcam-snapshot.service }
+  notify:
+    - Restart voice satellite
+    - Restart webcam snapshot helper
+
+- name: Reload systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Enable and start webcam snapshot helper when configured
+  ansible.builtin.systemd:
+    name: jarvis-webcam-snapshot.service
+    enabled: "{{ (voice_satellite_vision_enabled | bool) and (voice_satellite_vision_secret | length >= 32) }}"
+    state: "{{ 'started' if ((voice_satellite_vision_enabled | bool) and (voice_satellite_vision_secret | length >= 32)) else 'stopped' }}"
+
+- name: Enable and start voice satellite when secret is configured
+  ansible.builtin.systemd:
+    name: jarvis-voice-satellite.service
+    enabled: "{{ voice_satellite_secret | length >= 32 }}"
+    state: "{{ 'started' if (voice_satellite_secret | length >= 32) else 'stopped' }}"

@@ -1,6 +1,11 @@
 import { startFakeServer, type FakeServer } from '../../ai/testing/fake-http.test-helper.js';
 import { IntegrationUnavailableError } from './docker-read-client.js';
-import { DockerSocketProxyClient, healthFromStatus } from './docker-socket-proxy.client.js';
+import {
+  DockerSocketProxyClient,
+  decodeDockerLogStream,
+  healthFromStatus,
+  redactLogLine,
+} from './docker-socket-proxy.client.js';
 
 const CONTAINERS = [
   {
@@ -78,5 +83,48 @@ describe('DockerSocketProxyClient', () => {
     ['Up 5 minutes', 'none'],
   ])('derives health from "%s"', (status, health) => {
     expect(healthFromStatus(status)).toBe(health);
+  });
+
+  it('decodes Docker multiplexed log frames and redacts secrets', async () => {
+    const frame = (stream: number, text: string) => {
+      const payload = Buffer.from(text, 'utf8');
+      const header = Buffer.alloc(8);
+      header[0] = stream;
+      header.writeUInt32BE(payload.length, 4);
+      return Buffer.concat([header, payload]);
+    };
+    const multiplexed = Buffer.concat([
+      frame(1, '2026-12-26T10:00:00Z INFO Bearer my-secret-jwt-123\n'),
+      frame(2, '2026-12-26T10:00:01Z WARN password=supersecret api_key=abc123\n'),
+    ]);
+    expect(decodeDockerLogStream(multiplexed)).toContain('Bearer my-secret-jwt-123');
+    expect(redactLogLine('Authorization: Bearer xyz')).toBe('Authorization: [REDACTED]');
+    expect(redactLogLine('request failed token=secret1')).toBe('request failed token=[REDACTED]');
+
+    server = await startFakeServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/vnd.docker.multiplexed-stream' });
+      res.end(multiplexed);
+    });
+
+    const result = await new DockerSocketProxyClient(server.url).getContainerLogs(
+      'jarvis-core-api-1',
+      { tail: 999 },
+      new AbortController().signal,
+    );
+
+    expect(result.container).toBe('jarvis-core-api-1');
+    expect(result.truncated).toBe(false);
+    expect(result.lines).toEqual([
+      '2026-12-26T10:00:00Z INFO Bearer [REDACTED]',
+      '2026-12-26T10:00:01Z WARN password=[REDACTED] api_key=[REDACTED]',
+    ]);
+    expect(server.requests[0]?.url).toContain('tail=200');
+  });
+
+  it('rejects logs for containers outside the jarvis-* prefix', async () => {
+    const client = new DockerSocketProxyClient('http://127.0.0.1:1');
+    await expect(client.getContainerLogs('random-nginx', {}, new AbortController().signal)).rejects.toThrow(
+      'Only jarvis-* containers can be inspected',
+    );
   });
 });

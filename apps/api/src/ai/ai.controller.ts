@@ -1,6 +1,7 @@
-import { Controller, Get, Param, Query, UseFilters } from '@nestjs/common';
+import { Controller, Get, Optional, Param, Query, UseFilters } from '@nestjs/common';
 import { ApiBadRequestResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ApiAuth, Roles } from '../auth/auth.decorators.js';
+import { SettingsService } from '../settings/settings.service.js';
 import {
   ModelInfoDto,
   ProviderIdParamDto,
@@ -23,21 +24,27 @@ export class AiController {
   constructor(
     private readonly router: LlmRouter,
     private readonly usage: UsageService,
+    @Optional() private readonly settings?: SettingsService,
   ) {}
 
   @Get('providers')
   @ApiOperation({ summary: 'Enabled AI providers (no secrets)' })
   @ApiOkResponse({ type: [ProviderInfoDto] })
-  providers(): ProviderInfoDto[] {
-    return this.router.list().map((p) => ({
-      id: p.id,
-      locality: p.locality,
-      isDefault: p.id === this.router.defaultProviderId,
-      defaultModel: p.defaultModel,
-      capabilities: { ...p.capabilities },
-      maxConcurrency: p.maxConcurrency,
-      monthlyBudgetUsd: p instanceof CloudLlmProvider ? p.monthlyBudgetUsd : null,
-    }));
+  async providers(): Promise<ProviderInfoDto[]> {
+    return Promise.all(
+      this.router.list().map(async (p) => ({
+        id: p.id,
+        locality: p.locality,
+        isDefault: p.id === this.router.defaultProviderId,
+        defaultModel: (await this.settings?.getEffectiveDefaultModel(p)) ?? p.defaultModel,
+        capabilities: { ...p.capabilities },
+        maxConcurrency: p.maxConcurrency,
+        monthlyBudgetUsd:
+          p instanceof CloudLlmProvider
+            ? ((await this.settings?.getEffectiveCloudBudgetUsd(p)) ?? p.monthlyBudgetUsd)
+            : null,
+      })),
+    );
   }
 
   @Get('providers/:id/models')
@@ -69,7 +76,7 @@ export class AiController {
         cloud.map(async (p) => ({
           provider: p.id,
           spentUsd: await this.usage.monthToDateCostUsd(p.id),
-          budgetUsd: p.monthlyBudgetUsd,
+          budgetUsd: (await this.settings?.getEffectiveCloudBudgetUsd(p)) ?? p.monthlyBudgetUsd,
         })),
       ),
     ]);

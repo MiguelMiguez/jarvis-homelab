@@ -1,5 +1,5 @@
-import { Lock, MessageSquarePlus, ShieldAlert } from 'lucide-react';
-import { useState } from 'react';
+import { FileText, Lock, MessageSquarePlus, ShieldAlert, Volume2, VolumeX } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ConversationList, type ConversationListItem } from '../../components/ConversationList';
@@ -20,10 +20,30 @@ export const ChatPage = () => {
   const { id } = useParams<{ id: string }>();
   const chat = useChatController(id);
   const voice = useVoiceIO();
-  const dictation = useVoiceDictation(voice, chat.draft, chat.setDraft);
+  const [voiceMode, setVoiceMode] = useState(false);
+  const dictation = useVoiceDictation(
+    voice,
+    chat.draft,
+    chat.setDraft,
+    voiceMode ? (transcript) => void chat.submitText(transcript) : undefined,
+  );
   const speech = useMessageSpeech(voice, id);
   const [confirmSensitive, setConfirmSensitive] = useState(false);
   const { conversations, thread, models, current } = chat;
+  const wasStreamingRef = useRef(false);
+  const lastSpokenIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const justFinished = wasStreamingRef.current && !thread.isStreaming;
+    wasStreamingRef.current = thread.isStreaming;
+    if (!voiceMode || !voice.ttsSupported || !justFinished) return;
+    const lastAssistant = [...thread.messages]
+      .reverse()
+      .find((m) => m.role === 'assistant' && m.status === 'complete' && m.content.trim().length > 0);
+    if (!lastAssistant || lastSpokenIdRef.current === lastAssistant.id) return;
+    lastSpokenIdRef.current = lastAssistant.id;
+    speech.onToggle(lastAssistant.id, lastAssistant.content);
+  }, [voiceMode, voice.ttsSupported, thread.isStreaming, thread.messages, speech]);
 
   const listItems: ConversationListItem[] = conversations.items.map((item) => ({
     id: item.id,
@@ -37,19 +57,36 @@ export const ChatPage = () => {
   const busy = thread.isStreaming || chat.creating;
   const pending = thread.pending;
 
-  const headerActions: PageHeaderAction[] =
-    id && current?.sensitivity === 'standard'
-      ? [
-          {
-            id: 'mark-sensitive',
-            label: 'Marcar como sensible',
-            icon: ShieldAlert,
-            collapsible: true,
-            disabled: busy,
-            onClick: () => setConfirmSensitive(true),
-          },
-        ]
-      : [];
+  const headerActions: PageHeaderAction[] = [];
+  if (voice.ttsSupported) {
+    headerActions.push({
+      id: 'voice-mode',
+      label: voiceMode ? 'Modo voz: activo' : 'Modo voz',
+      icon: voiceMode ? Volume2 : VolumeX,
+      collapsible: true,
+      onClick: () => setVoiceMode((prev) => !prev),
+    });
+  }
+  if (id && thread.messages.length >= 2) {
+    headerActions.push({
+      id: 'summarize',
+      label: chat.summarizing ? 'Resumiendo…' : 'Resumir',
+      icon: FileText,
+      collapsible: true,
+      disabled: busy || chat.summarizing,
+      onClick: () => void chat.summarize(),
+    });
+  }
+  if (id && current?.sensitivity === 'standard') {
+    headerActions.push({
+      id: 'mark-sensitive',
+      label: 'Marcar como sensible',
+      icon: ShieldAlert,
+      collapsible: true,
+      disabled: busy,
+      onClick: () => setConfirmSensitive(true),
+    });
+  }
 
   return (
     <>
@@ -63,6 +100,12 @@ export const ChatPage = () => {
             activeId={id}
             onSelect={chat.select}
             onRename={chat.rename}
+            search={{
+              value: conversations.searchQuery,
+              onChange: conversations.setSearchQuery,
+              placeholder: 'Buscar en chats…',
+              ariaLabel: 'Buscar conversaciones',
+            }}
             maxTitleLength={CONVERSATION_TITLE_MAX_LENGTH}
             loading={conversations.loading}
             error={conversations.error}
@@ -93,6 +136,7 @@ export const ChatPage = () => {
             error={thread.error}
             onRetry={thread.reload}
             isNew={!id}
+            summary={current?.summary}
             speech={speech}
           />
         }
@@ -112,6 +156,9 @@ export const ChatPage = () => {
             onModelChange={models.setModel}
             modelOptions={models.modelOptions}
             modelsLoading={models.modelsLoading}
+            agentId={chat.agents.agentId}
+            onAgentChange={chat.agents.setAgentId}
+            agentOptions={chat.agents.agentOptions}
             newSensitivity={id ? undefined : chat.newSensitivity}
             onNewSensitivityChange={id ? undefined : chat.setNewSensitivity}
             voice={voice}

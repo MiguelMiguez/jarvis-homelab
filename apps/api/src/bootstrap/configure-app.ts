@@ -12,9 +12,10 @@ export const OPENAPI_PATH = `${API_PREFIX}/docs`;
 
 /** JSON body limit for every route (Express/Nest default, as before Wave 2). */
 export const DEFAULT_JSON_LIMIT = '100kb';
-/** Only POST /api/v1/voice/transcribe carries base64 audio (TranscribeRequestDto caps it at ~3.5 MB). */
+/** Only POST /api/v1/voice/transcribe and /api/v1/voice/satellite/turn carry base64 audio (capped at ~3.5 MB). */
 export const VOICE_TRANSCRIBE_JSON_LIMIT = '4mb';
 export const VOICE_TRANSCRIBE_PATH = `/${API_PREFIX}/v1/voice/transcribe`;
+export const VOICE_SATELLITE_TURN_PATH = `/${API_PREFIX}/v1/voice/satellite/turn`;
 
 function isJsonRequest(req: IncomingMessage): boolean {
   const type = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
@@ -25,7 +26,7 @@ function isJsonRequest(req: IncomingMessage): boolean {
 export function isVoiceTranscribeRequest(req: IncomingMessage): boolean {
   if (req.method !== 'POST') return false;
   const path = (req.url ?? '').split('?')[0]!.replace(/\/+$/, '').toLowerCase();
-  return path === VOICE_TRANSCRIBE_PATH;
+  return path === VOICE_TRANSCRIBE_PATH || path === VOICE_SATELLITE_TURN_PATH;
 }
 
 /**

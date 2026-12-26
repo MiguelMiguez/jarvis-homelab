@@ -146,4 +146,123 @@ describe('Persistence (integration, PostgreSQL)', () => {
     expect(event.metadata).toEqual({});
     expect(event.ipAddress).toBe('100.64.0.10');
   });
+
+  it('enables pgvector and persists enriched memories and knowledge chunks', async () => {
+    const ext = await prisma.$queryRaw<{ extname: string }[]>`
+      SELECT extname FROM pg_extension WHERE extname = 'vector'`;
+    expect(ext).toEqual([{ extname: 'vector' }]);
+
+    const user = await createUser();
+    const memory = await prisma.userMemory.create({
+      data: {
+        userId: user.id,
+        category: 'decision',
+        kind: 'decision',
+        project: 'jarvis-homelab',
+        content: 'Elegimos pgvector sobre PostgreSQL 17',
+      },
+    });
+    expect(memory.status).toBe('active');
+
+    await prisma.$executeRaw`
+      UPDATE user_memories
+      SET embedding = ${'[0.1,0.2,0.3]'}::vector, embedding_model = 'test-embed'
+      WHERE id = ${memory.id}::uuid`;
+
+    const nearest = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM user_memories
+      WHERE user_id = ${user.id}::uuid AND embedding_model = 'test-embed'
+      ORDER BY embedding <=> ${'[0.1,0.2,0.29]'}::vector ASC
+      LIMIT 1`;
+    expect(nearest).toEqual([{ id: memory.id }]);
+
+    const chunk = await prisma.knowledgeChunk.create({
+      data: {
+        userId: user.id,
+        sourceType: 'note',
+        sourceKey: 'adr-0026',
+        title: 'ADR-0026',
+        project: 'jarvis-homelab',
+        chunkIndex: 0,
+        content: 'Búsqueda híbrida con RRF.',
+      },
+    });
+    expect(chunk.chunkIndex).toBe(0);
+  });
+
+  it('persists metric_samples ordered by captured_at', async () => {
+    const t1 = new Date('2026-12-26T10:00:00.000Z');
+    const t2 = new Date('2026-12-26T10:05:00.000Z');
+    const s1 = await prisma.metricSample.create({
+      data: { capturedAt: t1, memoryUsedPct: 45.2, cpuUsagePct: 12.5, containersRunning: 15, warningCount: 0 },
+    });
+    const s2 = await prisma.metricSample.create({
+      data: { capturedAt: t2, memoryUsedPct: 50.1, cpuUsagePct: 20.0, containersRunning: 15, warningCount: 1 },
+    });
+
+    const rows = await prisma.metricSample.findMany({
+      where: { id: { in: [s1.id, s2.id] } },
+      orderBy: { capturedAt: 'asc' },
+    });
+    expect(rows.map((r) => r.id)).toEqual([s1.id, s2.id]);
+    expect(rows[1]?.memoryUsedPct).toBe(50.1);
+  });
+
+  it('persists projects, tasks, and notes and sets project_id to null on project deletion', async () => {
+    const user = await createUser();
+    const project = await prisma.project.create({
+      data: { userId: user.id, name: 'JARVIS Homelab', slug: 'jarvis-homelab', description: 'Servidor local' },
+    });
+    const task = await prisma.task.create({
+      data: { userId: user.id, projectId: project.id, title: 'Calibrar micrófono', priority: 'high' },
+    });
+    const note = await prisma.note.create({
+      data: {
+        userId: user.id,
+        projectId: project.id,
+        title: 'Ideas Etapa 5',
+        content: 'Integrar agenda unificada.',
+        tags: ['jarvis', 'roadmap'],
+        pinned: true,
+      },
+    });
+
+    await prisma.project.delete({ where: { id: project.id } });
+
+    const reloadedTask = await prisma.task.findUnique({ where: { id: task.id } });
+    const reloadedNote = await prisma.note.findUnique({ where: { id: note.id } });
+    expect(reloadedTask?.projectId).toBeNull();
+    expect(reloadedNote?.projectId).toBeNull();
+    expect(reloadedNote?.tags).toEqual(['jarvis', 'roadmap']);
+  });
+
+  it('persists automations, automation_runs, and user_profile notification preferences with cascade delete', async () => {
+    const user = await createUser();
+    const profile = await prisma.userProfile.create({
+      data: { userId: user.id, ntfyTopic: 'jarvis-miguel', quietHoursStart: 23, quietHoursEnd: 8 },
+    });
+    expect(profile.ntfyTopic).toBe('jarvis-miguel');
+
+    const automation = await prisma.automation.create({
+      data: {
+        userId: user.id,
+        name: 'Resumen diario',
+        scheduleHour: 8,
+        scheduleMinute: 30,
+        actionType: 'notify_digest',
+      },
+    });
+    const run = await prisma.automationRun.create({
+      data: {
+        automationId: automation.id,
+        userId: user.id,
+        status: 'succeeded',
+        trigger: 'manual',
+        summary: 'Enviado OK',
+      },
+    });
+
+    await prisma.automation.delete({ where: { id: automation.id } });
+    expect(await prisma.automationRun.findUnique({ where: { id: run.id } })).toBeNull();
+  });
 });

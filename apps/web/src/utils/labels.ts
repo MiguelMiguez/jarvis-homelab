@@ -3,8 +3,11 @@ import type {
   AuditOutcome,
   ContainerHealth,
   ConversationSensitivity,
+  KnowledgeSourceType,
   MemoryCategory,
+  MemoryKind,
   MemorySource,
+  MemoryStatus,
   RiskLevel,
   SensorLevel,
   SmartHealth,
@@ -86,6 +89,25 @@ export const MEMORY_CATEGORY_BADGE: Record<MemoryCategory, BadgeSpec> = {
   routine: { label: 'Rutina', variant: 'info' },
   fact: { label: 'Dato', variant: 'info' },
   project: { label: 'Proyecto', variant: 'info' },
+  decision: { label: 'Decisión', variant: 'warning' },
+};
+
+export const MEMORY_KIND_BADGE: Record<MemoryKind, BadgeSpec> = {
+  fact: { label: 'Hecho', variant: 'success' },
+  preference: { label: 'Preferencia', variant: 'info' },
+  decision: { label: 'Decisión', variant: 'warning' },
+  hypothesis: { label: 'Hipótesis', variant: 'neutral' },
+};
+
+export const MEMORY_STATUS_BADGE: Record<MemoryStatus, BadgeSpec> = {
+  active: { label: 'Activo', variant: 'success' },
+  outdated: { label: 'Desactualizado', variant: 'neutral' },
+};
+
+export const KNOWLEDGE_SOURCE_LABEL: Record<KnowledgeSourceType, string> = {
+  note: 'Nota técnica',
+  project_doc: 'Doc. de proyecto',
+  conversation_summary: 'Resumen de chat',
 };
 
 export const MEMORY_SOURCE_LABEL: Record<MemorySource, string> = {

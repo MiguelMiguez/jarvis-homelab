@@ -28,6 +28,11 @@ https://{{ caddy_ts_domain }} {
 		respond 404
 	}
 
+	# Host voice satellite endpoint is strictly loopback-only (ADR-0027).
+	handle /api/v1/voice/satellite/* {
+		respond 404
+	}
+
 	handle /api/* {
 		reverse_proxy {{ caddy_api_upstream }} {
 			# Flush immediately for SSE chat streaming.

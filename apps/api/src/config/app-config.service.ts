@@ -117,8 +117,23 @@ export class AppConfigService {
     };
   }
 
+  get embedding(): EmbeddingConfig | null {
+    const provider = this.config.get('EMBEDDING_PROVIDER', { infer: true });
+    if (provider === 'none') return null;
+    return {
+      provider,
+      baseUrl: this.config.get('EMBEDDING_BASE_URL', { infer: true }) as string,
+      model: this.config.get('EMBEDDING_MODEL', { infer: true }) as string,
+      timeoutMs: this.config.get('EMBEDDING_TIMEOUT_MS', { infer: true }),
+    };
+  }
+
   get searxngBaseUrl(): string | null {
     return this.config.get('SEARXNG_BASE_URL', { infer: true }) ?? null;
+  }
+
+  get gitReposRoot(): string | null {
+    return this.config.get('GIT_REPOS_ROOT', { infer: true }) ?? null;
   }
 
   get homeAssistant(): { baseUrl: string; token: string } | null {
@@ -141,12 +156,30 @@ export class AppConfigService {
   get voice(): {
     stt: { host: string; port: number } | null;
     tts: { host: string; port: number } | null;
+    wakeWord: { host: string; port: number } | null;
+    satellite: { secret: string; username: string } | null;
   } {
     const sttHost = this.config.get('WYOMING_STT_HOST', { infer: true });
     const ttsHost = this.config.get('WYOMING_TTS_HOST', { infer: true });
+    const wakeHost = this.config.get('WYOMING_WAKEWORD_HOST', { infer: true });
+    const satSecret = this.config.get('VOICE_SATELLITE_SECRET', { infer: true });
+    const satUser = this.config.get('VOICE_SATELLITE_USER', { infer: true });
     return {
       stt: sttHost ? { host: sttHost, port: this.config.get('WYOMING_STT_PORT', { infer: true }) } : null,
       tts: ttsHost ? { host: ttsHost, port: this.config.get('WYOMING_TTS_PORT', { infer: true }) } : null,
+      wakeWord: wakeHost ? { host: wakeHost, port: this.config.get('WYOMING_WAKEWORD_PORT', { infer: true }) } : null,
+      satellite: satSecret && satUser ? { secret: satSecret, username: satUser } : null,
+    };
+  }
+
+  get vision(): VisionConfig | null {
+    const snapshotUrl = this.config.get('VISION_SNAPSHOT_URL', { infer: true });
+    if (!snapshotUrl) return null;
+    return {
+      snapshotUrl,
+      snapshotSecret: this.config.get('VISION_SNAPSHOT_SECRET', { infer: true }) ?? null,
+      model: this.config.get('VISION_OLLAMA_MODEL', { infer: true }),
+      timeoutMs: this.config.get('VISION_TIMEOUT_MS', { infer: true }),
     };
   }
 
@@ -176,6 +209,16 @@ export class AppConfigService {
       jellyfin: jUrl && jKey ? { baseUrl: jUrl, apiKey: jKey } : null,
       samsungTvEntityId: this.config.get('SAMSUNG_TV_ENTITY_ID', { infer: true }),
       webhookSecret: this.config.get('MEDIA_WEBHOOK_SECRET', { infer: true }) ?? null,
+    };
+  }
+
+  get adguard(): AdguardConfig | null {
+    const baseUrl = this.config.get('ADGUARD_BASE_URL', { infer: true });
+    if (!baseUrl) return null;
+    return {
+      baseUrl,
+      username: this.config.get('ADGUARD_USERNAME', { infer: true }) ?? null,
+      password: this.config.get('ADGUARD_PASSWORD', { infer: true }) ?? null,
     };
   }
 
@@ -232,6 +275,26 @@ export interface SessionConfig {
   ttlMs: number;
   idleTimeoutMs: number;
   cookieSecure: boolean;
+}
+
+export interface EmbeddingConfig {
+  provider: 'ollama' | 'openai-compatible';
+  baseUrl: string;
+  model: string;
+  timeoutMs: number;
+}
+
+export interface AdguardConfig {
+  baseUrl: string;
+  username: string | null;
+  password: string | null;
+}
+
+export interface VisionConfig {
+  snapshotUrl: string;
+  snapshotSecret: string | null;
+  model: string;
+  timeoutMs: number;
 }
 
 export interface DatabaseConfig {
