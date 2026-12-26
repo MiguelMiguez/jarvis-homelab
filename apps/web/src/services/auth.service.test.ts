@@ -10,9 +10,12 @@ import {
 const unauthorized = (message: string) => new ApiError({ status: 401, code: 'unauthorized', message });
 
 describe('classifyReauthFailure', () => {
-  it('tells a wrong password from a missing session (apps/api messages)', () => {
+  it('tells a wrong password from a missing session and totp_required (apps/api messages)', () => {
     expect(classifyReauthFailure(unauthorized(INVALID_CREDENTIALS_MESSAGE))).toBe('wrong_password');
     expect(classifyReauthFailure(unauthorized(SESSION_REQUIRED_MESSAGE))).toBe('session_expired');
+    expect(
+      classifyReauthFailure(new ApiError({ status: 401, code: 'totp_required', message: 'TOTP code required' })),
+    ).toBe('totp_required');
     expect(classifyReauthFailure(unauthorized('Something else'))).toBe('unknown_unauthorized');
   });
 

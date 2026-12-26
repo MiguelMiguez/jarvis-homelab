@@ -1,0 +1,9 @@
+---
+# Stage 3 (ADR-0027): hands-free voice satellite (openWakeWord + PipeWire AEC)
+# and on-demand local USB webcam snapshot helper.
+# Usage: ansible-playbook -i inventories/<env>/hosts.yml playbooks/voice-satellite.yml --check --diff
+- name: Configure voice satellite and local USB vision helper
+  hosts: jarvis_servers
+  become: true
+  roles:
+    - voice_satellite

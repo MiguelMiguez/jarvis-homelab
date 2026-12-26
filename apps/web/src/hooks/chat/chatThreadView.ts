@@ -64,6 +64,7 @@ export function buildThreadView(stored: readonly ChatMessage[], generation: Conv
     provider: generation.provider ?? (resumingWithoutText ? storedInProgress?.provider ?? undefined : undefined),
     model: generation.model ?? (resumingWithoutText ? storedInProgress?.model ?? undefined : undefined),
     locality: generation.locality,
+    agentName: generation.agentName,
     toolActivity: generation.toolActivity.length > 0 ? generation.toolActivity : undefined,
     resumed: generation.origin === 'resume' || undefined,
     cancelling: generation.cancelling || undefined,

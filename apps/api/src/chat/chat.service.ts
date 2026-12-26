@@ -1,5 +1,7 @@
-import { BadRequestException, ConflictException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { AiService, type AiStreamEvent } from '../ai/ai.service.js';
+import { BadRequestException, ConflictException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { AgentRegistry } from '../agents/agent-registry.js';
+import { AuditService } from '../audit/audit.service.js';
+import { AiService, GAMING_HOLD_PROVIDER, type AiStreamEvent } from '../ai/ai.service.js';
 import { LlmError, toLlmError } from '../ai/llm-error.js';
 import type {
   ChatMessage,
@@ -13,6 +15,7 @@ import type { AuthenticatedUser } from '../auth/auth.constants.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Conversation, Message } from '../generated/prisma/client.js';
 import { ProfileService } from '../profile/profile.service.js';
+import { SettingsService } from '../settings/settings.service.js';
 import { ToolError } from '../tools/tool-error.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
 import { ToolsService } from '../tools/tools.service.js';
@@ -37,6 +40,9 @@ import type {
 export type { ReplyEvent } from './chat-generation.js';
 
 const DETAIL_MAX_MESSAGES = 200;
+const SUMMARIZE_MAX_MESSAGES = 60;
+const SUMMARIZE_MAX_INPUT_CHARS = 18_000;
+const SUMMARY_MAX_CHARS = 4_000;
 const PLACEHOLDER_TITLE = '';
 /** Maximum LLM ↔ tool round-trips per user message. */
 export const MAX_AGENT_STEPS = 5;
@@ -66,6 +72,8 @@ export function toConversationDto(c: Conversation, live?: ChatGeneration): Conve
     id: c.id,
     title: c.title,
     sensitivity: c.sensitivity,
+    summary: c.summary ?? null,
+    summaryUpdatedAt: c.summaryUpdatedAt?.toISOString() ?? null,
     createdAt: c.createdAt.toISOString(),
     updatedAt: c.updatedAt.toISOString(),
     archivedAt: c.archivedAt?.toISOString() ?? null,
@@ -115,6 +123,7 @@ interface AgentContext {
   locality: ProviderLocality;
   workingMessages: ChatMessage[];
   toolSpecs: LlmToolSpec[];
+  maxSteps: number;
   streamRef: { current: AsyncGenerator<AiStreamEvent> | undefined };
   signal: AbortSignal;
   /** Accumulated over every step (also kept when the reply fails or is cancelled). */
@@ -137,6 +146,9 @@ export class ChatService {
     private readonly registry: ToolRegistry,
     private readonly profile: ProfileService,
     private readonly generations: ChatGenerationRegistry,
+    @Optional() private readonly audit?: AuditService,
+    @Optional() private readonly settings?: SettingsService,
+    @Optional() private readonly agents?: AgentRegistry,
   ) {}
 
   async create(user: AuthenticatedUser, dto: CreateConversationDto): Promise<ConversationDto> {
@@ -152,8 +164,19 @@ export class ChatService {
 
   async list(user: AuthenticatedUser, query: ListConversationsQueryDto): Promise<ConversationPageDto> {
     const limit = query.limit ?? 20;
+    const search = query.q?.trim();
     const rows = await this.prisma.conversation.findMany({
-      where: { userId: user.id, archivedAt: query.archived ? { not: null } : null },
+      where: {
+        userId: user.id,
+        archivedAt: query.archived ? { not: null } : null,
+        ...(search && {
+          OR: [
+            { title: { contains: search, mode: 'insensitive' } },
+            { summary: { contains: search, mode: 'insensitive' } },
+            { messages: { some: { status: 'complete', content: { contains: search, mode: 'insensitive' } } } },
+          ],
+        }),
+      },
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
       ...(query.cursor && { cursor: { id: query.cursor }, skip: 1 }),
@@ -217,6 +240,118 @@ export class ChatService {
     return generation?.userId === user.id ? generation : undefined;
   }
 
+  async summarize(user: AuthenticatedUser, conversationId: string): Promise<ConversationDto> {
+    const conversation = await this.findOwned(user, conversationId);
+    const messages = await this.prisma.message.findMany({
+      where: { conversationId, status: 'complete', role: { in: ['user', 'assistant'] } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: SUMMARIZE_MAX_MESSAGES,
+      select: { role: true, content: true },
+    });
+    if (messages.length < 2) {
+      throw new BadRequestException('Conversation has too few messages to summarize');
+    }
+
+    const chronological = messages.reverse();
+    let budget = SUMMARIZE_MAX_INPUT_CHARS;
+    const transcriptLines: string[] = [];
+    for (let i = chronological.length - 1; i >= 0; i--) {
+      const msg = chronological[i]!;
+      const line = `${msg.role === 'user' ? 'Usuario' : 'JARVIS'}: ${msg.content}`;
+      if (line.length > budget && transcriptLines.length > 0) break;
+      budget -= line.length;
+      transcriptLines.unshift(line.length > SUMMARIZE_MAX_INPUT_CHARS ? line.slice(0, SUMMARIZE_MAX_INPUT_CHARS) : line);
+    }
+
+    const route = await this.ai.resolveRoute({ sensitivity: conversation.sensitivity });
+    if (route.kind === 'hold') {
+      throw new BadRequestException('Local model is paused (Gaming Mode active); try again later');
+    }
+    const isLocal = route.provider.locality === 'local';
+    const summaryModelOverride = isLocal ? ((await this.settings?.getTaskModelOverride('summary')) ?? undefined) : undefined;
+
+    const controller = new AbortController();
+    const stream = this.ai.streamChat({
+      userId: user.id,
+      conversationId,
+      providerId: route.provider.id,
+      model: route.rerouted ? undefined : summaryModelOverride,
+      temperature: 0.2,
+      maxOutputTokens: 600,
+      sensitivity: conversation.sensitivity,
+      signal: controller.signal,
+      pinnedRoute: true,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Resumí de forma concisa y estructurada esta conversación en el idioma del usuario. Incluí: objetivo principal, hechos confirmados, decisiones tomadas y tareas pendientes. No inventes información.',
+        },
+        {
+          role: 'user',
+          content: `Conversación:\n\n${transcriptLines.join('\n\n')}`,
+        },
+      ],
+    });
+
+    let summaryText = '';
+    let usedProvider = route.provider.id;
+    let usedLocality = route.provider.locality;
+    try {
+      for await (const event of stream) {
+        if (event.type === 'start') {
+          usedProvider = event.provider;
+          usedLocality = event.locality;
+        } else if (event.type === 'delta') {
+          summaryText += event.text;
+        }
+      }
+    } finally {
+      controller.abort();
+    }
+
+    if (usedProvider === GAMING_HOLD_PROVIDER) {
+      throw new BadRequestException('Local model is paused (Gaming Mode active); try again later');
+    }
+    const summary = summaryText.trim().slice(0, SUMMARY_MAX_CHARS);
+    if (!summary) {
+      throw new BadRequestException('Model returned an empty summary');
+    }
+
+    const updated = await this.prisma.conversation.update({
+      where: { id: conversationId },
+      data: { summary, summaryUpdatedAt: new Date() },
+    });
+
+    // Best-effort RAG indexing ONLY when the summary was produced by a local provider.
+    if (usedLocality === 'local' && typeof this.profile.upsertKnowledgeDocument === 'function') {
+      await this.profile
+        .upsertKnowledgeDocument(
+          user,
+          {
+            sourceType: 'conversation_summary',
+            sourceKey: conversationId,
+            title: updated.title || 'Resumen de conversación',
+            content: summary,
+          },
+          'assistant',
+        )
+        .catch((err: unknown) => {
+          this.logger.warn(`Failed to index conversation summary: ${err instanceof Error ? err.name : 'unknown'}`);
+        });
+    }
+
+    await this.audit?.record({
+      actor: { type: 'user', userId: user.id },
+      action: 'chat.summarize',
+      outcome: 'success',
+      target: { type: 'conversation', id: conversationId },
+      metadata: { messageCount: chronological.length, locality: usedLocality, provider: usedProvider },
+    });
+
+    return toConversationDto(updated, this.generations.get(conversationId));
+  }
+
   /**
    * Explicit cancellation: aborts the provider call (frees the GPU slot) and waits up to
    * CANCEL_WAIT_MS for the partial reply to be stored as `cancelled`. null = nothing running.
@@ -275,23 +410,39 @@ export class ChatService {
           take: HISTORY_MAX_MESSAGES,
           select: { role: true, content: true },
         }),
-        isLocal ? this.profile.getPromptContext(user) : Promise.resolve(undefined),
+        isLocal ? this.profile.getPromptContext(user, dto.content) : Promise.resolve(undefined),
       ]);
 
+      // Resolve logical specialist agent (sequential, least-privilege tool scope).
+      const activeAgent = this.agents?.resolve(dto.agentId, dto.content);
+
       // Personal tools (explicit `personal` flag) are local-only, like the personal context.
-      const offeredTools = selectedProvider?.capabilities.tools
+      const roleAndLocalityTools = selectedProvider?.capabilities.tools
         ? this.registry.availableTo(user.role).filter((t) => isLocal || !t.personal)
         : [];
+      const offeredTools = activeAgent ? this.agents!.filterTools(activeAgent, roleAndLocalityTools) : roleAndLocalityTools;
       const toolSpecs: LlmToolSpec[] = offeredTools.map((t) => ({
         name: t.id,
         description: t.description,
         parameters: t.parameters,
       }));
 
-      const workingMessages: ChatMessage[] = buildContext(history.reverse(), dto.content, personalContext, {
-        hasTools: offeredTools.length > 0,
-        hasPersonalTools: offeredTools.some((t) => t.personal === true),
-      });
+      const workingMessages: ChatMessage[] = buildContext(
+        history.reverse(),
+        dto.content,
+        personalContext,
+        {
+          hasTools: offeredTools.length > 0,
+          hasPersonalTools: offeredTools.some((t) => t.personal === true),
+        },
+        conversation.summary,
+        activeAgent,
+      );
+
+      const agentModelOverride =
+        !dto.model && isLocal && activeAgent?.taskModelKey
+          ? ((await this.settings?.getTaskModelOverride(activeAgent.taskModelKey)) ?? undefined)
+          : undefined;
 
       activeStream = this.ai.streamChat({
         userId: user.id,
@@ -299,7 +450,7 @@ export class ChatService {
         // The resolved provider (a Gaming Mode reroute keeps the context built above consistent).
         providerId: selectedProvider?.id ?? dto.provider,
         // A model name chosen for the local provider means nothing to the cloud one.
-        model: route.kind === 'provider' && route.rerouted ? undefined : dto.model,
+        model: route.kind === 'provider' && route.rerouted ? undefined : (dto.model ?? agentModelOverride),
         temperature: dto.temperature,
         messages: workingMessages,
         tools: toolSpecs.length > 0 ? toolSpecs : undefined,
@@ -339,7 +490,15 @@ export class ChatService {
         return { userMessage: userRow, assistantMessage: assistantRow };
       });
 
-      generation.accept(toMessageDto(userMessage), { provider, model, locality, messageId: assistantMessage.id });
+      generation.accept(toMessageDto(userMessage), {
+        provider,
+        model,
+        locality,
+        messageId: assistantMessage.id,
+        ...(activeAgent && provider !== GAMING_HOLD_PROVIDER
+          ? { agentId: activeAgent.id, agentName: activeAgent.name }
+          : {}),
+      });
       const writer = new AssistantMessageWriter(this.prisma, assistantMessage.id, this.logger);
       void this.runGeneration(generation, writer, {
         user,
@@ -351,6 +510,7 @@ export class ChatService {
         locality,
         workingMessages,
         toolSpecs,
+        maxSteps: activeAgent?.maxSteps ?? MAX_AGENT_STEPS,
         streamRef: { current: activeStream },
         signal,
         usage: { promptTokens: 0, completionTokens: 0 },
@@ -417,12 +577,12 @@ export class ChatService {
     let lastFinishReason: FinishReason = 'stop';
 
     try {
-      for (let step = 0; step < MAX_AGENT_STEPS; step++) {
+      for (let step = 0; step < ctx.maxSteps; step++) {
         throwIfAborted(ctx.signal);
         let stream = ctx.streamRef.current;
         if (!stream) {
           // On the final step, omit tools so the model must produce a final text answer.
-          const allowTools = step < MAX_AGENT_STEPS - 1 && ctx.toolSpecs.length > 0;
+          const allowTools = step < ctx.maxSteps - 1 && ctx.toolSpecs.length > 0;
           stream = this.ai.streamChat({
             userId: ctx.user.id,
             conversationId: ctx.conversationId,

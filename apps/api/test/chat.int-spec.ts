@@ -5,6 +5,7 @@ import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { AGENT_PROFILES } from '../src/agents/agent-registry.js';
 import { LLM_PROVIDERS } from '../src/ai/llm.types.js';
 import { OllamaProvider } from '../src/ai/providers/ollama.provider.js';
 import { OpenAiCompatibleProvider } from '../src/ai/providers/openai-compatible.provider.js';
@@ -129,12 +130,14 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
   /** Tool names as the app knows them (the OpenAI-compatible provider encodes "." as "-"). */
   const toolNames = (body: SentBody) => (body.tools ?? []).map((t) => t.function.name.replace('-', '.'));
 
+const DEFAULT_AGENT = AGENT_PROFILES.find((a) => a.id === 'orchestrator')!;
+
   /**
    * Local providers get the persona, the personal-tools sentence and the personal context block.
    * The block embeds the current local date/time, so it is checked structurally, not verbatim.
    */
   function expectLocalSystemPrompt(content: string, displayName: string): void {
-    const header = buildSystemPrompt(undefined, { hasTools: true, hasPersonalTools: true });
+    const header = buildSystemPrompt(undefined, { hasTools: true, hasPersonalTools: true }, null, DEFAULT_AGENT);
     expect(content.startsWith(`${header}\n\n--- Contexto personal (solo local) ---\n`)).toBe(true);
     expect(content).toContain(`Usuario: ${displayName} | Zona horaria: America/Argentina/Buenos_Aires | Fecha/hora local: `);
     // A fresh user has no memories or reminders.
@@ -227,7 +230,14 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
     expect(events.slice(2, -1).every((e) => e.event === 'delta')).toBe(true);
     expect(events.slice(2, -1).map((e) => e.data.text).join('')).toBe('Hola mundo');
     expect(events[0]!.data).toMatchObject({ role: 'user', content: '¿Hola JARVIS?', status: 'complete' });
-    expect(events[1]!.data).toEqual({ provider: 'ollama', model: 'fake-model', locality: 'local', messageId: expect.any(String) });
+    expect(events[1]!.data).toEqual({
+      provider: 'ollama',
+      model: 'fake-model',
+      locality: 'local',
+      agentId: 'orchestrator',
+      agentName: 'Asistente general',
+      messageId: expect.any(String),
+    });
     const done = events.at(-1)!;
     expect(done.data).toEqual({
       messageId: events[1]!.data.messageId,
@@ -323,7 +333,7 @@ describe('Chat (integration, PostgreSQL + fake providers over HTTP)', () => {
     const sent = JSON.parse(cloud.requests[cloudBefore]!.body) as SentBody;
     expect(sent.messages[0]).toEqual({
       role: 'system',
-      content: buildSystemPrompt(undefined, { hasTools: true, hasPersonalTools: false }),
+      content: buildSystemPrompt(undefined, { hasTools: true, hasPersonalTools: false }, null, DEFAULT_AGENT),
     });
     expect(sent.messages[0]!.content.startsWith(SYSTEM_PROMPT)).toBe(true);
     expect(sent.messages[0]!.content).not.toContain('Contexto personal');

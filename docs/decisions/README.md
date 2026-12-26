@@ -47,6 +47,8 @@ Un ADR aceptado no se edita en su sustancia: si cambia la decisión se crea uno 
 | [0023](./0023-orm-prisma.md) | Prisma como ORM del backend | Propuesta |
 | [0024](./0024-local-web-search-searxng.md) | Búsqueda web privada local con SearXNG | Propuesta |
 | [0025](./0025-chat-background-generation.md) | Generación del chat en segundo plano, persistida y reanudable | Propuesta |
+| [0026](./0026-semantic-memory-and-rag-pgvector.md) | Memoria semántica enriquecida y RAG liviano con `pgvector` | Propuesta |
+| [0027](./0027-handsfree-voice-satellite-and-local-usb-vision.md) | Satélite de voz manos libres (`openWakeWord` + PipeWire AEC) y visión USB local bajo demanda | Propuesta |
 
 ## Decisiones pendientes
 

@@ -22,6 +22,7 @@ export const RESTARTABLE_SERVICES = [
   'ollama',
   'whisper',
   'piper',
+  'openwakeword',
   'searxng',
   'homeassistant',
   'ntfy',

@@ -9,6 +9,7 @@ import {
   recordingToWavBase64,
   VoiceError,
 } from '../utils/audio';
+import { splitSpeechSentences } from '../utils/speechText';
 
 /** Lazily built once: tiny silent clip used to unlock the player inside the click gesture. */
 let silentWavBlob: Blob | null = null;
@@ -247,8 +248,8 @@ export function useVoiceIO(): VoiceController {
 
   const speak = useCallback(
     async (text: string) => {
-      const trimmed = text.trim();
-      if (!ttsSupported || !trimmed) return;
+      const sentences = splitSpeechSentences(text);
+      if (!ttsSupported || sentences.length === 0) return;
       if (recorderRef.current) throw new VoiceError('No se puede reproducir audio mientras grabás.');
       releaseAudio();
       const seq = speakSeqRef.current;
@@ -259,20 +260,38 @@ export function useVoiceIO(): VoiceController {
       audio.play().catch(() => undefined);
       setStatus('speaking'); // also clears a previous 'error'
       try {
-        const { audioBase64, mimeType } = await synthesizeSpeech(trimmed.slice(0, VOICE_LIMITS.synthesizeMaxChars));
-        if (seq !== speakSeqRef.current) return; // stopped or superseded while synthesizing
-        // Validates the MIME type and base64 (throws VoiceError) before allocating an object URL.
-        const url = URL.createObjectURL(createAudioBlob(audioBase64, mimeType));
-        playbackUrlRef.current = url; // revoked by releaseAudio (end, stop, supersede, error, unmount)
-        await new Promise<void>((resolve, reject) => {
-          finishPlaybackRef.current = resolve;
-          audio.onended = () => resolve();
-          audio.onerror = () => reject(new VoiceError('No se pudo reproducir el audio.'));
-          audio.src = url;
-          audio.play().catch((cause: unknown) => reject(playbackError(cause)));
-        });
+        // Prefetch the next sentence while the current one plays to cut perceived TTS latency.
+        let pendingFetch = synthesizeSpeech(sentences[0]!);
+        for (let i = 0; i < sentences.length; i++) {
+          const { audioBase64, mimeType } = await pendingFetch;
+          if (seq !== speakSeqRef.current) return; // stopped or superseded while synthesizing
+          const nextSentence = sentences[i + 1];
+          if (nextSentence) {
+            pendingFetch = synthesizeSpeech(nextSentence);
+            pendingFetch.catch(() => undefined); // handled on the next loop iteration if still active
+          }
+          // Validates the MIME type and base64 (throws VoiceError) before allocating an object URL.
+          const url = URL.createObjectURL(createAudioBlob(audioBase64, mimeType));
+          if (playbackUrlRef.current !== null) {
+            URL.revokeObjectURL(playbackUrlRef.current);
+          }
+          playbackUrlRef.current = url;
+          await new Promise<void>((resolve, reject) => {
+            finishPlaybackRef.current = resolve;
+            audio.onended = () => resolve();
+            audio.onerror = () => reject(new VoiceError('No se pudo reproducir el audio.'));
+            audio.src = url;
+            audio.play().catch((cause: unknown) => reject(playbackError(cause)));
+          });
+          if (seq !== speakSeqRef.current) return;
+          if (playbackUrlRef.current === url) {
+            URL.revokeObjectURL(url);
+            playbackUrlRef.current = null;
+          }
+          finishPlaybackRef.current = null;
+        }
         if (seq === speakSeqRef.current) {
-          releaseAudio(); // playback finished: detach the clip and revoke its object URL
+          releaseAudio();
           setStatus('idle');
         }
       } catch (error) {

@@ -1,4 +1,12 @@
-import type { BackupStatus, HardwareTelemetry, SystemStatus } from '../interfaces';
+import type {
+  AdguardStatsView,
+  BackupStatus,
+  ContainerLogsResult,
+  EndpointsHealthReport,
+  HardwareTelemetry,
+  MetricsHistoryReport,
+  SystemStatus,
+} from '../interfaces';
 import { api } from './api';
 
 /** apps/api SystemController (`/system/*`, read-only L0). */
@@ -19,4 +27,27 @@ export function getHardwareTelemetry(options: { signal?: AbortSignal } = {}): Pr
 
 export function getBackupStatus(options: { signal?: AbortSignal } = {}): Promise<BackupStatus> {
   return api.get<BackupStatus>('/system/backups', options);
+}
+
+export function getContainerLogs(
+  name: string,
+  tail = 80,
+  options: { signal?: AbortSignal } = {},
+): Promise<ContainerLogsResult> {
+  return api.get<ContainerLogsResult>(`/system/containers/${encodeURIComponent(name)}/logs?tail=${tail}`, options);
+}
+
+export function getAdguardStats(options: { signal?: AbortSignal } = {}): Promise<AdguardStatsView> {
+  return api.get<AdguardStatsView>('/system/adguard', options);
+}
+
+export function getEndpointsHealth(options: { signal?: AbortSignal } = {}): Promise<EndpointsHealthReport> {
+  return api.get<EndpointsHealthReport>('/system/endpoints', options);
+}
+
+export function getMetricsHistory(
+  hours = 24,
+  options: { signal?: AbortSignal } = {},
+): Promise<MetricsHistoryReport> {
+  return api.get<MetricsHistoryReport>(`/system/metrics/history?hours=${hours}`, options);
 }

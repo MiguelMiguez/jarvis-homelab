@@ -26,7 +26,7 @@ directories_appdata_services:
 # Paths used by infra/compose (see infra/compose/README.md section 5).
 directories_storage_trees:
   - mount_point: /srv/fast
-    subdirs: [ollama, whisper, piper, jellyfin-cache]
+    subdirs: [ollama, whisper, piper, openwakeword, jellyfin-cache]
   - mount_point: /srv/data
     subdirs: [media, photos, documents, frigate]
   - mount_point: /srv/backup

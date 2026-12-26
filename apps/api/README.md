@@ -145,6 +145,10 @@ Plantilla local: [.env.example](./.env.example). En contenedores las define
 | `BACKUP_STATUS_PATH` | `/var/lib/jarvis/backup-status.json` | JSON que escribe el host tras cada backup exitoso (rol Ansible `backup`). Ruta absoluta sin `.`/`..`; solo configuración, nunca desde un pedido. En Compose: montaje `:ro` de `/var/lib/jarvis` |
 | `HARDWARE_STATUS_PATH` | `/var/lib/jarvis/hardware-status.json` | JSON periódico del colector de telemetría de hardware/GPU (rol Ansible `monitoring`) |
 | `SMART_STATUS_PATH` | `/var/lib/jarvis/smart-status.json` | JSON periódico del colector SMART de los 4 discos (rol Ansible `monitoring`) |
+| `EMBEDDING_PROVIDER` | `none` | Embeddings locales para memoria semántica/RAG ([ADR-0026](../../docs/decisions/0026-semantic-memory-and-rag-pgvector.md)): `none` \| `ollama` \| `openai-compatible` |
+| `EMBEDDING_BASE_URL` / `EMBEDDING_MODEL` | — | Obligatorias si `EMBEDDING_PROVIDER !== none`. Solo hosts locales/privados/Tailscale (nunca cloud) |
+| `EMBEDDING_TIMEOUT_MS` | `5000` | Timeout por pedido de embedding (`500`–`30000` ms); ante fallo degrada a FTS/léxico |
+| `GIT_REPOS_ROOT` | — | Directorio raíz (solo lectura) de repositorios Git locales para las tools `git.*` (Etapa 2, `personal: true`) |
 | `SEARXNG_BASE_URL` | — | SearXNG local (ADR-0024). Sin valor: `web.search` responde "no configurado". En Compose: `http://searxng:8080` (opcional, perfil `search` del stack `ai`) |
 | `HA_BASE_URL` / `HA_TOKEN` | — | API REST de Home Assistant y token de larga duración. Hacen falta los dos; sin ellos las herramientas `home.*` fallan con "no configurado". En Compose la URL es fija: `http://host.docker.internal:8123` |
 | `NTFY_BASE_URL` | — | Servidor ntfy. Sin valor: no se envía ninguna notificación. En Compose: `http://ntfy:8080` (fija) |
@@ -186,7 +190,8 @@ Los módulos leen la configuración solo a través de `AppConfigService` (tipado
 | `AutomationModule` | ✅ Live | Trabajos proactivos por ntfy: recordatorios vencidos, alertas del homelab, resumen matutino multi-calendario |
 | `GamingModule` | ✅ Live | Estado de Gaming Mode (`GamingModeStateService`) vía `jarvis-agent` (ADR-0017) |
 | `MediaModule` | ✅ Live | Webhook `POST /api/v1/webhooks/media` de Radarr/Sonarr (solo red interna `jarvis-media`, Caddy devuelve `404`) → aviso `ntfy` |
-| `SettingsModule` | ⏳ Posterior | Configuración persistida en DB (hoy se maneja vía `.env`/Vault) |
+| `AgentModule` | ✅ Live (en rama) | Perfiles de agentes especializados lógicos secuenciales (`GET /api/v1/agents`), enrutamiento determinístico y *least privilege* de herramientas |
+| `SettingsModule` | ✅ Live (en rama) | Configuración runtime no secreta en tabla `settings` (`GET/PATCH /api/v1/settings`, solo admin): overrides de modelos por defecto, modelo de resúmenes, presupuesto cloud y hora del resumen matutino |
 
 ### AppConfigModule (`src/config`)
 
@@ -335,9 +340,10 @@ decimales), `avgLatencyMs`, `errorCount` (`outcome = error`). Los buckets sin pe
 | Método | Ruta | Descripción |
 |---|---|---|
 | `POST` | `/api/v1/conversations` | `{ title?, sensitivity? }` → `201`. Sin título: se toma del primer mensaje |
-| `GET` | `/api/v1/conversations` | Propias, más recientes primero. `archived`, `limit` (1–100), `cursor` |
+| `GET` | `/api/v1/conversations` | Propias, más recientes primero. `archived`, `q` (búsqueda en título, resumen y mensajes), `limit` (1–100), `cursor` |
 | `GET` | `/api/v1/conversations/:id` | Conversación con sus últimos 200 mensajes |
 | `PATCH` | `/api/v1/conversations/:id` | `{ title?, archived?, sensitivity? }`. No hay borrado: se archiva |
+| `POST` | `/api/v1/conversations/:id/summarize` | Genera y persiste un resumen (`summary`) respetando sensibilidad; si es local, también lo indexa en RAG (`conversation_summary`) |
 | `POST` | `/api/v1/conversations/:id/messages` | `{ content (1–8000), provider?, model?, temperature? }` → **SSE** |
 | `GET` | `/api/v1/conversations/:id/generation/stream` | Reanuda la respuesta en curso → **SSE** (reenvío + en vivo). Sin generación activa → `204` |
 | `POST` | `/api/v1/conversations/:id/generation/cancel` | Detiene la respuesta en curso → `200 { messageId, status }`. Sin generación activa → `204` (idempotente) |
@@ -447,9 +453,11 @@ que ve el modelo y lo que acepta el validador no pueden divergir).
 | Id | Riesgo | Roles | Personal | Qué hace |
 |---|---|---|---|---|
 | `system.current_time` | L0 | admin, member | ✅ | Fecha/hora en la zona del perfil |
-| `memory.recall` / `memory.remember` / `memory.forget` | L0 / L1 / L1 | admin, member | ✅ | Recuerdos del propio usuario |
+| `memory.recall` / `memory.remember` / `memory.update` / `memory.forget` | L0 / L1 / L1 / L1 | admin, member | ✅ | Recuerdos del propio usuario con procedencia, ciclo de vida (`active`/`outdated`), detección de conflictos y búsqueda híbrida (FTS + `pgvector` opt-in) |
+| `knowledge.search` / `knowledge.save_note` | L0 / L1 | admin, member | ✅ | Base de conocimiento personal (RAG local, `knowledge_chunks`, [ADR-0026](../../docs/decisions/0026-semantic-memory-and-rag-pgvector.md)) |
 | `reminder.list` / `reminder.create` / `reminder.complete` | L0 / L1 / L1 | admin, member | ✅ | Recordatorios del propio usuario |
-| `web.search` | L0 | admin, member | — | Búsqueda en SearXNG local (máx. 5 resultados, fragmentos recortados) |
+| `web.search` / `web.fetch_page` | L0 | admin, member | — | Búsqueda en SearXNG local y lectura segura de páginas públicas (anti-SSRF DNS/IP, truncado, advertencia de dato no confiable) |
+| `git.list_repos` / `git.repo_overview` / `git.read_file` / `git.recent_commits` / `git.diff_summary` | L0 | admin, member | ✅ | Asistencia Git local solo lectura (`execFile` sin shell, bloqueo de secretos `.env`/claves y path traversal) |
 | `home.list_entities` / `home.get_state` | L0 | admin, member | ✅ | Lectura de entidades y estados de Home Assistant |
 | `home.calendar_events` | L0 | admin, member | ✅ | Próximos eventos de Google Calendar vía HA (`entityId` opcional; si se omite, consulta todos los `calendar.*` ordenados por fecha) |
 | `home.call_service` | L1 | admin, member | ✅ | Un servicio permitido sobre **una** entidad (ver abajo) |
@@ -531,6 +539,10 @@ pide y quien aprueba puede ser la misma persona: el step-up y la confirmación f
 | `GET` | `/api/health/ready` | No | `200 { "status": "ok", "checks": { "database": "up" } }` o `503` con `"unavailable"` / `"down"` |
 | `GET` | `/api/v1/system/status` | Sesión | Estado del servidor (ver abajo). También como herramienta L0 `homelab.status` |
 | `GET` | `/api/v1/system/backups` | Sesión | Último backup exitoso del host (ver abajo). Misma información que la sección `backups` del estado |
+| `GET` | `/api/v1/system/containers/:name/logs` | `admin` | Logs recientes (secretos redactados) de un contenedor `jarvis-*` vía `docker-socket-proxy` (L0, auditado; `homelab.container_logs`) |
+| `GET` | `/api/v1/system/adguard` | `admin` | Estadísticas DNS de AdGuard Home (solo lectura; `ADGUARD_BASE_URL`, `homelab.adguard_stats`) |
+| `GET` | `/api/v1/system/endpoints` | Sesión | Conectividad y latencia de los servicios internos configurados (`homelab.endpoints_health`) |
+| `GET` | `/api/v1/system/metrics/history` | Sesión | Histórico de `metric_samples` (1–336 h) y anomalías determinísticas (`homelab.metrics_history`) |
 
 - **Liveness** (`/api/health`, healthcheck del contenedor): no consulta dependencias, para que una
   dependencia caída no reinicie la API en bucle.
@@ -598,27 +610,49 @@ Cada usuario ve y modifica únicamente lo suyo; los cambios se auditan con `meta
 |---|---|---|
 | `GET` | `/api/v1/profile` | Perfil (`timezone`, `locale`, `bio`, `routines`, `preferences`); valores por defecto si no existe |
 | `PUT` | `/api/v1/profile` | Actualiza (zona IANA y locale BCP 47 validados; textos ≤ 4000) |
-| `GET` | `/api/v1/profile/memories` | Recuerdos (`category?`, `q?`) |
-| `POST` | `/api/v1/profile/memories` | `{ content (≤ 500), category? }` → máx. 200 por usuario |
+| `GET` | `/api/v1/profile/memories` | Recuerdos (`category?`, `kind?`, `status?`, `project?`, `q?`; por defecto `status=active`) |
+| `GET` | `/api/v1/profile/memories/search` | Búsqueda híbrida FTS + `pgvector` (`q`, `category?`, `kind?`, `project?`, `includeOutdated?`, `limit?`) |
+| `POST` | `/api/v1/profile/memories` | `{ content (≤ 500), category?, kind?, project?, sourceDetail?, supersedesId? }` → máx. 200 activos (400 total); devuelve `potentialConflicts` si hay similares |
+| `PATCH` | `/api/v1/profile/memories/:id` | `{ content?, category?, kind?, status?, project? }` |
 | `DELETE` | `/api/v1/profile/memories/:id` | `204` |
+| `GET` | `/api/v1/profile/knowledge` | Documentos indexados en RAG local (`project?`) |
+| `GET` | `/api/v1/profile/knowledge/search` | Búsqueda híbrida en `knowledge_chunks` (`q`, `project?`, `limit?`) |
+| `POST` | `/api/v1/profile/knowledge` | `{ title, content (≤ 32 KB), project?, sourceType?, sourceKey? }` → fragmenta e indexa |
+| `DELETE` | `/api/v1/profile/knowledge` | Query: `sourceType`, `sourceKey` → `204` |
 | `GET` | `/api/v1/profile/reminders` | Recordatorios (`status?`) |
 | `POST` | `/api/v1/profile/reminders` | `{ title (≤ 200), notes? (≤ 1000), dueAt (ISO 8601) }` → máx. 100 pendientes |
 | `PATCH` | `/api/v1/profile/reminders/:id` | `{ title?, notes?, dueAt?, status? }`. Cambiar `dueAt` o reabrir (`pending`) vuelve a habilitar su notificación (`notified_at = NULL`) |
 
-### VoiceModule (`src/voice`)
+### ProductivityModule (`src/productivity`)
 
-STT/TTS 100 % locales vía protocolo Wyoming (TCP) contra faster-whisper y Piper (stack `ai`,
-perfil `voice`). Pendiente de verificar contra los contenedores reales.
+Productividad personal aislada por usuario (Stage 5). Todas las herramientas (`productivity.*`)
+son `personal: true` (nunca se exponen a proveedores cloud).
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| `GET` | `/api/v1/voice/status` | `{ sttConfigured, ttsConfigured }` (según `WYOMING_*_HOST`) |
-| `POST` | `/api/v1/voice/transcribe` | `{ audioBase64 (WAV PCM 16 bit), language? }` → `{ text }`. **Único endpoint con cuerpo JSON de hasta 4 MB** |
+| `GET` | `/api/v1/productivity/agenda` | Agenda unificada (`days?` 1–30): tareas vencidas, próximas/prioritarias, recordatorios pendientes y eventos de Google Calendar (HA) |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/v1/productivity/projects` (`/:id`) | CRUD de proyectos personales con conteo de tareas abiertas y notas |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/v1/productivity/tasks` (`/:id`) | CRUD de tareas (`todo`/`in_progress`/`done`/`cancelled`, prioridad, vencimiento, vínculo a proyecto) |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/v1/productivity/notes` (`/:id`) | CRUD de notas Markdown con etiquetas; **se indexan automáticamente en `knowledge_chunks` (RAG local)** |
+
+### VoiceModule (`src/voice`)
+
+STT/TTS y wake word 100 % locales vía protocolo Wyoming (TCP) contra faster-whisper, Piper y
+openWakeWord (stack `ai`, perfil `voice`/`wakeword`), más el satélite manos libres del host
+([ADR-0027](../../docs/decisions/0027-handsfree-voice-satellite-and-local-usb-vision.md)).
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/api/v1/voice/status` | `{ sttConfigured, ttsConfigured, wakeWordConfigured, satelliteConfigured, visionConfigured }` |
+| `POST` | `/api/v1/voice/transcribe` | `{ audioBase64 (WAV PCM 16 bit), language? }` → `{ text }` (JSON hasta 4 MB) |
 | `POST` | `/api/v1/voice/synthesize` | `{ text (1–1000) }` → `{ audioBase64, mimeType: "audio/wav" }` |
+| `POST` | `/api/v1/voice/satellite/turn` | **Solo loopback** (bloqueado `404` en Caddy). Header `X-Voice-Satellite-Secret` (fail-closed `503`). `{ audioBase64, language?, conversationId? }` → stream **NDJSON** (`transcript`, `audio` por oración, `done`) sobre una conversación `sensitive` (JSON hasta 4 MB) |
 
 Límite: 10 pedidos por minuto, por usuario y por endpoint (`transcribe` y `synthesize` por
 separado) → `429 { code: "rate_limited" }` ([voice-rate-limit.guard.ts](./src/voice/voice-rate-limit.guard.ts)).
-Contador en memoria (una sola instancia de la API, como el resto de los límites).
+Para `satellite/turn`, 20 pedidos/min por IP ([voice-satellite-secret.guard.ts](./src/voice/voice-satellite-secret.guard.ts)).
+La visión USB local (`vision.analyze_snapshot`, L0 `admin`, `personal: true`) usa `VISION_SNAPSHOT_URL`,
+`VISION_SNAPSHOT_SECRET` y `VISION_OLLAMA_MODEL` y se pausa automáticamente durante Gaming Mode.
 
 ### AutomationModule (`src/automation`)
 
@@ -629,14 +663,16 @@ solo lectura + notificaciones (nunca ejecutan acciones L2/L3). Desactivables con
 | Trabajo | Frecuencia | Qué hace |
 |---|---|---|
 | Recordatorios vencidos | 1 min | Recordatorios `pending` con `due_at <= ahora` y `notified_at IS NULL` (lotes de 20, más antiguos primero). Tras un envío exitoso guarda `notified_at` (con guarda `notified_at IS NULL` y mismo `due_at`): cada recordatorio se notifica una vez, también tras reiniciar, y los viejos ya notificados no bloquean a los nuevos |
-| Salud del homelab | 15 min | Advertencias de `GET /system/status`; avisa solo las nuevas (deduplicación en memoria: tras reiniciar se reenvían las activas) |
+| Salud del homelab | 15 min | Advertencias de `GET /system/status` y anomalías detectadas sobre `metric_samples`; avisa solo las nuevas (deduplicación en memoria: tras reiniciar se reenvían las activas) |
+| Muestras de métricas | 5 min | Guarda una fila compacta en `metric_samples` (CPU, RAM, discos, GPU, temperaturas, contenedores y cantidad de avisos) y poda datos > 14 días ([ADR-0014](../../docs/decisions/0014-minimal-observability.md)) |
 | Resumen matutino | 15 min (envía una vez por día) | A la hora `MORNING_BRIEFING_HOUR` en la zona del perfil del **primer admin** (por fecha de alta; sin perfil → `America/Argentina/Buenos_Aires`): recordatorios pendientes de admins, eventos de las **próximas 24 h** de **todos** los calendarios `calendar.*` de Home Assistant (etiquetados con el nombre del calendario cuando hay más de uno) y alertas del servidor. La marca "ya enviado hoy" es en memoria |
 
-**Limitación (multiusuario):** ntfy usa un **único tópico** (`NTFY_TOPIC`) que pertenece al admin.
-Por eso solo se notifican recordatorios de usuarios `admin` no deshabilitados, el resumen
-matutino solo incluye datos de admins y `notify.send` es solo para `admin`. Los recordatorios de
-`member` existen y se ven en la UI y en el chat, pero no llegan por push. Pendiente: tópicos (o
-tokens) por usuario.
+**Multiusuario y horario silencioso (Stage 6):** cada usuario puede configurar su `ntfyTopic`
+personal y su franja `quietHoursStart`/`quietHoursEnd` en `PUT /api/v1/profile`. Los recordatorios
+y automatizaciones (`GET/POST/PATCH/DELETE /api/v1/automations`, `POST /:id/run`, `GET /:id/runs`,
+tools `automation.*`) solo ejecutan acciones seguras L0/L1, respetan el horario silencioso en
+ejecuciones programadas y las aprobaciones L2 notifican al tópico por defecto y a los tópicos
+personales de los `admin` activos.
 
 ## Tests
 

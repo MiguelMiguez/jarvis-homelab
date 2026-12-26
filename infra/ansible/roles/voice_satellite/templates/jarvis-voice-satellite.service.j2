@@ -1,0 +1,35 @@
+# Managed by Ansible (role: voice_satellite). ADR-0027.
+[Unit]
+Description=JARVIS Hands-Free Voice Satellite (openWakeWord + PipeWire AEC)
+After=network-online.target docker.service sound.target bluetooth.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ voice_satellite_user }}
+Group={{ voice_satellite_user }}
+EnvironmentFile={{ voice_satellite_env_dir }}/satellite.env
+Environment=XDG_RUNTIME_DIR=/run/user/{{ voice_satellite_uid_cmd.stdout | trim }}
+Environment=PULSE_SERVER=unix:/run/user/{{ voice_satellite_uid_cmd.stdout | trim }}/pulse/native
+Environment=WAKEWORD_HOST={{ voice_satellite_wakeword_host }}
+Environment=WAKEWORD_PORT={{ voice_satellite_wakeword_port }}
+Environment=WAKEWORD_NAME={{ voice_satellite_wakeword_name }}
+Environment=VOICE_SATELLITE_API_URL={{ voice_satellite_api_url }}
+Environment=VOICE_LANGUAGE={{ voice_satellite_language }}
+Environment=FOLLOWUP_SECONDS={{ voice_satellite_followup_seconds }}
+Environment=MAX_UTTERANCE_SECONDS={{ voice_satellite_max_utterance_seconds }}
+Environment=SILENCE_MS={{ voice_satellite_silence_ms }}
+Environment=VAD_RMS_THRESHOLD={{ voice_satellite_vad_rms_threshold }}
+Environment=AUDIO_SOURCE={{ voice_satellite_audio_source }}
+Environment=AUDIO_SINK={{ voice_satellite_audio_sink }}
+ExecStart=/usr/bin/python3 {{ voice_satellite_install_dir }}/satellite.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

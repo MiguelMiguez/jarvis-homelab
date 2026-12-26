@@ -1,4 +1,4 @@
-import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { AppConfigService } from '../config/app-config.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { isGamingModePausedWarning } from '../gaming/gaming-mode.constants.js';
@@ -7,10 +7,15 @@ import { HomeAssistantClient } from '../integrations/home-assistant/ha.client.js
 import { NtfyClient } from '../integrations/notify/ntfy.client.js';
 import { DEFAULT_TIMEZONE } from '../profile/profile.service.js';
 import { isValidTimeZone } from '../profile/locale.js';
+import { SettingsService } from '../settings/settings.service.js';
+import { MetricsHistoryService } from '../system/metrics-history.service.js';
 import { SystemStatusService } from '../system/system-status.service.js';
+import { getLocalClock, isWithinQuietHours } from './quiet-hours.js';
+import { UserAutomationsService } from './user-automations.service.js';
 
 const REMINDER_POLL_MS = 60_000;
 const HEALTH_POLL_MS = 15 * 60_000;
+const METRICS_POLL_MS = 5 * 60_000;
 /** First health/briefing/reminder pass shortly after boot instead of waiting a full interval. */
 export const INITIAL_CHECK_DELAY_MS = 30_000;
 const REMINDER_BATCH = 20;
@@ -34,8 +39,10 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AutomationService.name);
   private reminderTimer: NodeJS.Timeout | undefined;
   private healthTimer: NodeJS.Timeout | undefined;
+  private metricsTimer: NodeJS.Timeout | undefined;
   private initialTimer: NodeJS.Timeout | undefined;
   private reminderCheckRunning = false;
+  private metricsRecordingRunning = false;
 
   /** In-memory deduplication (reset on restart). Reminders are deduplicated in the database. */
   private readonly activeWarningKeys = new Set<string>();
@@ -48,6 +55,9 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
     private readonly ntfy: NtfyClient,
     private readonly ha: HomeAssistantClient,
     private readonly gaming: GamingModeStateService,
+    @Optional() private readonly settings?: SettingsService,
+    @Optional() private readonly metricsHistory?: MetricsHistoryService,
+    @Optional() private readonly userAutomations?: UserAutomationsService,
   ) {}
 
   onModuleInit(): void {
@@ -56,6 +66,7 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
     this.initialTimer = setTimeout(() => {
       this.runReminderCheck();
       this.runHealthAndBriefing();
+      this.runMetricsSample();
     }, INITIAL_CHECK_DELAY_MS);
     this.initialTimer.unref();
 
@@ -64,12 +75,31 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
 
     this.healthTimer = setInterval(() => this.runHealthAndBriefing(), HEALTH_POLL_MS);
     this.healthTimer.unref();
+
+    if (this.metricsHistory) {
+      this.metricsTimer = setInterval(() => this.runMetricsSample(), METRICS_POLL_MS);
+      this.metricsTimer.unref();
+    }
   }
 
   onModuleDestroy(): void {
     clearTimeout(this.initialTimer);
     clearInterval(this.reminderTimer);
     clearInterval(this.healthTimer);
+    clearInterval(this.metricsTimer);
+  }
+
+  private runMetricsSample(): void {
+    if (!this.metricsHistory || this.metricsRecordingRunning) return;
+    this.metricsRecordingRunning = true;
+    this.metricsHistory
+      .recordSample()
+      .catch((err: unknown) =>
+        this.logger.warn(`Metrics sample failed: ${err instanceof Error ? err.message : 'unknown'}`),
+      )
+      .finally(() => {
+        this.metricsRecordingRunning = false;
+      });
   }
 
   private runReminderCheck(): void {
@@ -79,6 +109,10 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
     this.checkDueReminders()
       .catch((err: unknown) =>
         this.logger.warn(`Reminder check failed: ${err instanceof Error ? err.message : 'unknown'}`),
+      )
+      .then(() => this.userAutomations?.tickScheduledAutomations())
+      .catch((err: unknown) =>
+        this.logger.warn(`Scheduled automations tick failed: ${err instanceof Error ? err.message : 'unknown'}`),
       )
       .finally(() => {
         this.reminderCheckRunning = false;
@@ -101,20 +135,49 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
   async checkDueReminders(now = new Date()): Promise<number> {
     if (!this.ntfy.configured) return 0;
 
-    // Already-notified rows are excluded by the query, so old overdue reminders cannot starve new ones.
+    // Notify active admins (default or personal ntfy topic) and any active member with a personal ntfyTopic.
     const due = await this.prisma.reminder.findMany({
-      where: { status: 'pending', notifiedAt: null, dueAt: { lte: now }, user: NOTIFIABLE_USER },
+      where: {
+        status: 'pending',
+        notifiedAt: null,
+        dueAt: { lte: now },
+        user: {
+          disabledAt: null,
+          OR: [{ role: 'admin' }, { profile: { is: { ntfyTopic: { not: null } } } }],
+        },
+      },
+      include: {
+        user: {
+          select: {
+            role: true,
+            profile: {
+              select: { timezone: true, ntfyTopic: true, quietHoursStart: true, quietHoursEnd: true },
+            },
+          },
+        },
+      },
       orderBy: [{ dueAt: 'asc' }, { id: 'asc' }],
       take: REMINDER_BATCH,
     });
 
     let sent = 0;
     for (const r of due) {
+      const profile = r.user?.profile;
+      const role = r.user?.role ?? 'admin';
+      const topic = profile?.ntfyTopic ?? (role === 'admin' ? undefined : null);
+      if (topic === null) continue;
+
+      const clock = getLocalClock(now, profile?.timezone);
+      if (isWithinQuietHours(clock.hour, profile?.quietHoursStart, profile?.quietHoursEnd)) {
+        continue;
+      }
+
       const ok = await this.ntfy.sendBestEffort({
         title: `Recordatorio: ${r.title}`,
         message: r.notes ? `${r.notes}\nProgramado para: ${r.dueAt.toISOString()}` : `Programado para: ${r.dueAt.toISOString()}`,
         priority: 4,
         tags: ['bell'],
+        ...(topic ? { topic } : {}),
       });
       if (!ok) continue;
       // Guarded on notifiedAt null and the same dueAt: a reminder rescheduled meanwhile stays eligible.
@@ -186,20 +249,42 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
     // Some ICU versions render midnight as "24" with hour12: false.
     const hour = Number(getPart('hour')) % 24;
 
-    if (hour !== this.config.automation.morningBriefingHour || this.lastBriefingDate === dateKey) {
+    const briefingHour =
+      (await this.settings?.getEffectiveMorningBriefingHour()) ?? this.config.automation.morningBriefingHour;
+    if (hour !== briefingHour || this.lastBriefingDate === dateKey) {
       return false;
     }
 
-    const [reminders, warnings] = await Promise.all([
+    const endOf24h = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    const [reminders, warnings, priorityTasks] = await Promise.all([
       this.prisma.reminder.findMany({
         where: { status: 'pending', user: NOTIFIABLE_USER },
         orderBy: [{ dueAt: 'asc' }, { id: 'asc' }],
         take: 10,
       }),
       this.currentWarnings(),
+      typeof this.prisma.task?.findMany === 'function'
+        ? this.prisma.task
+            .findMany({
+              where: {
+                status: { in: ['todo', 'in_progress'] },
+                user: NOTIFIABLE_USER,
+                OR: [{ dueAt: { lte: endOf24h } }, { priority: { in: ['high', 'urgent'] } }],
+              },
+              orderBy: [{ dueAt: 'asc' }, { updatedAt: 'desc' }],
+              take: 10,
+              select: { title: true, priority: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
 
     const sections: string[] = [];
+    if (priorityTasks.length > 0) {
+      sections.push(
+        `Tareas prioritarias / próximas (${priorityTasks.length}):\n${priorityTasks.map((t) => `• [${t.priority}] ${t.title}`).join('\n')}`,
+      );
+    }
     if (reminders.length > 0) {
       sections.push(`Recordatorios pendientes (${reminders.length}):\n${reminders.map((r) => `• ${r.title}`).join('\n')}`);
     } else {
@@ -248,8 +333,15 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
    */
   private async currentWarnings(): Promise<string[]> {
     const status = await this.systemStatus.statusFor('admin');
-    if (!status.warnings.some(isGamingModePausedWarning)) return status.warnings;
-    if (!(await this.gaming.isActive())) return status.warnings;
-    return status.warnings.filter((w) => !isGamingModePausedWarning(w));
+    const anomalyWarnings = this.metricsHistory
+      ? await this.metricsHistory
+          .getHistory(24)
+          .then((h) => h.anomalies.map((a) => `[Anomalía] ${a.message}`))
+          .catch(() => [])
+      : [];
+    const combined = [...status.warnings, ...anomalyWarnings];
+    if (!combined.some(isGamingModePausedWarning)) return combined;
+    if (!(await this.gaming.isActive())) return combined;
+    return combined.filter((w) => !isGamingModePausedWarning(w));
   }
 }

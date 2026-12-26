@@ -74,6 +74,9 @@ export class WyomingClient {
     return {
       sttConfigured: v.stt !== null,
       ttsConfigured: v.tts !== null,
+      wakeWordConfigured: v.wakeWord !== null,
+      satelliteConfigured: v.satellite !== null,
+      visionConfigured: this.config.vision !== null,
     };
   }
 

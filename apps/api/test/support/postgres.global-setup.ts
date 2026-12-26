@@ -8,7 +8,7 @@ import type { TestProject } from 'vitest/node';
 const run = promisify(execFile);
 
 // Same pinned image as infra/compose/core/compose.yaml.
-const POSTGRES_IMAGE = 'postgres:17.12-trixie';
+const POSTGRES_IMAGE = 'pgvector/pgvector:0.8.1-pg17-trixie';
 const READY_TIMEOUT_MS = 60_000;
 const API_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PRISMA_CLI = join(API_ROOT, 'node_modules', 'prisma', 'build', 'index.js');

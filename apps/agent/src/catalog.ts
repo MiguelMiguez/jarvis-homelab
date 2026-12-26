@@ -38,6 +38,7 @@ export const RESTARTABLE_SERVICE_IDS = [
   'ollama',
   'whisper',
   'piper',
+  'openwakeword',
   'searxng',
   'homeassistant',
   'ntfy',

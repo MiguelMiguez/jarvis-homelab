@@ -7,6 +7,15 @@ export class VoiceStatusDto {
 
   @ApiProperty()
   ttsConfigured!: boolean;
+
+  @ApiProperty()
+  wakeWordConfigured!: boolean;
+
+  @ApiProperty()
+  satelliteConfigured!: boolean;
+
+  @ApiProperty()
+  visionConfigured!: boolean;
 }
 
 export class TranscribeRequestDto {
@@ -43,4 +52,12 @@ export class SynthesizeResponseDto {
 
   @ApiProperty({ example: 'audio/wav' })
   mimeType!: string;
+}
+
+export class SatelliteTurnRequestDto extends TranscribeRequestDto {
+  @ApiPropertyOptional({ description: 'Optional existing voice conversation id to continue.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  conversationId?: string;
 }

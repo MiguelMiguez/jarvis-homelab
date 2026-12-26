@@ -11,6 +11,7 @@ export const GAMING_MODE_PAUSED_CONTAINERS: readonly string[] = [
   'jarvis-ai-ollama-1',
   'jarvis-ai-whisper-1',
   'jarvis-ai-piper-1',
+  'jarvis-ai-openwakeword-1',
   'jarvis-cameras-frigate-1',
   'jarvis-media-jellyfin-1',
   'jarvis-media-qbittorrent-1',

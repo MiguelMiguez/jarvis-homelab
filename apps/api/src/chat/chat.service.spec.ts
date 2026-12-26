@@ -1,4 +1,4 @@
-import { HttpException } from '@nestjs/common';
+import { BadRequestException, HttpException } from '@nestjs/common';
 import { vi } from 'vitest';
 import type { AiChatInput, AiStreamEvent } from '../ai/ai.service.js';
 import type { RouteDecision } from '../ai/llm-router.js';
@@ -108,6 +108,10 @@ function makeDeps(
   extraTools: ToolDefinition[] = [],
   routeOverride?: RouteDecision,
   maxActiveGenerationsPerUser = 3,
+  options: {
+    audit?: { record: ReturnType<typeof vi.fn> };
+    settings?: { getTaskModelOverride: ReturnType<typeof vi.fn> };
+  } = {},
 ) {
   const provider = fakeProvider(locality);
   const route: RouteDecision = routeOverride ?? { kind: 'provider', provider, rerouted: false };
@@ -131,6 +135,8 @@ function makeDeps(
     userId: USER.id,
     title: 'Test',
     sensitivity: 'standard' as const,
+    summary: null as string | null,
+    summaryUpdatedAt: null as Date | null,
     createdAt: new Date(),
     updatedAt: new Date(),
     archivedAt: null as Date | null,
@@ -140,7 +146,11 @@ function makeDeps(
   const prisma = {
     conversation: {
       findFirst: vi.fn(async () => conversationRow),
-      update: vi.fn(async () => conversationRow),
+      findMany: vi.fn(async () => []),
+      update: vi.fn(async ({ data }: { data?: Partial<typeof conversationRow> } = {}) => ({
+        ...conversationRow,
+        ...data,
+      })),
     },
     message: {
       findMany: vi.fn(async () => []),
@@ -213,12 +223,24 @@ function makeDeps(
       bio: 'Ingeniero y dueño del homelab',
       routines: 'Trabaja de 9 a 18',
       preferences: 'Respuestas breves',
-      memories: [{ id: 'm1', category: 'fact' as const, content: 'Le gusta el café' }],
+      memories: [
+        {
+          id: 'm1',
+          category: 'fact' as const,
+          kind: 'fact' as const,
+          project: null,
+          content: 'Le gusta el café',
+          updatedAt: '2026-12-26T12:00:00.000Z',
+        },
+      ],
       pendingReminders: [],
     })),
+    upsertKnowledgeDocument: vi.fn(async () => ({ chunkCount: 1 })),
   };
 
   const generations = new ChatGenerationRegistry({ chat: { maxActiveGenerationsPerUser } } as never);
+  const audit = options.audit ?? { record: vi.fn(async () => undefined) };
+  const settings = options.settings;
 
   const service = new ChatService(
     prisma as never,
@@ -227,12 +249,14 @@ function makeDeps(
     registry as never,
     profile as never,
     generations,
+    audit as never,
+    settings as never,
   );
 
   /** Data of the last message.update call (the final state of the assistant row). */
   const lastUpdate = () => (prisma.message.update.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
 
-  return { service, ai, tools, profile, prisma, capturedInputs, generations, conversationRow, lastUpdate };
+  return { service, ai, tools, profile, prisma, capturedInputs, generations, conversationRow, lastUpdate, audit };
 }
 
 /** Everything a client attached from now on receives, until the terminal event. */
@@ -294,7 +318,8 @@ describe('ChatService agent tool-calling loop', () => {
     expect(capturedInputs[1]?.messages.some((m) => m.role === 'tool' && m.content.includes('12:00'))).toBe(true);
     // Local provider received personal profile context in system prompt
     expect(capturedInputs[0]?.messages[0]?.content).toContain('Ingeniero y dueño del homelab');
-    expect(capturedInputs[0]?.messages[0]?.content).toContain('recuerdos y recordatorios');
+    expect(capturedInputs[0]?.messages[0]?.content).toContain('recuerdos y base de conocimiento');
+    expect(capturedInputs[0]?.messages[0]?.content).toContain('recordatorios');
     expect(capturedInputs[0]?.tools?.map((t) => t.name)).toEqual([
       'system.api_health',
       'system.current_time',
@@ -810,5 +835,133 @@ describe('toMessageDto', () => {
       errorCode: 'cancelled',
     });
     expect(toMessageDto({ ...base, role: 'user', status: 'complete' })).toMatchObject({ status: 'complete', errorCode: null });
+  });
+});
+
+describe('ChatService.list search (q) and summarize', () => {
+  it('filters conversations by title, summary, or complete messages when q is provided', async () => {
+    const { service, prisma } = makeDeps('local', []);
+
+    await service.list(USER, { q: '  docker  ' });
+
+    expect(prisma.conversation.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userId: USER.id,
+          archivedAt: null,
+          OR: [
+            { title: { contains: 'docker', mode: 'insensitive' } },
+            { summary: { contains: 'docker', mode: 'insensitive' } },
+            { messages: { some: { status: 'complete', content: { contains: 'docker', mode: 'insensitive' } } } },
+          ],
+        }),
+      }),
+    );
+  });
+
+  it('omits where.OR when q is whitespace only', async () => {
+    const { service, prisma } = makeDeps('local', []);
+
+    await service.list(USER, { q: '   ' });
+
+    const callArg = (prisma.conversation.findMany.mock.calls[0] as unknown as [{ where: Record<string, unknown> }])[0];
+    expect(callArg.where).not.toHaveProperty('OR');
+  });
+
+  it('rejects summarize when fewer than 2 complete messages exist', async () => {
+    const { service, prisma } = makeDeps('local', []);
+    prisma.message.findMany.mockResolvedValueOnce([{ role: 'user', content: 'Hola' }] as never);
+
+    await expect(service.summarize(USER, CONV_ID)).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects summarize when Gaming Mode holds the local model', async () => {
+    const { service, prisma } = makeDeps('local', [], [], { kind: 'hold' });
+    prisma.message.findMany.mockResolvedValueOnce([
+      { role: 'assistant', content: 'Todo ok.' },
+      { role: 'user', content: 'Estado?' },
+    ] as never);
+
+    await expect(service.summarize(USER, CONV_ID)).rejects.toThrow(BadRequestException);
+  });
+
+  it('summarizes locally using summary model override, indexes into RAG, and records audit event', async () => {
+    const settings = { getTaskModelOverride: vi.fn(async () => 'qwen3:8b-summary') };
+    const { service, prisma, profile, audit, capturedInputs } = makeDeps(
+      'local',
+      [
+        [
+          { type: 'start', provider: 'ollama', model: 'qwen3:8b-summary', locality: 'local' },
+          { type: 'delta', text: 'Objetivo: revisar Docker. ' },
+          { type: 'delta', text: 'Decisión: mantener pgvector.' },
+          { type: 'done', usage: { promptTokens: 40, completionTokens: 20 }, finishReason: 'stop' },
+        ],
+      ],
+      [],
+      undefined,
+      3,
+      { settings },
+    );
+    prisma.message.findMany.mockResolvedValueOnce([
+      { role: 'assistant', content: 'Docker OK con pgvector.' },
+      { role: 'user', content: '¿Cómo quedó Docker?' },
+    ] as never);
+
+    const dto = await service.summarize(USER, CONV_ID);
+
+    expect(settings.getTaskModelOverride).toHaveBeenCalledWith('summary');
+    expect(capturedInputs[0]?.model).toBe('qwen3:8b-summary');
+    expect(prisma.conversation.update).toHaveBeenCalledWith({
+      where: { id: CONV_ID },
+      data: {
+        summary: 'Objetivo: revisar Docker. Decisión: mantener pgvector.',
+        summaryUpdatedAt: expect.any(Date),
+      },
+    });
+    expect(profile.upsertKnowledgeDocument).toHaveBeenCalledWith(
+      USER,
+      {
+        sourceType: 'conversation_summary',
+        sourceKey: CONV_ID,
+        title: 'Test',
+        content: 'Objetivo: revisar Docker. Decisión: mantener pgvector.',
+      },
+      'assistant',
+    );
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'chat.summarize',
+        outcome: 'success',
+        target: { type: 'conversation', id: CONV_ID },
+        metadata: { messageCount: 2, locality: 'local', provider: 'ollama' },
+      }),
+    );
+    expect(dto.summary).toBe('Objetivo: revisar Docker. Decisión: mantener pgvector.');
+  });
+
+  it('summarizes on cloud without indexing into personal RAG', async () => {
+    const { service, prisma, profile, audit } = makeDeps('cloud', [
+      [
+        { type: 'start', provider: 'openai', model: 'cloud-model', locality: 'cloud' },
+        { type: 'delta', text: 'Resumen en nube.' },
+        { type: 'done', usage: { promptTokens: 30, completionTokens: 10 }, finishReason: 'stop' },
+      ],
+    ]);
+    prisma.message.findMany.mockResolvedValueOnce([
+      { role: 'assistant', content: 'Listo.' },
+      { role: 'user', content: 'Resumí esto.' },
+    ] as never);
+
+    const dto = await service.summarize(USER, CONV_ID);
+
+    expect(dto.summary).toBe('Resumen en nube.');
+    expect(profile.upsertKnowledgeDocument).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'chat.summarize',
+        outcome: 'success',
+        metadata: { messageCount: 2, locality: 'cloud', provider: 'openai' },
+      }),
+    );
   });
 });

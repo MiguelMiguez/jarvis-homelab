@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, Res, UseFilters } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
@@ -93,6 +94,23 @@ export class ChatController {
     @Body() body: UpdateConversationDto,
   ): Promise<ConversationDto> {
     return this.chat.update(auth.user, params.id, body);
+  }
+
+  @Post(':id/summarize')
+  @ApiOperation({
+    summary: 'Generate and persist a concise summary of the conversation',
+    description:
+      'Summarizes up to the last 60 complete messages respecting conversation sensitivity (sensitive ⇒ local only). ' +
+      'When generated locally, also indexes the summary into personal RAG knowledge (conversation_summary).',
+  })
+  @ApiOkResponse({ type: ConversationDto })
+  @ApiBadRequestResponse({ description: 'Conversation has too few messages or local model unavailable' })
+  @ApiNotFoundResponse()
+  summarize(
+    @CurrentAuth() auth: AuthContext,
+    @Param() params: ConversationIdParamDto,
+  ): Promise<ConversationDto> {
+    return this.chat.summarize(auth.user, params.id);
   }
 
   @Post(':id/messages')

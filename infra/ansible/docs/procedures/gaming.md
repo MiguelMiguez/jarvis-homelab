@@ -114,12 +114,29 @@ sudo -u jarvis-gaming rm ~jarvis-gaming/.config/jarvis-gaming/steam-desktop-ui
 
 ### 4. BIOS y ROMs de PS2
 
-Solo volcados propios (BIOS de tu consola y tus discos). Los directorios son de `jarvis-gaming`: copiarlos al home del admin y moverlos con `sudo install`:
+Solo volcados propios (BIOS de tu consola y tus discos). Los directorios son de `jarvis-gaming`:
 
-```bash
-scp SCPH-XXXXX.bin "Mi juego.chd" <admin>@jarvis:
-ssh <admin>@jarvis 'sudo install -o jarvis-gaming -g jarvis-gaming -m 0644 SCPH-XXXXX.bin /srv/data/roms/ps2/bios/ && sudo install -o jarvis-gaming -g jarvis-gaming -m 0644 "Mi juego.chd" /srv/data/roms/ps2/ && rm SCPH-XXXXX.bin "Mi juego.chd"'
-```
+- **Forma automatizada (recomendada, un solo comando desde Windows o WSL2):**
+  ```powershell
+  # Vista previa (solo lectura, no transfiere nada)
+  node scripts/sync-ps2-roms.mjs --dry-run
+
+  # Escanea ~/Downloads (subcarpetas hasta nivel 2), omite juegos ya subidos y transfiere los nuevos
+  node scripts/sync-ps2-roms.mjs
+
+  # O indicando una carpeta o archivo puntual
+  node scripts/sync-ps2-roms.mjs --source "C:\ruta\a\juegos"
+  ```
+  También está disponible como `pnpm sync:ps2`. El script verifica `/srv/data/.jarvis-disk-id` y
+  espacio libre antes de escribir, sube directamente a `/srv/data/roms/ps2/.staging` (nunca `/tmp`),
+  mueve los archivos de forma atómica con dueño `jarvis-gaming:jarvis-gaming` (`0644`), no sobrescribe
+  juegos existentes y elimina `.staging` solo si queda vacío.
+
+- **Forma manual (BIOS o archivos sueltos):**
+  ```bash
+  scp SCPH-XXXXX.bin "Mi juego.chd" <admin>@jarvis:
+  ssh <admin>@jarvis 'sudo install -o jarvis-gaming -g jarvis-gaming -m 0644 SCPH-XXXXX.bin /srv/data/roms/ps2/bios/ && sudo install -o jarvis-gaming -g jarvis-gaming -m 0644 "Mi juego.chd" /srv/data/roms/ps2/ && rm SCPH-XXXXX.bin "Mi juego.chd"'
+  ```
 
 En el primer arranque de PCSX2 (asistente): **BIOS** → `/srv/data/roms/ps2/bios`; **Juegos** → `/srv/data/roms/ps2`. Ambos son **solo lectura** dentro del Flatpak; memory cards, estados y configuración quedan en `~jarvis-gaming/.var/app/net.pcsx2.PCSX2/` (sin backup, igual que `/srv/data/roms`). Recomendado en la RTX 2060: renderer **Vulkan**, resolución interna 3× (≈1080p) o 4× para juegos livianos.
 

@@ -9,6 +9,10 @@ interface FakeReminder {
   status?: 'pending' | 'completed';
   notifiedAt?: Date | null;
   role?: 'admin' | 'member';
+  ntfyTopic?: string | null;
+  quietHoursStart?: number | null;
+  quietHoursEnd?: number | null;
+  timezone?: string;
 }
 
 interface ReminderWhere {
@@ -16,7 +20,11 @@ interface ReminderWhere {
   notifiedAt?: null;
   dueAt?: { lte: Date } | Date;
   id?: string;
-  user?: { role?: string; disabledAt?: null };
+  user?: {
+    role?: string;
+    disabledAt?: null;
+    OR?: { role?: string; profile?: { is?: { ntfyTopic?: { not: null } } } }[];
+  };
 }
 
 /** Minimal in-memory emulation of the reminder queries the service issues. */
@@ -26,7 +34,12 @@ function matches(r: FakeReminder, where: ReminderWhere): boolean {
   if (where.notifiedAt === null && (r.notifiedAt ?? null) !== null) return false;
   if (where.dueAt instanceof Date && r.dueAt.getTime() !== where.dueAt.getTime()) return false;
   if (where.dueAt && !(where.dueAt instanceof Date) && r.dueAt > where.dueAt.lte) return false;
-  if (where.user?.role !== undefined && (r.role ?? 'admin') !== where.user.role) return false;
+  const role = r.role ?? 'admin';
+  if (where.user?.role !== undefined && role !== where.user.role) return false;
+  if (where.user?.OR) {
+    const allowed = role === 'admin' || Boolean(r.ntfyTopic);
+    if (!allowed) return false;
+  }
   return true;
 }
 
@@ -42,6 +55,7 @@ describe('AutomationService', () => {
       getCalendarEvents?: ReturnType<typeof vi.fn>;
       getAllCalendarEvents?: ReturnType<typeof vi.fn>;
     };
+    metricsAnomalies?: { message: string }[];
   }) {
     const rows: FakeReminder[] = overrides?.reminders ?? [];
     const config = {
@@ -54,7 +68,19 @@ describe('AutomationService', () => {
           rows
             .filter((r) => matches(r, where))
             .sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime())
-            .slice(0, take ?? rows.length),
+            .slice(0, take ?? rows.length)
+            .map((r) => ({
+              ...r,
+              user: {
+                role: r.role ?? 'admin',
+                profile: {
+                  timezone: r.timezone ?? 'America/Argentina/Buenos_Aires',
+                  ntfyTopic: r.ntfyTopic ?? null,
+                  quietHoursStart: r.quietHoursStart ?? null,
+                  quietHoursEnd: r.quietHoursEnd ?? null,
+                },
+              },
+            })),
         ),
         updateMany: vi.fn(async ({ where, data }: { where: ReminderWhere; data: { notifiedAt: Date } }) => {
           const hit = rows.filter((r) => matches(r, where));
@@ -87,6 +113,10 @@ describe('AutomationService', () => {
 
     const gaming = { isActive: vi.fn(async () => overrides?.gamingActive ?? false) };
 
+    const metricsHistory = overrides?.metricsAnomalies
+      ? { getHistory: vi.fn(async () => ({ anomalies: overrides.metricsAnomalies })) }
+      : undefined;
+
     const service = new AutomationService(
       config as never,
       prisma as never,
@@ -94,6 +124,8 @@ describe('AutomationService', () => {
       ntfy as never,
       ha as never,
       gaming as never,
+      undefined,
+      metricsHistory as never,
     );
     return { service, ntfy, systemStatus, prisma, rows, gaming, ha };
   }
@@ -147,7 +179,14 @@ describe('AutomationService', () => {
     expect(await service.checkDueReminders()).toBe(1);
     expect(ntfy.sendBestEffort.mock.calls.map(([m]) => m.title)).toEqual(['Recordatorio: Del admin', 'Recordatorio: Del admin']);
     expect(prisma.reminder.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ user: { role: 'admin', disabledAt: null } }) }),
+      expect.objectContaining({
+        where: expect.objectContaining({
+          user: {
+            disabledAt: null,
+            OR: [{ role: 'admin' }, { profile: { is: { ntfyTopic: { not: null } } } }],
+          },
+        }),
+      }),
     );
   });
 
@@ -262,5 +301,58 @@ describe('AutomationService', () => {
     const message = ntfy.sendBestEffort.mock.calls[0]![0].message;
     expect(message).toContain('Navidad (Festivos en argentina)');
     expect(message).toContain('Cena familiar (Miguelmiguezangel@gmail.com)');
+  });
+
+  it('includes metric anomalies in deduplicated homelab health alerts', async () => {
+    const { service, ntfy } = createService({
+      warnings: [],
+      metricsAnomalies: [{ message: 'RAM sostenida alta (91% en las últimas 3 muestras)' }],
+    });
+
+    expect(await service.checkHomelabHealth()).toEqual([
+      '[Anomalía] RAM sostenida alta (91% en las últimas 3 muestras)',
+    ]);
+    expect(await service.checkHomelabHealth()).toEqual([]);
+    expect(ntfy.sendBestEffort).toHaveBeenCalledTimes(1);
+  });
+
+  it('includes priority or due tasks in the morning briefing when available', async () => {
+    const { service, ntfy, prisma } = createService();
+    (prisma as unknown as { task: { findMany: ReturnType<typeof vi.fn> } }).task = {
+      findMany: vi.fn(async () => [{ title: 'Revisar UPS', priority: 'high' }]),
+    };
+
+    expect(await service.checkMorningBriefing(new Date('2026-12-26T11:15:00Z'))).toBe(true);
+    const message = ntfy.sendBestEffort.mock.calls[0]![0].message;
+    expect(message).toContain('Tareas prioritarias / próximas (1):');
+    expect(message).toContain('[high] Revisar UPS');
+  });
+
+  it('notifies members with a personal ntfyTopic and defers reminders during quiet hours', async () => {
+    const dueAt = new Date('2026-12-26T05:00:00.000Z');
+    const { service, ntfy, rows } = createService({
+      reminders: [
+        { id: 'r-member', title: 'Agua', notes: null, dueAt, role: 'member', ntfyTopic: 'jarvis-ana' },
+        {
+          id: 'r-quiet',
+          title: 'No molestar',
+          notes: null,
+          dueAt,
+          role: 'admin',
+          quietHoursStart: 22,
+          quietHoursEnd: 8,
+          timezone: 'America/Argentina/Buenos_Aires',
+        },
+      ],
+    });
+
+    // 2026-12-26T06:00:00Z === 03:00 Buenos Aires (inside 22..8 quiet hours)
+    const sent = await service.checkDueReminders(new Date('2026-12-26T06:00:00.000Z'));
+    expect(sent).toBe(1);
+    expect(ntfy.sendBestEffort).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Recordatorio: Agua', topic: 'jarvis-ana' }),
+    );
+    expect(rows.find((r) => r.id === 'r-member')?.notifiedAt).toBeInstanceOf(Date);
+    expect(rows.find((r) => r.id === 'r-quiet')?.notifiedAt).toBeUndefined();
   });
 });

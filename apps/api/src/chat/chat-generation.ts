@@ -26,7 +26,14 @@ export interface ToolResultEventData {
 export interface ChatStreamEventMap {
   user_message: MessageDto;
   /** `messageId` = the assistant message row being generated (additive field, ADR-0025). */
-  start: { provider: string; model: string; locality: ProviderLocality; messageId: string };
+  start: {
+    provider: string;
+    model: string;
+    locality: ProviderLocality;
+    messageId: string;
+    agentId?: string;
+    agentName?: string;
+  };
   delta: { text: string };
   tool_call: ToolCallEventData;
   tool_result: ToolResultEventData;

@@ -1,0 +1,48 @@
+---
+# Role voice_satellite: hands-free voice satellite + on-demand local USB webcam snapshot (ADR-0027).
+# Uses dedicated unprivileged account with PipeWire WebRTC echo cancellation and pure Python 3 stdlib.
+
+voice_satellite_user: jarvis-voice
+voice_satellite_groups: [audio, video]
+voice_satellite_install_dir: /opt/jarvis/voice-satellite
+voice_satellite_env_dir: /etc/jarvis-voice
+
+voice_satellite_packages:
+  - python3
+  - pipewire
+  - pipewire-pulse
+  - wireplumber
+  - pipewire-bin
+  - bluez
+  - ffmpeg
+  - v4l-utils
+
+# Wyoming openWakeWord (stack ai, profile voice/wakeword).
+voice_satellite_wakeword_host: 127.0.0.1
+voice_satellite_wakeword_port: 10400
+voice_satellite_wakeword_name: hey_jarvis
+
+# Loopback-only JARVIS API endpoint (blocked in Caddy with 404).
+voice_satellite_api_url: http://127.0.0.1:3000/api/v1/voice/satellite/turn
+voice_satellite_secret: "{{ vault_voice_satellite_secret | default('') }}"
+
+# Conversation & VAD tuning (Logitech 720p USB mic + Bluetooth speakers).
+voice_satellite_language: es
+voice_satellite_followup_seconds: 6
+voice_satellite_max_utterance_seconds: 12
+voice_satellite_silence_ms: 1200
+voice_satellite_vad_rms_threshold: 450
+
+# PipeWire WebRTC AEC.
+voice_satellite_aec_enabled: true
+voice_satellite_audio_source: jarvis-aec-source
+# Empty = PipeWire default sink (set to your paired Bluetooth A2DP sink name if desired).
+voice_satellite_audio_sink: ""
+
+# On-demand USB webcam snapshot helper (strictly local, loopback-only).
+voice_satellite_vision_enabled: true
+voice_satellite_webcam_device: /dev/video0
+voice_satellite_webcam_size: 1280x720
+voice_satellite_vision_bind: 127.0.0.1
+voice_satellite_vision_port: 8099
+voice_satellite_vision_secret: "{{ vault_vision_snapshot_secret | default('') }}"

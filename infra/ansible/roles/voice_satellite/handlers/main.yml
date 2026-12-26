@@ -1,0 +1,12 @@
+---
+- name: Restart voice satellite
+  ansible.builtin.systemd:
+    name: jarvis-voice-satellite.service
+    state: restarted
+    daemon_reload: true
+
+- name: Restart webcam snapshot helper
+  ansible.builtin.systemd:
+    name: jarvis-webcam-snapshot.service
+    state: restarted
+    daemon_reload: true

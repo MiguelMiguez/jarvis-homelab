@@ -1,17 +1,44 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsIn,
+  IsInt,
   IsISO8601,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
-import type { MemoryCategory, MemorySource, ReminderStatus } from '../../generated/prisma/client.js';
+import type {
+  KnowledgeSourceType,
+  MemoryCategory,
+  MemoryKind,
+  MemorySource,
+  MemoryStatus,
+  ReminderStatus,
+} from '../../generated/prisma/client.js';
+import type { SearchMatchType } from '../memory-search.js';
 
-export const MEMORY_CATEGORIES: readonly MemoryCategory[] = ['general', 'preference', 'routine', 'fact', 'project'];
+export const MEMORY_CATEGORIES: readonly MemoryCategory[] = [
+  'general',
+  'preference',
+  'routine',
+  'fact',
+  'project',
+  'decision',
+];
+export const MEMORY_KINDS: readonly MemoryKind[] = ['fact', 'preference', 'decision', 'hypothesis'];
+export const MEMORY_STATUSES: readonly MemoryStatus[] = ['active', 'outdated'];
+export const MEMORY_STATUS_FILTERS = ['active', 'outdated', 'all'] as const;
+export type MemoryStatusFilter = (typeof MEMORY_STATUS_FILTERS)[number];
+export const KNOWLEDGE_SOURCE_TYPES: readonly KnowledgeSourceType[] = ['note', 'project_doc', 'conversation_summary'];
 export const REMINDER_STATUSES: readonly ReminderStatus[] = ['pending', 'completed', 'cancelled'];
+export const SEARCH_MATCH_TYPES: readonly SearchMatchType[] = ['hybrid', 'semantic', 'lexical'];
 
 export class UserProfileDto {
   @ApiProperty()
@@ -28,6 +55,15 @@ export class UserProfileDto {
 
   @ApiProperty()
   preferences!: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  ntfyTopic!: string | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  quietHoursStart!: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  quietHoursEnd!: number | null;
 
   @ApiProperty({ nullable: true })
   updatedAt!: string | null;
@@ -65,6 +101,29 @@ export class UpdateProfileDto {
   @IsString()
   @MaxLength(4_000)
   preferences?: string;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 64, description: 'Personal ntfy topic (a-z, A-Z, 0-9, _, -)' })
+  @IsOptional()
+  @ValidateIf((_obj, v) => v !== null && v !== '')
+  @IsString()
+  @Matches(/^[a-zA-Z0-9_-]{1,64}$/)
+  ntfyTopic?: string | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, minimum: 0, maximum: 23 })
+  @IsOptional()
+  @ValidateIf((_obj, v) => v !== null)
+  @IsInt()
+  @Min(0)
+  @Max(23)
+  quietHoursStart?: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, minimum: 0, maximum: 23 })
+  @IsOptional()
+  @ValidateIf((_obj, v) => v !== null)
+  @IsInt()
+  @Min(0)
+  @Max(23)
+  quietHoursEnd?: number | null;
 }
 
 export class MemoryDto {
@@ -73,6 +132,21 @@ export class MemoryDto {
 
   @ApiProperty({ enum: MEMORY_CATEGORIES })
   category!: MemoryCategory;
+
+  @ApiProperty({ enum: MEMORY_KINDS })
+  kind!: MemoryKind;
+
+  @ApiProperty({ enum: MEMORY_STATUSES })
+  status!: MemoryStatus;
+
+  @ApiProperty({ nullable: true })
+  project!: string | null;
+
+  @ApiProperty({ nullable: true })
+  sourceDetail!: string | null;
+
+  @ApiProperty({ nullable: true })
+  supersededById!: string | null;
 
   @ApiProperty()
   content!: string;
@@ -87,11 +161,63 @@ export class MemoryDto {
   updatedAt!: string;
 }
 
+export class MemoryConflictDto {
+  @ApiProperty()
+  id!: string;
+
+  @ApiProperty()
+  content!: string;
+
+  @ApiProperty({ enum: MEMORY_CATEGORIES })
+  category!: MemoryCategory;
+
+  @ApiProperty({ enum: MEMORY_KINDS })
+  kind!: MemoryKind;
+
+  @ApiProperty({ nullable: true })
+  project!: string | null;
+}
+
+export class CreateMemoryResponseDto extends MemoryDto {
+  @ApiPropertyOptional({ type: [MemoryConflictDto] })
+  potentialConflicts?: MemoryConflictDto[];
+}
+
+export class MemorySearchHitDto extends MemoryDto {
+  @ApiProperty()
+  score!: number;
+
+  @ApiProperty({ enum: SEARCH_MATCH_TYPES })
+  matchType!: SearchMatchType;
+}
+
 export class CreateMemoryDto {
   @ApiPropertyOptional({ enum: MEMORY_CATEGORIES, default: 'general' })
   @IsOptional()
   @IsIn(MEMORY_CATEGORIES)
   category?: MemoryCategory;
+
+  @ApiPropertyOptional({ enum: MEMORY_KINDS })
+  @IsOptional()
+  @IsIn(MEMORY_KINDS)
+  kind?: MemoryKind;
+
+  @ApiPropertyOptional({ maxLength: 64 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  project?: string;
+
+  @ApiPropertyOptional({ maxLength: 200 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  sourceDetail?: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'Marks an existing memory as outdated and superseded by this one.' })
+  @IsOptional()
+  @IsUUID()
+  supersedesId?: string;
 
   @ApiProperty({ minLength: 1, maxLength: 500 })
   @IsString()
@@ -100,11 +226,58 @@ export class CreateMemoryDto {
   content!: string;
 }
 
+export class UpdateMemoryDto {
+  @ApiPropertyOptional({ minLength: 1, maxLength: 500 })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  content?: string;
+
+  @ApiPropertyOptional({ enum: MEMORY_CATEGORIES })
+  @IsOptional()
+  @IsIn(MEMORY_CATEGORIES)
+  category?: MemoryCategory;
+
+  @ApiPropertyOptional({ enum: MEMORY_KINDS })
+  @IsOptional()
+  @IsIn(MEMORY_KINDS)
+  kind?: MemoryKind;
+
+  @ApiPropertyOptional({ enum: MEMORY_STATUSES })
+  @IsOptional()
+  @IsIn(MEMORY_STATUSES)
+  status?: MemoryStatus;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 64 })
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null)
+  @IsString()
+  @MaxLength(64)
+  project?: string | null;
+}
+
 export class ListMemoriesQueryDto {
   @ApiPropertyOptional({ enum: MEMORY_CATEGORIES })
   @IsOptional()
   @IsIn(MEMORY_CATEGORIES)
   category?: MemoryCategory;
+
+  @ApiPropertyOptional({ enum: MEMORY_KINDS })
+  @IsOptional()
+  @IsIn(MEMORY_KINDS)
+  kind?: MemoryKind;
+
+  @ApiPropertyOptional({ enum: MEMORY_STATUS_FILTERS, default: 'active' })
+  @IsOptional()
+  @IsIn(MEMORY_STATUS_FILTERS)
+  status?: MemoryStatusFilter;
+
+  @ApiPropertyOptional({ maxLength: 64 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  project?: string;
 
   @ApiPropertyOptional({ maxLength: 100 })
   @IsOptional()
@@ -113,11 +286,179 @@ export class ListMemoriesQueryDto {
   q?: string;
 }
 
+export class SearchMemoriesQueryDto {
+  @ApiProperty({ minLength: 1, maxLength: 200 })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  q!: string;
+
+  @ApiPropertyOptional({ enum: MEMORY_CATEGORIES })
+  @IsOptional()
+  @IsIn(MEMORY_CATEGORIES)
+  category?: MemoryCategory;
+
+  @ApiPropertyOptional({ enum: MEMORY_KINDS })
+  @IsOptional()
+  @IsIn(MEMORY_KINDS)
+  kind?: MemoryKind;
+
+  @ApiPropertyOptional({ maxLength: 64 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  project?: string;
+
+  @ApiPropertyOptional({ enum: ['true', 'false'] })
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  includeOutdated?: 'true' | 'false';
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 50, default: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  limit?: number;
+}
+
 export class MemoryIdParamDto {
   @ApiProperty()
   @IsUUID()
   id!: string;
 }
+
+// ---------------------------------------------------------------------------
+// Knowledge base (lightweight local RAG, ADR-0026)
+// ---------------------------------------------------------------------------
+
+export class KnowledgeDocumentSummaryDto {
+  @ApiProperty({ enum: KNOWLEDGE_SOURCE_TYPES })
+  sourceType!: KnowledgeSourceType;
+
+  @ApiProperty()
+  sourceKey!: string;
+
+  @ApiProperty()
+  title!: string;
+
+  @ApiProperty({ nullable: true })
+  project!: string | null;
+
+  @ApiProperty()
+  chunkCount!: number;
+
+  @ApiProperty()
+  updatedAt!: string;
+}
+
+export class UpsertKnowledgeDocumentDto {
+  @ApiProperty({ minLength: 1, maxLength: 200 })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  title!: string;
+
+  @ApiProperty({ minLength: 1, maxLength: 32_000 })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(32_000)
+  content!: string;
+
+  @ApiPropertyOptional({ maxLength: 64 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  project?: string;
+
+  @ApiPropertyOptional({ enum: KNOWLEDGE_SOURCE_TYPES, default: 'note' })
+  @IsOptional()
+  @IsIn(KNOWLEDGE_SOURCE_TYPES)
+  sourceType?: KnowledgeSourceType;
+
+  @ApiPropertyOptional({ maxLength: 200 })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  sourceKey?: string;
+}
+
+export class ListKnowledgeQueryDto {
+  @ApiPropertyOptional({ maxLength: 64 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  project?: string;
+}
+
+export class SearchKnowledgeQueryDto {
+  @ApiProperty({ minLength: 1, maxLength: 200 })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  q!: string;
+
+  @ApiPropertyOptional({ maxLength: 64 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  project?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 20, default: 6 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  limit?: number;
+}
+
+export class DeleteKnowledgeQueryDto {
+  @ApiProperty({ enum: KNOWLEDGE_SOURCE_TYPES })
+  @IsIn(KNOWLEDGE_SOURCE_TYPES)
+  sourceType!: KnowledgeSourceType;
+
+  @ApiProperty({ minLength: 1, maxLength: 200 })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  sourceKey!: string;
+}
+
+export class KnowledgeHitDto {
+  @ApiProperty()
+  id!: string;
+
+  @ApiProperty({ enum: KNOWLEDGE_SOURCE_TYPES })
+  sourceType!: KnowledgeSourceType;
+
+  @ApiProperty()
+  sourceKey!: string;
+
+  @ApiProperty()
+  title!: string;
+
+  @ApiProperty({ nullable: true })
+  project!: string | null;
+
+  @ApiProperty()
+  chunkIndex!: number;
+
+  @ApiProperty()
+  content!: string;
+
+  @ApiProperty()
+  score!: number;
+
+  @ApiProperty({ enum: SEARCH_MATCH_TYPES })
+  matchType!: SearchMatchType;
+}
+
+// ---------------------------------------------------------------------------
+// Reminders
+// ---------------------------------------------------------------------------
 
 export class ReminderDto {
   @ApiProperty()

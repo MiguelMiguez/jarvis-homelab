@@ -147,4 +147,91 @@ describe('validateEnv', () => {
       expect(() => validateEnv({ ...REQUIRED, GAMING_CLOUD_FALLBACK: 'maybe' })).toThrow(/GAMING_CLOUD_FALLBACK/);
     });
   });
+
+  describe('embeddings (ADR-0026)', () => {
+    it('is disabled by default', () => {
+      const env = validateEnv(REQUIRED);
+      expect(env.EMBEDDING_PROVIDER).toBe('none');
+      expect(env.EMBEDDING_TIMEOUT_MS).toBe(5_000);
+    });
+
+    it('accepts local, docker service and private/tailnet URLs', () => {
+      for (const url of [
+        'http://127.0.0.1:11434',
+        'http://localhost:8080',
+        'http://ollama:11434',
+        'http://192.168.1.50:8000',
+        'http://100.112.88.56:8000',
+        'http://172.18.0.5:8000',
+        'http://10.0.0.4:8000',
+      ]) {
+        const env = validateEnv({
+          ...REQUIRED,
+          EMBEDDING_PROVIDER: 'ollama',
+          EMBEDDING_BASE_URL: url,
+          EMBEDDING_MODEL: 'nomic-embed-text',
+        });
+        expect(env.EMBEDDING_BASE_URL).toBe(url);
+      }
+    });
+
+    it('requires URL and model when enabled', () => {
+      expect(() =>
+        validateEnv({ ...REQUIRED, EMBEDDING_PROVIDER: 'ollama', EMBEDDING_MODEL: 'nomic-embed-text' }),
+      ).toThrow(/EMBEDDING_BASE_URL/);
+      expect(() =>
+        validateEnv({ ...REQUIRED, EMBEDDING_PROVIDER: 'ollama', EMBEDDING_BASE_URL: 'http://ollama:11434' }),
+      ).toThrow(/EMBEDDING_MODEL/);
+    });
+
+    it('rejects external/public hosts for personal embeddings', () => {
+      for (const url of ['https://api.openai.com', 'https://embeddings.example.com', 'http://8.8.8.8:8080']) {
+        expect(() =>
+          validateEnv({
+            ...REQUIRED,
+            EMBEDDING_PROVIDER: 'openai-compatible',
+            EMBEDDING_BASE_URL: url,
+            EMBEDDING_MODEL: 'text-embedding-3-small',
+          }),
+        ).toThrow(/EMBEDDING_BASE_URL/);
+      }
+    });
+  });
+
+  describe('voice satellite and local USB vision (ADR-0027)', () => {
+    it('requires VOICE_SATELLITE_SECRET and VOICE_SATELLITE_USER together', () => {
+      expect(() =>
+        validateEnv({ ...REQUIRED, VOICE_SATELLITE_SECRET: 's'.repeat(32) }),
+      ).toThrow(/VOICE_SATELLITE_SECRET/);
+      expect(() =>
+        validateEnv({ ...REQUIRED, VOICE_SATELLITE_USER: 'miguel' }),
+      ).toThrow(/VOICE_SATELLITE_USER/);
+      expect(() =>
+        validateEnv({ ...REQUIRED, VOICE_SATELLITE_SECRET: 's'.repeat(32), VOICE_SATELLITE_USER: 'miguel' }),
+      ).not.toThrow();
+    });
+
+    it('rejects external/public hosts for VISION_SNAPSHOT_URL', () => {
+      expect(() =>
+        validateEnv({ ...REQUIRED, VISION_SNAPSHOT_URL: 'https://example.com/snap.jpg' }),
+      ).toThrow(/VISION_SNAPSHOT_URL/);
+      expect(() =>
+        validateEnv({ ...REQUIRED, VISION_SNAPSHOT_URL: 'http://127.0.0.1:8099/snapshot' }),
+      ).not.toThrow();
+      expect(() =>
+        validateEnv({ ...REQUIRED, VISION_SNAPSHOT_URL: 'http://host.docker.internal:8099/snapshot' }),
+      ).not.toThrow();
+    });
+  });
+
+  describe('AdGuard Home stats (ADR-0021, Stage 4)', () => {
+    it('rejects external/public hosts for ADGUARD_BASE_URL', () => {
+      expect(() =>
+        validateEnv({ ...REQUIRED, ADGUARD_BASE_URL: 'https://adguard.example.com' }),
+      ).toThrow(/ADGUARD_BASE_URL/);
+      expect(() =>
+        validateEnv({ ...REQUIRED, ADGUARD_BASE_URL: 'http://host.docker.internal:3002' }),
+      ).not.toThrow();
+    });
+  });
 });

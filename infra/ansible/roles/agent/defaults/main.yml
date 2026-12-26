@@ -50,6 +50,7 @@ agent_restartable_containers:
   - { id: ollama, container: jarvis-ai-ollama-1 }
   - { id: whisper, container: jarvis-ai-whisper-1 }
   - { id: piper, container: jarvis-ai-piper-1 }
+  - { id: openwakeword, container: jarvis-ai-openwakeword-1 }
   - { id: searxng, container: jarvis-ai-searxng-1 }
   - { id: homeassistant, container: jarvis-home-homeassistant-1 }
   - { id: ntfy, container: jarvis-notify-ntfy-1 }

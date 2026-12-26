@@ -10,16 +10,19 @@ import { createConversation, listConversations, updateConversation } from '../..
 import { getErrorMessage } from '../../utils/errors';
 
 const PAGE_SIZE = 30;
+const SEARCH_DEBOUNCE_MS = 250;
 
 /** Create/update answer a ConversationDto: keep the list-only field of the row it replaces. */
 function toListEntry(conversation: Conversation, previous?: ConversationListEntry): ConversationListEntry {
   return { ...conversation, lastAssistantStatus: previous?.lastAssistantStatus ?? null };
 }
 
-/** Own conversations (most recently active first) with cursor "load more" and local mutations. */
+/** Own conversations (most recently active first) with search, cursor "load more" and local mutations. */
 export function useConversations() {
   const [items, setItems] = useState<ConversationListEntry[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,12 +30,20 @@ export function useConversations() {
   const moreController = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(searchQuery.trim()), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
     const controller = new AbortController();
     Promise.resolve()
       .then(() => {
         setLoading(true);
         setError(null);
-        return listConversations({ limit: PAGE_SIZE }, { signal: controller.signal });
+        return listConversations(
+          { limit: PAGE_SIZE, ...(debouncedQuery ? { q: debouncedQuery } : {}) },
+          { signal: controller.signal },
+        );
       })
       .then((page) => {
         setItems(page.items);
@@ -49,14 +60,17 @@ export function useConversations() {
       controller.abort();
       moreController.current?.abort();
     };
-  }, [nonce]);
+  }, [nonce, debouncedQuery]);
 
   const loadMore = useCallback(() => {
     if (!nextCursor || loadingMore) return;
     const controller = new AbortController();
     moreController.current = controller;
     setLoadingMore(true);
-    listConversations({ limit: PAGE_SIZE, cursor: nextCursor }, { signal: controller.signal })
+    listConversations(
+      { limit: PAGE_SIZE, cursor: nextCursor, ...(debouncedQuery ? { q: debouncedQuery } : {}) },
+      { signal: controller.signal },
+    )
       .then((page) => {
         setItems((current) => {
           const known = new Set(current.map((item) => item.id));
@@ -68,7 +82,7 @@ export function useConversations() {
         if (!isAbortError(reason)) setError(getErrorMessage(reason));
       })
       .finally(() => setLoadingMore(false));
-  }, [nextCursor, loadingMore]);
+  }, [nextCursor, loadingMore, debouncedQuery]);
 
   /** Inserts or replaces a conversation and moves it to the top (most recent activity). */
   const upsert = useCallback((conversation: Conversation) => {
@@ -95,5 +109,18 @@ export function useConversations() {
 
   const reload = useCallback(() => setNonce((value) => value + 1), []);
 
-  return { items, loading, loadingMore, error, hasMore: nextCursor !== null, loadMore, create, update, upsert, reload };
+  return {
+    items,
+    searchQuery,
+    setSearchQuery,
+    loading,
+    loadingMore,
+    error,
+    hasMore: nextCursor !== null,
+    loadMore,
+    create,
+    update,
+    upsert,
+    reload,
+  };
 }

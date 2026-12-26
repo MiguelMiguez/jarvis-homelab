@@ -98,6 +98,8 @@ function applyEvent(
         provider: event.data.provider,
         model: event.data.model,
         locality: event.data.locality,
+        agentId: event.data.agentId ?? generation.agentId,
+        agentName: event.data.agentName ?? generation.agentName,
         messageId: event.data.messageId ?? generation.messageId,
       });
     case 'delta':

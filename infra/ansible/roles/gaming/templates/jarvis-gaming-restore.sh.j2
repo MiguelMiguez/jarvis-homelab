@@ -92,6 +92,32 @@ if [ -f "${STATE_DIR}/stopped-containers" ]; then
   fi
 fi
 
+# 2b) Restart host systemd units stopped by prepare (e.g. jarvis-voice-satellite.service).
+if [ -f "${STATE_DIR}/stopped-units" ]; then
+  failed_units=()
+  while IFS= read -r unit; do
+    [ -n "$unit" ] || continue
+    if ! [[ "$unit" =~ ^jarvis-[a-z0-9-]+\.service$ ]]; then
+      log "ignoring unexpected unit state entry"
+      continue
+    fi
+    if systemctl start --no-block "$unit" >/dev/null 2>&1; then
+      log "started unit ${unit}"
+    else
+      failed_units+=("$unit")
+    fi
+  done < "${STATE_DIR}/stopped-units"
+
+  if [ -n "${failed_units[*]-}" ]; then
+    printf '%s\n' "${failed_units[@]}" > "${STATE_DIR}/stopped-units.tmp" \
+      && mv -f "${STATE_DIR}/stopped-units.tmp" "${STATE_DIR}/stopped-units"
+    log "could not start units: ${failed_units[*]} (kept for the next restore)"
+    status=1
+  else
+    rm -f "${STATE_DIR}/stopped-units"
+  fi
+fi
+
 rm -f "${STATE_DIR}/active"
 
 if [ "$BOOT" = "no" ]; then

@@ -4,15 +4,25 @@ import type { AuthContext } from '../auth/auth.constants.js';
 import { ApiAuth, CurrentAuth } from '../auth/auth.decorators.js';
 import {
   CreateMemoryDto,
+  CreateMemoryResponseDto,
   CreateReminderDto,
+  DeleteKnowledgeQueryDto,
+  KnowledgeDocumentSummaryDto,
+  KnowledgeHitDto,
+  ListKnowledgeQueryDto,
   ListMemoriesQueryDto,
   ListRemindersQueryDto,
   MemoryDto,
   MemoryIdParamDto,
+  MemorySearchHitDto,
   ReminderDto,
   ReminderIdParamDto,
+  SearchKnowledgeQueryDto,
+  SearchMemoriesQueryDto,
+  UpdateMemoryDto,
   UpdateProfileDto,
   UpdateReminderDto,
+  UpsertKnowledgeDocumentDto,
   UserProfileDto,
 } from './dto/profile.dto.js';
 import { ProfileService } from './profile.service.js';
@@ -37,6 +47,16 @@ export class ProfileController {
     return this.profile.updateProfile(auth.user, body);
   }
 
+  @Get('memories/search')
+  @ApiOperation({ summary: 'Hybrid search (FTS + optional pgvector) over personal memories' })
+  @ApiOkResponse({ type: MemorySearchHitDto, isArray: true })
+  searchMemories(
+    @CurrentAuth() auth: AuthContext,
+    @Query() query: SearchMemoriesQueryDto,
+  ): Promise<MemorySearchHitDto[]> {
+    return this.profile.searchMemoriesFromQuery(auth.user, query);
+  }
+
   @Get('memories')
   @ApiOperation({ summary: 'List personal memories stored for the authenticated user' })
   @ApiOkResponse({ type: MemoryDto, isArray: true })
@@ -45,10 +65,22 @@ export class ProfileController {
   }
 
   @Post('memories')
-  @ApiOperation({ summary: 'Add a personal memory' })
-  @ApiCreatedResponse({ type: MemoryDto })
-  createMemory(@CurrentAuth() auth: AuthContext, @Body() body: CreateMemoryDto): Promise<MemoryDto> {
+  @ApiOperation({ summary: 'Add a personal memory (with provenance and conflict detection)' })
+  @ApiCreatedResponse({ type: CreateMemoryResponseDto })
+  createMemory(@CurrentAuth() auth: AuthContext, @Body() body: CreateMemoryDto): Promise<CreateMemoryResponseDto> {
     return this.profile.createMemory(auth.user, body, 'user');
+  }
+
+  @Patch('memories/:id')
+  @ApiOperation({ summary: 'Update a personal memory or mark it active/outdated' })
+  @ApiOkResponse({ type: MemoryDto })
+  @ApiNotFoundResponse()
+  updateMemory(
+    @CurrentAuth() auth: AuthContext,
+    @Param() params: MemoryIdParamDto,
+    @Body() body: UpdateMemoryDto,
+  ): Promise<MemoryDto> {
+    return this.profile.updateMemory(auth.user, params.id, body, 'user');
   }
 
   @Delete('memories/:id')
@@ -58,6 +90,45 @@ export class ProfileController {
   @ApiNotFoundResponse()
   deleteMemory(@CurrentAuth() auth: AuthContext, @Param() params: MemoryIdParamDto): Promise<void> {
     return this.profile.deleteMemory(auth.user, params.id);
+  }
+
+  @Get('knowledge/search')
+  @ApiOperation({ summary: 'Hybrid search (FTS + optional pgvector) over personal knowledge base chunks' })
+  @ApiOkResponse({ type: KnowledgeHitDto, isArray: true })
+  searchKnowledge(
+    @CurrentAuth() auth: AuthContext,
+    @Query() query: SearchKnowledgeQueryDto,
+  ): Promise<KnowledgeHitDto[]> {
+    return this.profile.searchKnowledgeFromQuery(auth.user, query);
+  }
+
+  @Get('knowledge')
+  @ApiOperation({ summary: 'List indexed knowledge base documents for the authenticated user' })
+  @ApiOkResponse({ type: KnowledgeDocumentSummaryDto, isArray: true })
+  listKnowledge(
+    @CurrentAuth() auth: AuthContext,
+    @Query() query: ListKnowledgeQueryDto,
+  ): Promise<KnowledgeDocumentSummaryDto[]> {
+    return this.profile.listKnowledgeDocuments(auth.user, query);
+  }
+
+  @Post('knowledge')
+  @ApiOperation({ summary: 'Index or replace a personal knowledge document (notes, project docs)' })
+  @ApiCreatedResponse({ type: KnowledgeDocumentSummaryDto })
+  upsertKnowledge(
+    @CurrentAuth() auth: AuthContext,
+    @Body() body: UpsertKnowledgeDocumentDto,
+  ): Promise<KnowledgeDocumentSummaryDto> {
+    return this.profile.upsertKnowledgeDocument(auth.user, body, 'user');
+  }
+
+  @Delete('knowledge')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete an indexed personal knowledge document' })
+  @ApiNoContentResponse()
+  @ApiNotFoundResponse()
+  deleteKnowledge(@CurrentAuth() auth: AuthContext, @Query() query: DeleteKnowledgeQueryDto): Promise<void> {
+    return this.profile.deleteKnowledgeDocument(auth.user, query, 'user');
   }
 
   @Get('reminders')

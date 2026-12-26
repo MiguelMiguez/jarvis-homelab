@@ -1,4 +1,5 @@
-import { Bot, MessagesSquare, User, Wrench, type LucideIcon } from 'lucide-react';
+import { Bot, FileText, MessagesSquare, User, Wrench, type LucideIcon } from 'lucide-react';
+import { Banner } from '../../../components/Banner';
 import { EmptyState } from '../../../components/EmptyState';
 import { ErrorState } from '../../../components/ErrorState';
 import { Loader } from '../../../components/Loader';
@@ -67,12 +68,24 @@ interface ChatThreadProps {
   error: string | null;
   onRetry: () => void;
   isNew: boolean;
+  /** Optional persisted rolling summary rendered above the messages via Banner. */
+  summary?: string | null;
   /** Read-aloud (TTS) for stored assistant messages; omitted → no speak action. */
   speech?: MessageSpeechControls;
 }
 
 /** Thread rendering: stored messages + optimistic user message + streaming reply. */
-export const ChatThread = ({ messages, pending, optimisticUser, loading, error, onRetry, isNew, speech }: ChatThreadProps) => {
+export const ChatThread = ({
+  messages,
+  pending,
+  optimisticUser,
+  loading,
+  error,
+  onRetry,
+  isNew,
+  summary,
+  speech,
+}: ChatThreadProps) => {
   if (loading) return <Loader label="Cargando conversación…" />;
   if (error) return <ErrorState message={error} onRetry={onRetry} />;
 
@@ -94,6 +107,11 @@ export const ChatThread = ({ messages, pending, optimisticUser, loading, error, 
         />
       }
     >
+      {summary && (
+        <Banner variant="info" icon={FileText} title="Resumen previo de la conversación">
+          {summary}
+        </Banner>
+      )}
       {messages.map((message) => {
         const meta = ROLE_META[message.role];
         const state = storedMessageState(message);
@@ -135,7 +153,7 @@ export const ChatThread = ({ messages, pending, optimisticUser, loading, error, 
           format="markdown"
           status={PENDING_STATUS[pending.status]}
           statusText={pendingStatusText(pending)}
-          meta={[pending.provider, pending.model, pending.locality === 'cloud' ? 'nube' : pending.locality ? 'local' : undefined]
+          meta={[pending.agentName, pending.provider, pending.model, pending.locality === 'cloud' ? 'nube' : pending.locality ? 'local' : undefined]
             .filter(Boolean)
             .join(' · ') || undefined}
         />

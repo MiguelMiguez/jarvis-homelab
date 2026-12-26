@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
 import { AIProviderModule } from '../ai/ai.module.js';
+import { AutomationModule } from '../automation/automation.module.js';
 import { GamingModule } from '../gaming/gaming.module.js';
 import { IntegrationModule } from '../integrations/integration.module.js';
+import { ProductivityModule } from '../productivity/productivity.module.js';
 import { ProfileModule } from '../profile/profile.module.js';
 import { SystemModule } from '../system/system.module.js';
 import {
@@ -14,6 +16,28 @@ import {
   HostBackupRunTool,
   HostRestartServiceTool,
 } from './builtin/admin-tools.js';
+import {
+  AUTOMATION_TOOLS,
+  AutomationCreateTool,
+  AutomationListTool,
+  AutomationRunNowTool,
+  AutomationToggleTool,
+} from './builtin/automation-tools.js';
+import {
+  GIT_TOOLS,
+  GitDiffSummaryTool,
+  GitListReposTool,
+  GitReadFileTool,
+  GitRecentCommitsTool,
+  GitRepoOverviewTool,
+} from './builtin/git-tools.js';
+import {
+  HOMELAB_TOOLS,
+  HomelabAdguardStatsTool,
+  HomelabContainerLogsTool,
+  HomelabEndpointsHealthTool,
+  HomelabMetricsHistoryTool,
+} from './builtin/homelab-tools.js';
 import {
   HOME_TOOLS,
   HomeCalendarCreateEventTool,
@@ -33,16 +57,31 @@ import {
 import { NotifySendTool } from './builtin/notify-tools.js';
 import {
   CurrentTimeTool,
+  KnowledgeSaveNoteTool,
+  KnowledgeSearchTool,
   MemoryForgetTool,
   MemoryRecallTool,
   MemoryRememberTool,
+  MemoryUpdateTool,
   PERSONAL_TOOLS,
   ReminderCompleteTool,
   ReminderCreateTool,
   ReminderListTool,
 } from './builtin/personal-tools.js';
+import {
+  PRODUCTIVITY_TOOLS,
+  ProductivityAgendaTool,
+  ProductivityCreateNoteTool,
+  ProductivityCreateProjectTool,
+  ProductivityCreateTaskTool,
+  ProductivityListNotesTool,
+  ProductivityListProjectsTool,
+  ProductivityListTasksTool,
+  ProductivityUpdateTaskTool,
+} from './builtin/productivity-tools.js';
 import { ApiHealthTool, BUILTIN_TOOLS, HomelabStatusTool, ListAiProvidersTool, MyAiUsageTool } from './builtin/read-tools.js';
-import { WebSearchTool } from './builtin/web-tools.js';
+import { VISION_TOOLS, VisionAnalyzeSnapshotTool } from './builtin/vision-tools.js';
+import { WEB_TOOLS, WebFetchPageTool, WebSearchTool } from './builtin/web-tools.js';
 import { ToolRegistry } from './tool-registry.js';
 import { TOOL_DEFINITIONS, type ToolDefinition } from './tool.types.js';
 import { ToolsController } from './tools.controller.js';
@@ -54,15 +93,20 @@ import { ToolsService } from './tools.service.js';
  * catalog, never through a shell or the Docker socket.
  */
 @Module({
-  imports: [AIProviderModule, SystemModule, ProfileModule, IntegrationModule, GamingModule],
+  imports: [AIProviderModule, AutomationModule, SystemModule, ProfileModule, ProductivityModule, IntegrationModule, GamingModule],
   controllers: [ToolsController],
   providers: [
     ...BUILTIN_TOOLS,
+    ...HOMELAB_TOOLS,
     ...PERSONAL_TOOLS,
+    ...PRODUCTIVITY_TOOLS,
+    ...AUTOMATION_TOOLS,
     ...HOME_TOOLS,
     ...MEDIA_TOOLS,
+    ...GIT_TOOLS,
     ...ADMIN_TOOLS,
-    WebSearchTool,
+    ...VISION_TOOLS,
+    ...WEB_TOOLS,
     NotifySendTool,
     {
       provide: TOOL_DEFINITIONS,
@@ -71,13 +115,32 @@ import { ToolsService } from './tools.service.js';
         ListAiProvidersTool,
         MyAiUsageTool,
         HomelabStatusTool,
+        HomelabContainerLogsTool,
+        HomelabAdguardStatsTool,
+        HomelabEndpointsHealthTool,
+        HomelabMetricsHistoryTool,
         CurrentTimeTool,
         MemoryRecallTool,
         MemoryRememberTool,
+        MemoryUpdateTool,
         MemoryForgetTool,
+        KnowledgeSearchTool,
+        KnowledgeSaveNoteTool,
         ReminderListTool,
         ReminderCreateTool,
         ReminderCompleteTool,
+        ProductivityAgendaTool,
+        ProductivityListProjectsTool,
+        ProductivityCreateProjectTool,
+        ProductivityListTasksTool,
+        ProductivityCreateTaskTool,
+        ProductivityUpdateTaskTool,
+        ProductivityListNotesTool,
+        ProductivityCreateNoteTool,
+        AutomationListTool,
+        AutomationCreateTool,
+        AutomationToggleTool,
+        AutomationRunNowTool,
         HomeListEntitiesTool,
         HomeGetStateTool,
         HomeCallServiceTool,
@@ -88,6 +151,11 @@ import { ToolsService } from './tools.service.js';
         MediaRequestTool,
         MediaStatusTool,
         MediaPlayOnTvTool,
+        GitListReposTool,
+        GitRepoOverviewTool,
+        GitReadFileTool,
+        GitRecentCommitsTool,
+        GitDiffSummaryTool,
         HostRestartServiceTool,
         HostBackupRunTool,
         HostBackupCheckTool,
@@ -95,7 +163,9 @@ import { ToolsService } from './tools.service.js';
         GamingStartTool,
         GamingStopTool,
         GamingStatusTool,
+        VisionAnalyzeSnapshotTool,
         WebSearchTool,
+        WebFetchPageTool,
         NotifySendTool,
       ],
       useFactory: (...tools: ToolDefinition[]): ToolDefinition[] => tools,

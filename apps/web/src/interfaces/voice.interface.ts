@@ -7,6 +7,9 @@
 export interface VoiceCapabilities {
   sttConfigured: boolean;
   ttsConfigured: boolean;
+  wakeWordConfigured?: boolean;
+  satelliteConfigured?: boolean;
+  visionConfigured?: boolean;
 }
 
 /** API: POST /voice/transcribe body (WAV PCM 16-bit mono, base64). */

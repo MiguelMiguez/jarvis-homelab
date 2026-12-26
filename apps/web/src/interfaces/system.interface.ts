@@ -256,3 +256,92 @@ export interface HardwareSummary {
   gpuTemperatureC: number | null;
   smartProblems: SmartProblemSummary | null;
 }
+
+/* ---------- Stage 4: container logs, AdGuard stats, endpoints health, metrics history ---------- */
+
+export interface ContainerLogsResult {
+  container: string;
+  lines: string[];
+  truncated: boolean;
+}
+
+export interface AdguardDomainCount {
+  domain: string;
+  count: number;
+}
+
+export type AdguardStatsView = Section<{
+  running: boolean;
+  protectionEnabled: boolean;
+  dnsAddresses: string[];
+  totalQueries: number;
+  blockedFiltering: number;
+  blockedPercent: number;
+  avgProcessingMs: number;
+  topQueriedDomains: AdguardDomainCount[];
+  topBlockedDomains: AdguardDomainCount[];
+}>;
+
+export type EndpointCategory = 'core' | 'ai' | 'home' | 'media' | 'dns' | 'voice' | 'vision';
+export type EndpointStatus = 'up' | 'down' | 'unconfigured';
+
+export interface EndpointHealthItem {
+  id: string;
+  name: string;
+  category: EndpointCategory;
+  configured: boolean;
+  status: EndpointStatus;
+  latencyMs: number | null;
+  detail?: string;
+}
+
+export interface EndpointsHealthReport {
+  checkedAt: string;
+  totalConfigured: number;
+  healthyCount: number;
+  degradedCount: number;
+  items: EndpointHealthItem[];
+}
+
+export interface MetricSamplePoint {
+  capturedAt: string;
+  cpuLoad1m: number | null;
+  cpuUsagePct: number | null;
+  cpuTempC: number | null;
+  memoryUsedPct: number | null;
+  diskRootPct: number | null;
+  diskDataPct: number | null;
+  gpuTempC: number | null;
+  gpuUtilPct: number | null;
+  gpuVramPct: number | null;
+  containersRunning: number | null;
+  containersUnhealthy: number | null;
+  warningCount: number;
+}
+
+export interface MetricAnomaly {
+  metric: string;
+  severity: 'warning' | 'critical';
+  message: string;
+  currentValue: number;
+  baselineValue: number | null;
+}
+
+export interface MetricsSummary {
+  sampleCount: number;
+  avgMemoryUsedPct: number | null;
+  maxMemoryUsedPct: number | null;
+  avgCpuUsagePct: number | null;
+  maxGpuTempC: number | null;
+  latestDiskRootPct: number | null;
+  latestDiskDataPct: number | null;
+}
+
+export interface MetricsHistoryReport {
+  hours: number;
+  from: string;
+  to: string;
+  samples: MetricSamplePoint[];
+  anomalies: MetricAnomaly[];
+  summary: MetricsSummary;
+}

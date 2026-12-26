@@ -1,9 +1,21 @@
+export interface ContainerLogsOptions {
+  tail?: number;
+  sinceSeconds?: number;
+}
+
+export interface ContainerLogsResult {
+  container: string;
+  lines: string[];
+  truncated: boolean;
+}
+
 /**
  * Read-only view of the Docker engine (IntegrationModule). Implementations must never expose
  * write operations: the backend has no Docker socket and the proxy runs with POST=0 (ADR-0010).
  */
 export interface DockerReadClient {
   listContainers(signal: AbortSignal): Promise<ContainerSummary[]>;
+  getContainerLogs(name: string, options: ContainerLogsOptions, signal: AbortSignal): Promise<ContainerLogsResult>;
 }
 
 export type ContainerHealth = 'healthy' | 'unhealthy' | 'starting' | 'none';

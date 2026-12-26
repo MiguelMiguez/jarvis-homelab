@@ -59,9 +59,13 @@ gaming_stop_containers:
   - jarvis-ai-ollama-1
   - jarvis-ai-whisper-1
   - jarvis-ai-piper-1
+  - jarvis-ai-openwakeword-1
   - jarvis-cameras-frigate-1
   - jarvis-media-jellyfin-1
   - jarvis-media-qbittorrent-1
+# Host systemd units paused while Gaming Mode is active (ADR-0027).
+gaming_stop_host_units:
+  - jarvis-voice-satellite.service
 gaming_docker_stop_timeout: 30
 # Reversible performance tweaks while the session is active (restored by the restore helper).
 # CPU governor via sysfs (empty = do not touch). Previous governor is saved and restored.

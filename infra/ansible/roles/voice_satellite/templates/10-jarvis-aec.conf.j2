@@ -1,0 +1,21 @@
+# Managed by Ansible (role: voice_satellite). ADR-0027.
+# PipeWire WebRTC acoustic echo cancellation pairing the USB mic with Bluetooth speakers.
+context.modules = [
+  { name = libpipewire-module-echo-cancel
+    args = {
+      library.name = aec/libspa-aec-webrtc
+      aec.args = {
+        webrtc.gain_control = true
+        webrtc.noise_suppression = true
+      }
+      source.props = {
+        node.name = "jarvis-aec-source"
+        node.description = "JARVIS Echo-Cancelled Mic"
+      }
+      sink.props = {
+        node.name = "jarvis-aec-sink"
+        node.description = "JARVIS Echo-Cancel Reference Sink"
+      }
+    }
+  }
+]

@@ -4,6 +4,7 @@ import { useAuth } from '../../auth/useAuth';
 import { PageHeader } from '../../components/PageHeader';
 import { useProviders } from '../../hooks/ai/useAiResources';
 import { ProvidersSection } from './parts/ProvidersSection';
+import { RuntimeSettingsSection } from './parts/RuntimeSettingsSection';
 import { UsageChartsSection } from './parts/UsageChartsSection';
 import { UsageSummarySection } from './parts/UsageSummarySection';
 import './AiPage.css';
@@ -38,6 +39,7 @@ export const AiPage = () => {
         <>
           <UsageSummarySection />
           <UsageChartsSection providers={providerList} />
+          <RuntimeSettingsSection />
         </>
       )}
     </section>

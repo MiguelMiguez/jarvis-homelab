@@ -11,15 +11,25 @@ const NOTIFY_TITLE = 'Entrada de voz';
  * appends the transcript to the latest draft. Recording auto-stops (and transcribes) at
  * `voice.maxRecordingMs`. Failures are notified, never left as unhandled rejections.
  */
-export function useVoiceDictation(voice: VoiceController, draft: string, onDraftChange: (value: string) => void) {
+export function useVoiceDictation(
+  voice: VoiceController,
+  draft: string,
+  onDraftChange: (value: string) => void,
+  onTranscriptReady?: (transcript: string) => void,
+) {
   const notification = useNotification();
   const { status, startRecording, stopRecording, maxRecordingMs } = voice;
   const draftRef = useRef(draft);
   const stoppingRef = useRef(false);
+  const onTranscriptReadyRef = useRef(onTranscriptReady);
 
   useEffect(() => {
     draftRef.current = draft;
   }, [draft]);
+
+  useEffect(() => {
+    onTranscriptReadyRef.current = onTranscriptReady;
+  }, [onTranscriptReady]);
 
   const stop = useCallback(async () => {
     if (stoppingRef.current) return;
@@ -28,6 +38,10 @@ export function useVoiceDictation(voice: VoiceController, draft: string, onDraft
       const transcript = await stopRecording();
       if (!transcript) {
         notification.info('No se detectó voz en la grabación.', { title: NOTIFY_TITLE });
+        return;
+      }
+      if (onTranscriptReadyRef.current) {
+        onTranscriptReadyRef.current(transcript);
         return;
       }
       onDraftChange(appendTranscript(draftRef.current, transcript, MESSAGE_MAX_CHARS));

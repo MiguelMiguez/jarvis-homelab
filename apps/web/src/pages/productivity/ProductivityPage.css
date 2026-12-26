@@ -1,0 +1,17 @@
+.productivity-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.productivity-page__stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-4);
+}
+
+.productivity-page__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--space-4);
+}

@@ -14,7 +14,7 @@ x-logging: &logging
 
 services:
   postgres:
-    image: postgres:17.12-trixie
+    image: pgvector/pgvector:0.8.1-pg17-trixie
     profiles: [db, migrate, app]
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
@@ -109,14 +109,30 @@ services:
       CLOUD_INPUT_USD_PER_MTOK: ${CLOUD_INPUT_USD_PER_MTOK:-0}
       CLOUD_OUTPUT_USD_PER_MTOK: ${CLOUD_OUTPUT_USD_PER_MTOK:-0}
       CLOUD_MONTHLY_BUDGET_USD: ${CLOUD_MONTHLY_BUDGET_USD:-5}
+      # Local private embeddings for semantic memory / RAG (ADR-0026). Disabled by default.
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-none}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      EMBEDDING_TIMEOUT_MS: ${EMBEDDING_TIMEOUT_MS:-5000}
       # Local private web search (ADR-0024). Opt-in: searxng runs under the optional "search"
       # profile of the ai stack. Set to http://searxng:8080 once that profile is up.
       SEARXNG_BASE_URL: ${SEARXNG_BASE_URL:-}
+      # Optional read-only Git repositories root (Stage 2, git.* L0 personal tools).
+      GIT_REPOS_ROOT: ${GIT_REPOS_ROOT:-}
       # Wyoming voice (ai stack, profile "voice"): reached by service name over jarvis-ai.
       WYOMING_STT_HOST: ${WYOMING_STT_HOST:-whisper}
       WYOMING_STT_PORT: ${WYOMING_STT_PORT:-10300}
       WYOMING_TTS_HOST: ${WYOMING_TTS_HOST:-piper}
       WYOMING_TTS_PORT: ${WYOMING_TTS_PORT:-10200}
+      WYOMING_WAKEWORD_HOST: ${WYOMING_WAKEWORD_HOST:-openwakeword}
+      WYOMING_WAKEWORD_PORT: ${WYOMING_WAKEWORD_PORT:-10400}
+      # Host hands-free voice satellite & local USB vision (ADR-0027).
+      VOICE_SATELLITE_SECRET: ${VOICE_SATELLITE_SECRET:-}
+      VOICE_SATELLITE_USER: ${VOICE_SATELLITE_USER:-}
+      VISION_SNAPSHOT_URL: ${VISION_SNAPSHOT_URL:-}
+      VISION_SNAPSHOT_SECRET: ${VISION_SNAPSHOT_SECRET:-}
+      VISION_OLLAMA_MODEL: ${VISION_OLLAMA_MODEL:-qwen2.5vl:7b}
+      VISION_TIMEOUT_MS: ${VISION_TIMEOUT_MS:-45000}
       NTFY_BASE_URL: http://ntfy:8080
       NTFY_TOPIC: ${NTFY_TOPIC:-jarvis}
       NTFY_TOKEN: ${NTFY_TOKEN:-}
@@ -144,6 +160,10 @@ services:
       # Written periodically by the host telemetry collectors (Ansible role "monitoring").
       HARDWARE_STATUS_PATH: /var/lib/jarvis/hardware-status.json
       SMART_STATUS_PATH: /var/lib/jarvis/smart-status.json
+      # AdGuard Home read-only stats (ADR-0021, Stage 4). Optional; local/private hosts only.
+      ADGUARD_BASE_URL: ${ADGUARD_BASE_URL:-}
+      ADGUARD_USERNAME: ${ADGUARD_USERNAME:-}
+      ADGUARD_PASSWORD: ${ADGUARD_PASSWORD:-}
     volumes:
       # Read-only, whole directory: jarvis-backup replaces the file atomically (mv), which a
       # single-file bind mount would not follow (it keeps the old inode). Nothing secret lives here.

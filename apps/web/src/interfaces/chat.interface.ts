@@ -54,6 +54,8 @@ export interface Conversation {
   id: string;
   title: string;
   sensitivity: ConversationSensitivity;
+  summary: string | null;
+  summaryUpdatedAt: string | null;
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
@@ -81,6 +83,7 @@ export interface GenerationCancelResult {
 
 export interface ListConversationsQuery {
   archived?: boolean;
+  q?: string;
   /** 1..100, default 20. */
   limit?: number;
   cursor?: string;
@@ -97,11 +100,20 @@ export interface UpdateConversationRequest {
   archived?: boolean;
 }
 
+export interface AgentInfo {
+  id: string;
+  name: string;
+  description: string;
+  maxSteps: number;
+  toolIds: string[];
+}
+
 export interface SendMessageRequest {
   content: string;
   provider?: string;
   model?: string;
   temperature?: number;
+  agentId?: string;
 }
 
 export interface TokenUsage {
@@ -132,6 +144,8 @@ export interface StreamStartEventData {
   locality: ProviderLocality;
   /** Assistant message being generated (additive field, ADR-0025). */
   messageId?: string;
+  agentId?: string;
+  agentName?: string;
 }
 
 /**
