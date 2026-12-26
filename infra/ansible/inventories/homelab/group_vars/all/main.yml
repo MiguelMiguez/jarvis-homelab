@@ -27,6 +27,9 @@ firewall_extra_tcp_rules:
   - from_ip: 172.22.0.0/16
     to_port: "8123"
     comment: jarvis-api-to-ha
+  - from_ip: 172.22.0.0/16
+    to_port: "8099"
+    comment: jarvis-api-to-vision
 firewall_tailscale_direct_udp: false
 
 # --- tailscale ---
@@ -126,3 +129,11 @@ gaming_pcsx2_commit: "f8162e3d6b0ce75f54d0e10605d368b3678fda969bb1e806277500156c
 # owner's Tailscale IPs in gaming_sunshine_admin_ips to open it on tailscale0 for them only.
 gaming_enable_sunshine: true
 gaming_sunshine_admin_ips: []
+
+# --- voice_satellite (ADR-0027, playbooks/voice-satellite.yml) ---
+# Logitech HD Webcam C525 (046d:0826): direct ALSA mic capture + text-only replies (Web Chat + journalctl).
+voice_satellite_reply_mode: text
+voice_satellite_aec_enabled: false
+voice_satellite_audio_source: "alsa:plughw:CARD=C525,DEV=0"
+voice_satellite_webcam_device: /dev/v4l/by-id/usb-046d_HD_Webcam_C525_7A39CEA0-video-index0
+voice_satellite_vision_bind: 0.0.0.0

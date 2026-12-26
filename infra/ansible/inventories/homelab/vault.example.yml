@@ -41,3 +41,8 @@ vault_deploy_stack_env: {}
 # Provisioned with `sunshine --creds` as jarvis-gaming. Password >= 16 chars, never CHANGEME.
 vault_sunshine_user: ''
 vault_sunshine_password: ''
+
+# Hands-free voice satellite & local USB webcam snapshot helper (voice-satellite.yml, ADR-0027).
+# Generate each with: openssl rand -hex 32
+vault_voice_satellite_secret: ''
+vault_vision_snapshot_secret: ''

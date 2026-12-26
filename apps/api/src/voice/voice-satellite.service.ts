@@ -56,6 +56,7 @@ export class VoiceSatelliteService {
     };
 
     const conversation = await this.resolveConversation(user, dto.conversationId);
+    const replyMode = dto.replyMode ?? 'audio';
     const wav = Buffer.from(dto.audioBase64, 'base64');
     const pcm = extractPcmFromWav(wav);
 
@@ -92,6 +93,7 @@ export class VoiceSatelliteService {
       let synthChain = Promise.resolve();
 
       const enqueueSentence = (sentence: string) => {
+        if (replyMode !== 'audio') return;
         const idx = sentenceIndex++;
         synthChain = synthChain.then(async () => {
           if (closed) return;
@@ -111,13 +113,19 @@ export class VoiceSatelliteService {
         const unsubscribe = generation.subscribe((event) => {
           if (event.event === 'delta') {
             fullText += event.data.text;
-            for (const sentence of splitter.push(event.data.text)) {
-              enqueueSentence(sentence);
+            if (replyMode === 'text') {
+              writeNdjson(res, { type: 'delta', text: event.data.text });
+            } else {
+              for (const sentence of splitter.push(event.data.text)) {
+                enqueueSentence(sentence);
+              }
             }
           } else if (event.event === 'done') {
             cancelGeneration = undefined;
-            for (const sentence of splitter.flush()) {
-              enqueueSentence(sentence);
+            if (replyMode === 'audio') {
+              for (const sentence of splitter.flush()) {
+                enqueueSentence(sentence);
+              }
             }
             unsubscribe();
             resolve();
@@ -137,7 +145,7 @@ export class VoiceSatelliteService {
         action: 'voice.satellite.turn',
         outcome: 'success',
         target: { type: 'conversation', id: conversation.id },
-        metadata: { sentenceCount: sentenceIndex, conversationId: conversation.id },
+        metadata: { sentenceCount: sentenceIndex, replyMode, conversationId: conversation.id },
         ipAddress,
       });
     } catch (error) {

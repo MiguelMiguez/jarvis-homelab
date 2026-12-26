@@ -91,7 +91,72 @@ describe('VoiceSatelliteService', () => {
       expect.objectContaining({
         action: 'voice.satellite.turn',
         outcome: 'success',
-        metadata: { sentenceCount: 2, conversationId: 'conv-voice' },
+        metadata: { sentenceCount: 2, replyMode: 'audio', conversationId: 'conv-voice' },
+      }),
+    );
+  });
+
+  it('skips TTS and streams text deltas in replyMode=text', async () => {
+    const config = { voice: { satellite: { secret: 's'.repeat(32), username: 'miguel' } } };
+    const prisma = {
+      user: {
+        findUnique: vi.fn(async () => ({
+          id: 'u-1',
+          username: 'miguel',
+          displayName: 'Miguel',
+          role: 'admin',
+          isActive: true,
+        })),
+      },
+      conversation: {
+        findFirst: vi.fn(async () => ({ id: 'conv-voice' })),
+      },
+    };
+    const wyoming = {
+      transcribe: vi.fn(async () => '¿Qué hora es?'),
+      synthesize: vi.fn(),
+    };
+    const chat = {
+      startReply: vi.fn(async () => ({
+        subscribe: (cb: (ev: { event: string; data?: Record<string, unknown> }) => void) => {
+          setImmediate(() => {
+            cb({ event: 'delta', data: { text: 'Son las tres ' } });
+            cb({ event: 'delta', data: { text: 'de la tarde.' } });
+            cb({ event: 'done', data: {} });
+          });
+          return () => undefined;
+        },
+      })),
+      cancelGeneration: vi.fn(async () => null),
+    };
+    const audit = { record: vi.fn(async () => undefined) };
+
+    const service = new VoiceSatelliteService(
+      config as never,
+      prisma as never,
+      wyoming as never,
+      chat as never,
+      audit as never,
+    );
+
+    const wavBase64 = buildWav(Buffer.alloc(64), 16000, 2, 1).toString('base64');
+    const { res, chunks } = makeMockResponse();
+    await service.handleTurn({ audioBase64: wavBase64, language: 'es', replyMode: 'text' }, res, '127.0.0.1');
+
+    const events = chunks
+      .join('')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { type: string; text?: string; fullText?: string });
+
+    expect(wyoming.synthesize).not.toHaveBeenCalled();
+    expect(events.map((e) => e.type)).toEqual(['transcript', 'delta', 'delta', 'done']);
+    expect(events.at(-1)?.fullText).toBe('Son las tres de la tarde.');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'voice.satellite.turn',
+        outcome: 'success',
+        metadata: { sentenceCount: 0, replyMode: 'text', conversationId: 'conv-voice' },
       }),
     );
   });

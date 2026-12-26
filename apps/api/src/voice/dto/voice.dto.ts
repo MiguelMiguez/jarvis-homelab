@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBase64, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsBase64, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class VoiceStatusDto {
   @ApiProperty()
@@ -60,4 +60,13 @@ export class SatelliteTurnRequestDto extends TranscribeRequestDto {
   @IsString()
   @MaxLength(64)
   conversationId?: string;
+
+  @ApiPropertyOptional({
+    enum: ['audio', 'text'],
+    default: 'audio',
+    description: 'audio streams TTS WAV chunks; text skips TTS and streams text deltas only.',
+  })
+  @IsOptional()
+  @IsIn(['audio', 'text'])
+  replyMode?: 'audio' | 'text';
 }

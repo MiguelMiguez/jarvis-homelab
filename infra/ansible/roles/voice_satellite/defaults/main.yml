@@ -9,6 +9,7 @@ voice_satellite_env_dir: /etc/jarvis-voice
 
 voice_satellite_packages:
   - python3
+  - alsa-utils
   - pipewire
   - pipewire-pulse
   - wireplumber
@@ -26,8 +27,9 @@ voice_satellite_wakeword_name: hey_jarvis
 voice_satellite_api_url: http://127.0.0.1:3000/api/v1/voice/satellite/turn
 voice_satellite_secret: "{{ vault_voice_satellite_secret | default('') }}"
 
-# Conversation & VAD tuning (Logitech 720p USB mic + Bluetooth speakers).
+# Conversation & VAD tuning (Logitech 720p USB mic + optional Bluetooth speakers).
 voice_satellite_language: es
+voice_satellite_reply_mode: audio
 voice_satellite_followup_seconds: 6
 voice_satellite_max_utterance_seconds: 12
 voice_satellite_silence_ms: 1200

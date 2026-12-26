@@ -3,7 +3,8 @@
   ansible.builtin.apt:
     name: "{{ voice_satellite_packages }}"
     state: present
-    update_cache: false
+    update_cache: true
+    cache_valid_time: 3600
 
 - name: Create dedicated unprivileged voice satellite user
   ansible.builtin.user:
@@ -32,7 +33,16 @@
     cmd: "id -u {{ voice_satellite_user }}"
   register: voice_satellite_uid_cmd
   changed_when: false
+  failed_when: false
   check_mode: false
+
+- name: Ensure voice satellite user uid was resolved
+  ansible.builtin.assert:
+    that:
+      - voice_satellite_uid_cmd.rc == 0
+    fail_msg: "Could not resolve uid for {{ voice_satellite_user }}"
+    quiet: true
+  when: not ansible_check_mode
 
 - name: Ensure voice satellite directories exist
   ansible.builtin.file:

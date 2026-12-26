@@ -30,7 +30,14 @@ ls -l /dev/v4l/by-id/
 
 Configurar `voice_satellite_webcam_device` con la ruta `...-video-index0` en el inventario.
 
-## 3. Emparejar parlantes Bluetooth (A2DP)
+## 3. Respuesta solo texto (sin parlantes) o parlantes Bluetooth (A2DP)
+
+- **Modo texto (`voice_satellite_reply_mode: text`):** no requiere parlantes ni PipeWire AEC.
+  Podés usar captura directa ALSA (`voice_satellite_audio_source: "alsa:plughw:CARD=C525,DEV=0"`,
+  `voice_satellite_aec_enabled: false`) y JARVIS saltea Piper TTS, persistiendo y mostrando cada
+  turno en texto en el hilo **"Voz manos libres"** del Chat web y en
+  `journalctl -u jarvis-voice-satellite -f` (`[Vos] ...` / `[JARVIS] ...`).
+- **Modo audio (`voice_satellite_reply_mode: audio`, por defecto del rol):** emparejar parlantes Bluetooth:
 ```bash
 sudo bluetoothctl
 scan on
@@ -55,7 +62,10 @@ docker compose --profile voice up -d openwakeword
 # Descargar modelo de visión local en Ollama (opcional, ~6 GB)
 docker exec jarvis-ai-ollama-1 ollama pull qwen2.5vl:7b
 
-# Aplicar rol Ansible (siempre primero --check --diff)
+- Si `api` en Docker debe alcanzar el helper de visión del host (`http://host.docker.internal:8099/snapshot`),
+  fijar `voice_satellite_vision_bind: 0.0.0.0` y permitir el puerto `8099` únicamente desde la red bridge
+  de Docker (`172.22.0.0/16`) en `firewall_extra_tcp_rules` (`playbooks/base.yml`).
+- Aplicar rol Ansible (siempre primero `--check --diff`):
 ansible-playbook -i inventories/prod/hosts.yml playbooks/voice-satellite.yml --check --diff
 ansible-playbook -i inventories/prod/hosts.yml playbooks/voice-satellite.yml
 ```
@@ -64,7 +74,9 @@ ansible-playbook -i inventories/prod/hosts.yml playbooks/voice-satellite.yml
 1. `docker ps` muestra `jarvis-ai-openwakeword-1` saludable en `127.0.0.1:10400`.
 2. `curl -sf http://127.0.0.1:8099/health` responde `{"status": "ok", "configured": true}`.
 3. `systemctl status jarvis-voice-satellite.service jarvis-webcam-snapshot.service`.
-4. Decir **"Hey Jarvis, ¿qué hora es?"** cerca de la webcam; debe sonar el chime y responder por los parlantes Bluetooth.
+4. Decir **"Hey Jarvis, ¿qué hora es?"** cerca de la webcam; en modo `audio` suena el chime y responde
+   por los parlantes Bluetooth; en modo `text` aparece el turno en el hilo **"Voz manos libres"** del
+   Chat web y en `journalctl -u jarvis-voice-satellite -f`.
 5. Activar y salir de **Gaming Mode**: confirmar que `jarvis-voice-satellite.service` y `jarvis-ai-openwakeword-1` se detienen al iniciar y vuelven al cerrar.
 6. Confirmar que `https://<tu-ts-net>/api/v1/voice/satellite/turn` devuelve `404` desde Caddy.
 

@@ -53,6 +53,7 @@ WAKEWORD_NAME = os.environ.get("WAKEWORD_NAME", "hey_jarvis")
 API_URL = os.environ.get("VOICE_SATELLITE_API_URL", "http://127.0.0.1:3000/api/v1/voice/satellite/turn")
 SATELLITE_SECRET = os.environ.get("VOICE_SATELLITE_SECRET", "")
 LANGUAGE = os.environ.get("VOICE_LANGUAGE", "es")
+REPLY_MODE = "text" if os.environ.get("VOICE_REPLY_MODE", "audio").strip().lower() == "text" else "audio"
 FOLLOWUP_SECONDS = float(os.environ.get("FOLLOWUP_SECONDS", "6"))
 MAX_UTTERANCE_SECONDS = float(os.environ.get("MAX_UTTERANCE_SECONDS", "12"))
 SILENCE_MS = int(os.environ.get("SILENCE_MS", "1200"))
@@ -149,10 +150,27 @@ def play_wav(wav_bytes: bytes) -> None:
 
 
 def start_recorder() -> subprocess.Popen[bytes]:
-    cmd = ["pw-record", "--rate", str(SAMPLE_RATE), "--channels", str(CHANNELS), "--format", "s16"]
-    if AUDIO_SOURCE:
-        cmd.extend(["--target", AUDIO_SOURCE])
-    cmd.append("-")
+    if AUDIO_SOURCE.startswith("alsa:"):
+        alsa_device = AUDIO_SOURCE[len("alsa:"):].strip()
+        cmd = [
+            "arecord",
+            "-q",
+            "-t",
+            "raw",
+            "-f",
+            "S16_LE",
+            "-r",
+            str(SAMPLE_RATE),
+            "-c",
+            str(CHANNELS),
+            "-D",
+            alsa_device,
+        ]
+    else:
+        cmd = ["pw-record", "--rate", str(SAMPLE_RATE), "--channels", str(CHANNELS), "--format", "s16"]
+        if AUDIO_SOURCE:
+            cmd.extend(["--target", AUDIO_SOURCE])
+        cmd.append("-")
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
 
@@ -251,6 +269,7 @@ def send_turn(wav_bytes: bytes, conversation_id: str | None) -> tuple[str | None
     payload: dict[str, object] = {
         "audioBase64": base64.b64encode(wav_bytes).decode("ascii"),
         "language": LANGUAGE,
+        "replyMode": REPLY_MODE,
     }
     if conversation_id:
         payload["conversationId"] = conversation_id
@@ -267,6 +286,7 @@ def send_turn(wav_bytes: bytes, conversation_id: str | None) -> tuple[str | None
     )
 
     audio_queue: queue.Queue[bytes | None] = queue.Queue()
+    player: threading.Thread | None = None
 
     def playback_worker() -> None:
         while True:
@@ -275,9 +295,11 @@ def send_turn(wav_bytes: bytes, conversation_id: str | None) -> tuple[str | None
                 break
             play_wav(item)
 
-    player = threading.Thread(target=playback_worker, daemon=True)
-    player.start()
+    if REPLY_MODE == "audio":
+        player = threading.Thread(target=playback_worker, daemon=True)
+        player.start()
     transcript = ""
+    text_parts: list[str] = []
     next_conv_id = conversation_id
 
     try:
@@ -293,18 +315,28 @@ def send_turn(wav_bytes: bytes, conversation_id: str | None) -> tuple[str | None
                 if ev_type == "transcript":
                     transcript = str(event.get("text") or "")
                     next_conv_id = event.get("conversationId") or next_conv_id
-                    log(f"transcript length={len(transcript)}")
-                elif ev_type == "audio" and event.get("audioBase64"):
+                    if REPLY_MODE == "text":
+                        log(f"[Vos] {transcript}")
+                    else:
+                        log(f"transcript length={len(transcript)}")
+                elif ev_type == "delta" and event.get("text"):
+                    text_parts.append(str(event["text"]))
+                elif ev_type == "audio" and player is not None and event.get("audioBase64"):
                     audio_queue.put(base64.b64decode(event["audioBase64"]))
                 elif ev_type == "done":
                     next_conv_id = event.get("conversationId") or next_conv_id
+                    if REPLY_MODE == "text":
+                        full_text = str(event.get("fullText") or "".join(text_parts)).strip()
+                        if full_text:
+                            log(f"[JARVIS] {full_text}")
                 elif ev_type == "error":
                     log(f"api error: {event.get('message')}")
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as err:
         log(f"turn request failed: {err}")
     finally:
-        audio_queue.put(None)
-        player.join(timeout=60)
+        if player is not None:
+            audio_queue.put(None)
+            player.join(timeout=60)
 
     return next_conv_id, transcript
 
@@ -329,10 +361,14 @@ def main() -> int:
 
         try:
             detected = wait_for_wakeword(rec.stdout)
-            if not detected or stop_event.is_set():
+            if not detected:
+                if not stop_event.is_set():
+                    log("wakeword loop ended; retrying in 2s")
+                    time.sleep(2)
                 continue
 
-            play_wav(chime)
+            if REPLY_MODE != "text":
+                play_wav(chime)
             in_followup = False
             while not stop_event.is_set():
                 wait_s = FOLLOWUP_SECONDS if in_followup else 5.0

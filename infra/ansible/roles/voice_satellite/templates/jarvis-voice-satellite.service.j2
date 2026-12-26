@@ -9,13 +9,14 @@ Type=simple
 User={{ voice_satellite_user }}
 Group={{ voice_satellite_user }}
 EnvironmentFile={{ voice_satellite_env_dir }}/satellite.env
-Environment=XDG_RUNTIME_DIR=/run/user/{{ voice_satellite_uid_cmd.stdout | trim }}
-Environment=PULSE_SERVER=unix:/run/user/{{ voice_satellite_uid_cmd.stdout | trim }}/pulse/native
+Environment=XDG_RUNTIME_DIR=/run/user/{{ (voice_satellite_uid_cmd.stdout | trim) | default('0', true) }}
+Environment=PULSE_SERVER=unix:/run/user/{{ (voice_satellite_uid_cmd.stdout | trim) | default('0', true) }}/pulse/native
 Environment=WAKEWORD_HOST={{ voice_satellite_wakeword_host }}
 Environment=WAKEWORD_PORT={{ voice_satellite_wakeword_port }}
 Environment=WAKEWORD_NAME={{ voice_satellite_wakeword_name }}
 Environment=VOICE_SATELLITE_API_URL={{ voice_satellite_api_url }}
 Environment=VOICE_LANGUAGE={{ voice_satellite_language }}
+Environment=VOICE_REPLY_MODE={{ voice_satellite_reply_mode }}
 Environment=FOLLOWUP_SECONDS={{ voice_satellite_followup_seconds }}
 Environment=MAX_UTTERANCE_SECONDS={{ voice_satellite_max_utterance_seconds }}
 Environment=SILENCE_MS={{ voice_satellite_silence_ms }}
