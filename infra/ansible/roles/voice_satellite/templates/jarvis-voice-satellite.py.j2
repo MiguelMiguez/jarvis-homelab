@@ -61,6 +61,7 @@ SILENCE_MS = int(os.environ.get("SILENCE_MS", "1200"))
 VAD_RMS_THRESHOLD = float(os.environ.get("VAD_RMS_THRESHOLD", "450"))
 AUDIO_SOURCE = os.environ.get("AUDIO_SOURCE", "").strip()
 AUDIO_SINK = os.environ.get("AUDIO_SINK", "").strip()
+LED_WEBCAM_DEVICE = os.environ.get("LED_WEBCAM_DEVICE", "").strip()
 
 stop_event = threading.Event()
 
@@ -148,6 +149,49 @@ def play_wav(wav_bytes: bytes) -> None:
         subprocess.run(cmd, input=wav_bytes, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=30)
     except (FileNotFoundError, subprocess.TimeoutExpired) as err:
         log(f"pw-play error: {err}")
+
+
+def start_listening_led() -> subprocess.Popen[bytes] | None:
+    if not LED_WEBCAM_DEVICE:
+        return None
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "v4l2",
+        "-framerate",
+        "5",
+        "-i",
+        LED_WEBCAM_DEVICE,
+        "-c",
+        "copy",
+        "-f",
+        "null",
+        "-",
+    ]
+    try:
+        return subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as err:
+        log(f"could not activate webcam LED indicator: {err}")
+        return None
+
+
+def stop_listening_led(proc: subprocess.Popen[bytes] | None) -> None:
+    if proc is None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=2)
 
 
 def start_recorder() -> subprocess.Popen[bytes]:
@@ -385,7 +429,11 @@ def main() -> int:
             in_followup = False
             while not stop_event.is_set():
                 wait_s = FOLLOWUP_SECONDS if in_followup else 5.0
-                wav = capture_utterance(rec.stdout, wait_s)
+                led = start_listening_led()
+                try:
+                    wav = capture_utterance(rec.stdout, wait_s)
+                finally:
+                    stop_listening_led(led)
                 if not wav:
                     log("no speech detected; returning to wake word standby")
                     break

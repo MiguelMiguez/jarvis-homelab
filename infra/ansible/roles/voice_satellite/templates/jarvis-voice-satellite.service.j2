@@ -23,6 +23,7 @@ Environment=SILENCE_MS={{ voice_satellite_silence_ms }}
 Environment=VAD_RMS_THRESHOLD={{ voice_satellite_vad_rms_threshold }}
 Environment=AUDIO_SOURCE={{ voice_satellite_audio_source }}
 Environment=AUDIO_SINK={{ voice_satellite_audio_sink }}
+Environment=LED_WEBCAM_DEVICE={{ voice_satellite_webcam_device if (voice_satellite_led_indicator_enabled | bool) else '' }}
 ExecStart=/usr/bin/python3 {{ voice_satellite_install_dir }}/satellite.py
 Restart=on-failure
 RestartSec=5

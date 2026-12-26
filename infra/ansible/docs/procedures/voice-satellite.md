@@ -74,9 +74,11 @@ ansible-playbook -i inventories/prod/hosts.yml playbooks/voice-satellite.yml
 1. `docker ps` muestra `jarvis-ai-openwakeword-1` saludable en `127.0.0.1:10400`.
 2. `curl -sf http://127.0.0.1:8099/health` responde `{"status": "ok", "configured": true}`.
 3. `systemctl status jarvis-voice-satellite.service jarvis-webcam-snapshot.service`.
-4. Decir **"Hey Jarvis, ¿qué hora es?"** cerca de la webcam; en modo `audio` suena el chime y responde
-   por los parlantes Bluetooth; en modo `text` aparece el turno en el hilo **"Voz manos libres"** del
-   Chat web y en `journalctl -u jarvis-voice-satellite -f`.
+4. Decir **"Hey Jarvis, ¿qué hora es?"** cerca de la webcam; el LED de la webcam se enciende
+   mientras escucha y se apaga al terminar tu frase (liberando `/dev/video0` antes de responder o
+   usar `vision.analyze_snapshot`; configurable con `voice_satellite_led_indicator_enabled`). En modo
+   `audio` suena el chime y responde por los parlantes Bluetooth; en modo `text` aparece el turno en
+   el hilo **"Voz manos libres"** del Chat web y en `journalctl -u jarvis-voice-satellite -f`.
 5. Activar y salir de **Gaming Mode**: confirmar que `jarvis-voice-satellite.service` y `jarvis-ai-openwakeword-1` se detienen al iniciar y vuelven al cerrar.
 6. Confirmar que `https://<tu-ts-net>/api/v1/voice/satellite/turn` devuelve `404` desde Caddy.
 

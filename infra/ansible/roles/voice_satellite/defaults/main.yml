@@ -43,6 +43,7 @@ voice_satellite_audio_sink: ""
 
 # On-demand USB webcam snapshot helper (strictly local, loopback-only).
 voice_satellite_vision_enabled: true
+voice_satellite_led_indicator_enabled: true
 voice_satellite_webcam_device: /dev/video0
 voice_satellite_webcam_size: 1280x720
 voice_satellite_vision_bind: 127.0.0.1
