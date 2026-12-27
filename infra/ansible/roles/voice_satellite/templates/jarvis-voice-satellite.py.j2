@@ -291,6 +291,7 @@ def wait_for_whisper_wakeword(rec_stdout: object) -> tuple[bool, bytes | None]:
     preroll: list[bytes] = []
     recorded = bytearray()
     started = False
+    speech_chunks = 0
     silence_chunks = 0
     max_silence_chunks = max(1, SILENCE_MS // FRAME_MS)
     max_end = 0.0
@@ -316,6 +317,7 @@ def wait_for_whisper_wakeword(rec_stdout: object) -> tuple[bool, bytes | None]:
                 preroll.pop(0)
             if rms >= VAD_RMS_THRESHOLD:
                 started = True
+                speech_chunks = 1
                 peak_rms = rms
                 recorded.clear()
                 for p in preroll:
@@ -327,17 +329,20 @@ def wait_for_whisper_wakeword(rec_stdout: object) -> tuple[bool, bytes | None]:
             if rms > peak_rms:
                 peak_rms = rms
             if rms >= VAD_RMS_THRESHOLD:
+                speech_chunks += 1
                 silence_chunks = 0
             else:
                 silence_chunks += 1
             if silence_chunks >= max_silence_chunks or now >= max_end:
                 pcm_bytes = bytes(recorded)
                 seg_peak = peak_rms
+                seg_speech = speech_chunks
                 started = False
+                speech_chunks = 0
                 peak_rms = 0.0
                 recorded.clear()
                 preroll.clear()
-                if len(pcm_bytes) < CHUNK_BYTES * 5:
+                if seg_speech < 3 or len(pcm_bytes) < CHUNK_BYTES * 5:
                     continue
                 try:
                     text = transcribe_whisper(pcm_bytes)
@@ -379,7 +384,24 @@ def start_recorder() -> subprocess.Popen[bytes]:
         if AUDIO_SOURCE:
             cmd.extend(["--target", AUDIO_SOURCE])
         cmd.append("-")
-    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+
+
+def drain_stream(stream: object) -> None:
+    try:
+        fd = stream.fileno()  # type: ignore[union-attr]
+    except (AttributeError, OSError, ValueError):
+        return
+    for _ in range(64):
+        readable, _, _ = select.select([fd], [], [], 0)
+        if not readable:
+            break
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
 
 
 def read_exact(stream: io.BufferedReader | object, size: int) -> bytes:
@@ -438,6 +460,7 @@ def capture_utterance(rec_stdout: object, wait_speech_seconds: float) -> bytes |
     preroll: list[bytes] = []
     recorded = bytearray()
     started = False
+    speech_chunks = 0
     silence_chunks = 0
     max_silence_chunks = max(1, SILENCE_MS // FRAME_MS)
     start_time = time.monotonic()
@@ -456,6 +479,7 @@ def capture_utterance(rec_stdout: object, wait_speech_seconds: float) -> bytes |
                 preroll.pop(0)
             if rms >= VAD_RMS_THRESHOLD:
                 started = True
+                speech_chunks = 1
                 for p in preroll:
                     recorded.extend(p)
                 silence_chunks = 0
@@ -465,13 +489,14 @@ def capture_utterance(rec_stdout: object, wait_speech_seconds: float) -> bytes |
         else:
             recorded.extend(chunk)
             if rms >= VAD_RMS_THRESHOLD:
+                speech_chunks += 1
                 silence_chunks = 0
             else:
                 silence_chunks += 1
             if silence_chunks >= max_silence_chunks or now >= max_end:
                 break
 
-    if not started or len(recorded) < CHUNK_BYTES * 5:
+    if not started or speech_chunks < 3 or len(recorded) < CHUNK_BYTES * 5:
         return None
     return build_wav(bytes(recorded))
 
@@ -607,6 +632,7 @@ def main() -> int:
 
             while not stop_event.is_set():
                 wait_s = FOLLOWUP_SECONDS if in_followup else 5.0
+                drain_stream(rec.stdout)
                 led = start_listening_led()
                 try:
                     wav = capture_utterance(rec.stdout, wait_s)

@@ -12,6 +12,45 @@ import { WyomingClient } from './wyoming.client.js';
 
 export const SATELLITE_CONVERSATION_TITLE = 'Voz manos libres';
 
+const WHISPER_HALLUCINATIONS = new Set<string>([
+  'suscribete',
+  'suscribete al canal',
+  'suscribete a mi canal',
+  'suscribete a nuestro canal',
+  'suscribete y dale like',
+  'suscribanse',
+  'no olvides suscribirte',
+  'dale like y suscribete',
+  'gracias por ver',
+  'gracias por ver el video',
+  'gracias por ver este video',
+  'muchas gracias por ver',
+  'muchas gracias por ver el video',
+  'gracias por mirar',
+  'gracias por vernos',
+  'subtitulos realizados por la comunidad de amara org',
+  'subtitulos por la comunidad de amara org',
+  'subtitulos en espanol',
+  'amara org',
+  'thank you for watching',
+  'thanks for watching',
+  'please subscribe',
+  'like and subscribe',
+  'subscribe',
+]);
+
+/** Detects exact whole-transcript Whisper silence/YouTube-outro hallucinations. */
+export function isWhisperHallucination(text: string): boolean {
+  const normalized = text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return normalized.length > 0 && WHISPER_HALLUCINATIONS.has(normalized);
+}
+
 function writeNdjson(res: Response, payload: Record<string, unknown>): void {
   if (res.writableEnded || res.destroyed) return;
   res.write(`${JSON.stringify(payload)}\n`);
@@ -75,7 +114,12 @@ export class VoiceSatelliteService {
     });
 
     try {
-      const transcript = (await this.wyoming.transcribe(pcm, dto.language ?? 'es')).trim();
+      const rawTranscript = (await this.wyoming.transcribe(pcm, dto.language ?? 'es')).trim();
+      const filtered = isWhisperHallucination(rawTranscript);
+      if (filtered) {
+        this.logger.debug('Ignored Whisper silence hallucination');
+      }
+      const transcript = filtered ? '' : rawTranscript;
       writeNdjson(res, { type: 'transcript', text: transcript, conversationId: conversation.id });
 
       if (!transcript || closed) {

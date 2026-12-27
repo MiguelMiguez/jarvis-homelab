@@ -3,7 +3,11 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import type { Response } from 'express';
 import { vi } from 'vitest';
 import { buildWav } from './wav-utils.js';
-import { SATELLITE_CONVERSATION_TITLE, VoiceSatelliteService } from './voice-satellite.service.js';
+import {
+  isWhisperHallucination,
+  SATELLITE_CONVERSATION_TITLE,
+  VoiceSatelliteService,
+} from './voice-satellite.service.js';
 
 function makeMockResponse() {
   const emitter = new EventEmitter();
@@ -190,6 +194,60 @@ describe('VoiceSatelliteService', () => {
       ServiceUnavailableException,
     );
     expect(prisma.conversation.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('detects exact Whisper silence hallucinations without dropping real questions', () => {
+    expect(isWhisperHallucination('¡Suscríbete!')).toBe(true);
+    expect(isWhisperHallucination('Gracias por ver el video.')).toBe(true);
+    expect(isWhisperHallucination('Subtítulos realizados por la comunidad de Amara.org')).toBe(true);
+
+    expect(isWhisperHallucination('¿Qué hora es?')).toBe(false);
+    expect(isWhisperHallucination('Jarvis, explicame cómo funciona suscribete en YouTube')).toBe(false);
+  });
+
+  it('short-circuits without starting a reply when Whisper returns a hallucination', async () => {
+    const config = { voice: { satellite: { secret: 's'.repeat(32), username: 'miguel' } } };
+    const prisma = {
+      user: {
+        findUnique: vi.fn(async () => ({
+          id: 'u-1',
+          username: 'miguel',
+          displayName: 'Miguel',
+          role: 'admin',
+          disabledAt: null,
+        })),
+      },
+      conversation: {
+        findFirst: vi.fn(async () => ({ id: 'conv-voice' })),
+      },
+    };
+    const wyoming = { transcribe: vi.fn(async () => 'Suscríbete.'), synthesize: vi.fn() };
+    const chat = { startReply: vi.fn(), cancelGeneration: vi.fn() };
+    const audit = { record: vi.fn() };
+
+    const service = new VoiceSatelliteService(
+      config as never,
+      prisma as never,
+      wyoming as never,
+      chat as never,
+      audit as never,
+    );
+
+    const wavBase64 = buildWav(Buffer.alloc(64), 16000, 2, 1).toString('base64');
+    const { res, chunks } = makeMockResponse();
+    await service.handleTurn({ audioBase64: wavBase64, replyMode: 'text' }, res);
+
+    expect(chat.startReply).not.toHaveBeenCalled();
+    expect(wyoming.synthesize).not.toHaveBeenCalled();
+    const events = chunks
+      .join('')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as { type: string; text?: string; fullText?: string });
+    expect(events).toEqual([
+      { type: 'transcript', text: '', conversationId: 'conv-voice' },
+      { type: 'done', conversationId: 'conv-voice', fullText: '' },
+    ]);
   });
 
   it('short-circuits with done when STT returns an empty transcript', async () => {
