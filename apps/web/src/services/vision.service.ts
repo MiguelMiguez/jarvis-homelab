@@ -14,5 +14,5 @@ export function analyzeScreenImage(payload: {
   mimeType: AllowedImageMimeType;
   prompt?: string;
 }): Promise<AnalyzeImageResponse> {
-  return api.post<AnalyzeImageResponse>('/v1/vision/analyze-image', payload);
+  return api.post<AnalyzeImageResponse>('/vision/analyze-image', payload);
 }
