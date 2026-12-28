@@ -115,4 +115,50 @@ describe('GdriveClient', () => {
     const okClient = new GdriveClient(configured as never, vi.fn() as never);
     await expect(okClient.readFileText('../bad', 1000, new AbortController().signal)).rejects.toThrow(/inválido/);
   });
+
+  it('lists folder contents via parentFolderId or readFileText, including shared drive flags', async () => {
+    const folderId = 'FOLDER_ID_12345';
+    const childId = 'CHILD_ID_123456';
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('oauth2.googleapis.com')) return jsonResponse({ access_token: ACCESS_TOKEN, expires_in: 3600 });
+      if (url.includes(`/files/${folderId}?`)) {
+        return jsonResponse({ id: folderId, name: 'DOMCELAR', mimeType: 'application/vnd.google-apps.folder' });
+      }
+      if (url.includes('in+parents') || decodeURIComponent(url).includes('in parents')) {
+        expect(url).toContain('supportsAllDrives=true');
+        expect(url).toContain('includeItemsFromAllDrives=true');
+        return jsonResponse({
+          files: [
+            { id: childId, name: 'Presupuesto.xlsx', mimeType: 'application/vnd.google-apps.spreadsheet', modifiedTime: '2026-12-20T00:00:00Z' },
+          ],
+        });
+      }
+      return jsonResponse({ files: [] });
+    });
+
+    const client = new GdriveClient(configured as never, fetchMock as never);
+    const folder = await client.readFileText(folderId, 2000, new AbortController().signal);
+    expect(folder.isFolder).toBe(true);
+    expect(folder.children).toHaveLength(1);
+    expect(folder.content).toContain('Presupuesto.xlsx');
+    expect(folder.content).toContain(childId);
+  });
+
+  it('falls back to OR name search when multi-word search returns 0 results', async () => {
+    let fileCalls = 0;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('oauth2.googleapis.com')) return jsonResponse({ access_token: ACCESS_TOKEN, expires_in: 3600 });
+      fileCalls++;
+      if (fileCalls === 1) return jsonResponse({ files: [] });
+      return jsonResponse({
+        files: [{ id: FILE_ID, name: 'Asado_2025', mimeType: 'application/vnd.google-apps.document' }],
+      });
+    });
+
+    const client = new GdriveClient(configured as never, fetchMock as never);
+    const results = await client.searchFiles({ query: 'asados anuales' }, new AbortController().signal);
+    expect(fileCalls).toBe(2);
+    expect(results).toHaveLength(1);
+    expect(results[0]!.name).toBe('Asado_2025');
+  });
 });

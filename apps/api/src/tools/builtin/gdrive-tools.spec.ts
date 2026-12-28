@@ -65,4 +65,29 @@ describe('Google Drive tools', () => {
       'assistant',
     );
   });
+
+  it('passes parentFolderId to drive.search and rejects importing folders into RAG', async () => {
+    const folderClient = {
+      searchFiles: vi.fn(async () => []),
+      readFileText: vi.fn(async () => ({
+        id: FILE_ID,
+        name: 'DOMCELAR',
+        mimeType: 'application/vnd.google-apps.folder',
+        isFolder: true,
+        modifiedTime: null,
+        url: null,
+        content: 'Carpeta vacía',
+        truncated: false,
+        children: [],
+      })),
+    };
+    const ctx = { user: USER, invocationId: 'inv-gd-folder', signal: new AbortController().signal };
+
+    await new GdriveSearchTool(folderClient as never).execute({ parentFolderId: FILE_ID }, ctx);
+    expect(folderClient.searchFiles).toHaveBeenCalledWith({ parentFolderId: FILE_ID }, ctx.signal);
+
+    await expect(
+      new GdriveImportToKnowledgeTool(folderClient as never, profile as never).execute({ fileId: FILE_ID }, ctx),
+    ).rejects.toThrow(/carpeta/);
+  });
 });

@@ -58,7 +58,7 @@ export const AGENT_PROFILES: readonly AgentProfile[] = [
     name: 'Notion y Google Drive',
     description: 'Páginas y bases de datos de Notion, búsqueda/lectura de Google Drive e importación al RAG local.',
     systemInstructions:
-      'Especialista en Notion y Google Drive. Usá directamente las herramientas notion.* o drive.* (si el usuario pega una URL de Notion, podés pasarla directamente como pageId o databaseId). PROHIBIDO narrar "Buscando...", decir que accediste a una página o afirmar que agregaste secciones sin recibir un resultado real exitoso de la herramienta en el turno actual. Si no tenés herramientas notion.* o drive.* disponibles, decile explícitamente al usuario que falta configurar sus credenciales en el servidor.',
+      'Especialista en Notion y Google Drive. Usá directamente las herramientas notion.* o drive.* (si el usuario pega una URL de Notion, podés pasarla directamente como pageId o databaseId). En Google Drive: para ver qué hay dentro de una carpeta, buscá su id con drive.search y listá su contenido con drive.search({ parentFolderId }) o drive.read_file({ fileId }); si una búsqueda devuelve 0 resultados, reintentá con una palabra clave más corta o drive.search({}) (sin query) para listar archivos recientes antes de decir que no existe. PROHIBIDO narrar "Buscando...", decir que accediste a una página/carpeta sin recibir un resultado real exitoso de la herramienta, o repetir notas internas sobre datos externos no confiables. Si no tenés herramientas notion.* o drive.* disponibles, decile explícitamente al usuario que falta configurar sus credenciales en el servidor.',
     allowedToolPrefixes: ['notion.', 'drive.', 'knowledge.search'],
     maxSteps: 6,
     taskModelKey: 'general',
@@ -235,6 +235,7 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
       'drive',
       'google drive',
       'gdrive',
+      'mi unidad',
       'google docs',
       'google sheets',
       'drive.google.com',

@@ -9,6 +9,7 @@ const GDRIVE_READ_MAX_CHARS = 16_000;
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
 const GDRIVE_ID_RE = /^[A-Za-z0-9_-]{10,128}$/;
 const MIME_TYPE_RE = /^[a-zA-Z0-9.+/-]{3,128}$/;
+export const GDRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
 
 // oxlint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
@@ -43,6 +44,7 @@ export interface GdriveFileSummary {
   id: string;
   name: string;
   mimeType: string;
+  isFolder: boolean;
   sizeBytes: number | null;
   modifiedTime: string | null;
   url: string | null;
@@ -52,10 +54,12 @@ export interface GdriveFileContent {
   id: string;
   name: string;
   mimeType: string;
+  isFolder?: boolean;
   modifiedTime: string | null;
   url: string | null;
   content: string;
   truncated: boolean;
+  children?: GdriveFileSummary[];
 }
 
 interface RawTokenResponse {
@@ -123,41 +127,80 @@ export class GdriveClient {
   }
 
   async searchFiles(
-    options: { query?: string; mimeType?: string; limit?: number },
+    options: { query?: string; mimeType?: string; parentFolderId?: string; limit?: number },
     signal: AbortSignal,
   ): Promise<GdriveFileSummary[]> {
-    const pageSize = Math.max(1, Math.min(25, options.limit ?? 15));
-    const clauses: string[] = ['trashed = false'];
-    if (options.query?.trim()) {
-      const escaped = escapeDriveQuery(options.query.trim());
-      clauses.push(`(name contains '${escaped}' or fullText contains '${escaped}')`);
+    const pageSize = Math.max(1, Math.min(50, options.limit ?? 15));
+    const baseClauses: string[] = ['trashed = false'];
+    if (options.parentFolderId?.trim()) {
+      const safeParent = assertFileId(options.parentFolderId);
+      baseClauses.push(`'${safeParent}' in parents`);
     }
     if (options.mimeType?.trim()) {
       const mime = options.mimeType.trim();
       if (!MIME_TYPE_RE.test(mime)) {
         throw new ToolError('invalid_arguments', 'mimeType inválido para la búsqueda en Google Drive.');
       }
-      clauses.push(`mimeType = '${escapeDriveQuery(mime)}'`);
+      baseClauses.push(`mimeType = '${escapeDriveQuery(mime)}'`);
     }
 
-    const params = new URLSearchParams({
-      q: clauses.join(' and '),
-      pageSize: String(pageSize),
-      orderBy: 'modifiedTime desc',
-      fields: 'files(id,name,mimeType,size,modifiedTime,webViewLink)',
-    });
+    const rawQuery = options.query?.trim() ?? '';
+    const tokens = rawQuery
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length > 0)
+      .slice(0, 5);
 
-    const raw = await this.requestJson<{ files?: RawDriveFile[] }>(`/files?${params.toString()}`, signal);
-    return (raw.files ?? [])
-      .filter((f): f is RawDriveFile & { id: string } => typeof f.id === 'string')
-      .map((f) => ({
-        id: f.id,
-        name: sanitize(f.name ?? '(Sin nombre)').slice(0, 200),
-        mimeType: f.mimeType ?? 'application/octet-stream',
-        sizeBytes: f.size !== undefined && Number.isFinite(Number(f.size)) ? Number(f.size) : null,
-        modifiedTime: f.modifiedTime ?? null,
-        url: f.webViewLink ?? null,
-      }));
+    const runQuery = async (clauses: string[]) => {
+      const params = new URLSearchParams({
+        q: clauses.join(' and '),
+        pageSize: String(pageSize),
+        orderBy: 'modifiedTime desc',
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+        fields: 'files(id,name,mimeType,size,modifiedTime,webViewLink)',
+      });
+      const raw = await this.requestJson<{ files?: RawDriveFile[] }>(`/files?${params.toString()}`, signal);
+      return (raw.files ?? [])
+        .filter((f): f is RawDriveFile & { id: string } => typeof f.id === 'string')
+        .map((f) => {
+          const mimeType = f.mimeType ?? 'application/octet-stream';
+          return {
+            id: f.id,
+            name: sanitize(f.name ?? '(Sin nombre)').slice(0, 200),
+            mimeType,
+            isFolder: mimeType === GDRIVE_FOLDER_MIME,
+            sizeBytes: f.size !== undefined && Number.isFinite(Number(f.size)) ? Number(f.size) : null,
+            modifiedTime: f.modifiedTime ?? null,
+            url: f.webViewLink ?? null,
+          };
+        });
+    };
+
+    if (tokens.length === 0) {
+      return runQuery(baseClauses);
+    }
+
+    if (tokens.length === 1) {
+      const escaped = escapeDriveQuery(tokens[0]!);
+      return runQuery([...baseClauses, `(name contains '${escaped}' or fullText contains '${escaped}')`]);
+    }
+
+    const escapedFull = escapeDriveQuery(rawQuery);
+    const andNames = tokens.map((t) => `name contains '${escapeDriveQuery(t)}'`).join(' and ');
+    const primary = await runQuery([...baseClauses, `((${andNames}) or fullText contains '${escapedFull}')`]);
+    if (primary.length > 0 || options.parentFolderId?.trim() || options.mimeType?.trim()) {
+      return primary;
+    }
+
+    const fallbackTokens = tokens.filter((t) => t.length >= 3);
+    if (fallbackTokens.length === 0) return primary;
+    const orNames = fallbackTokens.map((t) => `name contains '${escapeDriveQuery(t)}'`).join(' or ');
+    return runQuery([...baseClauses, `(${orNames})`]);
+  }
+
+  async listFolder(folderId: string, limit = 50, signal: AbortSignal): Promise<GdriveFileSummary[]> {
+    return this.searchFiles({ parentFolderId: folderId, limit }, signal);
   }
 
   async readFileText(
@@ -167,10 +210,36 @@ export class GdriveClient {
   ): Promise<GdriveFileContent> {
     const safeId = assertFileId(fileId);
     const meta = await this.requestJson<RawDriveFile>(
-      `/files/${safeId}?fields=id,name,mimeType,size,modifiedTime,webViewLink`,
+      `/files/${safeId}?supportsAllDrives=true&fields=id,name,mimeType,size,modifiedTime,webViewLink`,
       signal,
     );
     const mimeType = meta.mimeType ?? 'application/octet-stream';
+
+    if (mimeType === GDRIVE_FOLDER_MIME) {
+      const children = await this.listFolder(safeId, 50, signal);
+      const listing =
+        children.length === 0
+          ? 'Carpeta vacía (0 elementos).'
+          : children
+              .map((c) => {
+                const kind = c.isFolder ? 'carpeta' : c.mimeType;
+                const mod = c.modifiedTime ? ` · mod: ${c.modifiedTime.slice(0, 10)}` : '';
+                return `- ${c.name} [${kind}] (id: ${c.id})${mod}`;
+              })
+              .join('\n');
+      return {
+        id: meta.id ?? safeId,
+        name: sanitize(meta.name ?? '(Sin nombre)').slice(0, 200),
+        mimeType,
+        isFolder: true,
+        modifiedTime: meta.modifiedTime ?? null,
+        url: meta.webViewLink ?? null,
+        content: listing,
+        truncated: children.length >= 50,
+        children,
+      };
+    }
+
     const exportMime = WORKSPACE_EXPORTS[mimeType];
 
     let text: string;

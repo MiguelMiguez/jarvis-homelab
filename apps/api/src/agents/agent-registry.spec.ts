@@ -48,6 +48,7 @@ describe('AgentRegistry', () => {
       ).id,
     ).toBe('workspace');
     expect(registry.resolve('auto', 'Buscá mi presupuesto en Google Drive').id).toBe('workspace');
+    expect(registry.resolve('auto', 'Es un archivo suelto en mi unidad').id).toBe('workspace');
     expect(registry.resolve('auto', 'Listame los issues abiertos en GitHub').id).toBe('developer');
     expect(
       registry.resolve('auto', 'Revisá https://github.com/MiguelMiguez/jarvis-homelab/pull/12').id,
