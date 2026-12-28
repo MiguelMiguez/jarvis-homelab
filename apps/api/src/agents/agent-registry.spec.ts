@@ -55,6 +55,7 @@ describe('AgentRegistry', () => {
     expect(registry.resolve('auto', 'Buscá mi presupuesto en Google Drive').id).toBe('workspace');
     expect(registry.resolve('auto', 'Es un archivo suelto en mi unidad').id).toBe('workspace');
     expect(registry.resolve('auto', 'Listame los issues abiertos en GitHub').id).toBe('developer');
+    expect(registry.resolve('auto', '¿Cuáles son los repositorios que tengo piñados en Github?').id).toBe('developer');
     expect(
       registry.resolve('auto', 'Revisá https://github.com/MiguelMiguez/jarvis-homelab/pull/12').id,
     ).toBe('developer');
@@ -123,9 +124,7 @@ describe('AgentRegistry', () => {
       'git.read_file',
       'github.list_issues',
       'web.search',
-      'web.fetch_page',
       'knowledge.search',
-      'knowledge.save_note',
       'memory.recall',
     ]);
     expect(registry.filterTools(registry.get('research'), allTools).map((t) => t.id)).toEqual([

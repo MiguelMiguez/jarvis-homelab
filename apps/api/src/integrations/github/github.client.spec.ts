@@ -129,4 +129,59 @@ describe('GithubClient', () => {
       .catch((e: unknown) => e);
     expect((err409 as Error).message).toMatch(/409/);
   });
+
+  it('normalizes spaces/hyphens when searching repos and lists pinned repos via GraphQL', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/user/repos')) {
+        expect(url).toContain('per_page=100');
+        return jsonResponse([
+          {
+            full_name: 'MiguelMiguez/jarvis-homelab',
+            private: true,
+            description: 'Homelab',
+            stargazers_count: 14,
+            forks_count: 2,
+          },
+        ]);
+      }
+      if (url.endsWith('/graphql')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { query: string; variables: Record<string, string> };
+        expect(body.variables).toEqual({ login: 'MiguelMiguez' });
+        return jsonResponse({
+          data: {
+            user: {
+              pinnedItems: {
+                nodes: [
+                  {
+                    nameWithOwner: 'MiguelMiguez/jarvis-homelab',
+                    isPrivate: false,
+                    description: 'Self-hosted assistant',
+                    defaultBranchRef: { name: 'main' },
+                    openIssues: { totalCount: 1 },
+                    stargazerCount: 14,
+                    forkCount: 2,
+                    primaryLanguage: { name: 'TypeScript' },
+                    pushedAt: '2026-12-27T00:00:00Z',
+                    url: 'https://github.com/MiguelMiguez/jarvis-homelab',
+                  },
+                ],
+              },
+            },
+          },
+        });
+      }
+      return jsonResponse({});
+    });
+    const client = new GithubClient(configured as never, fetchMock as never);
+    const signal = new AbortController().signal;
+
+    const searched = await client.listRepos({ query: 'Jarvis Homelab' }, signal);
+    expect(searched).toHaveLength(1);
+    expect(searched[0]!.stargazersCount).toBe(14);
+    expect(searched[0]!.forksCount).toBe(2);
+
+    const pinned = await client.listPinnedRepos('MiguelMiguez', signal);
+    expect(pinned).toHaveLength(1);
+    expect(pinned[0]).toMatchObject({ fullName: 'MiguelMiguez/jarvis-homelab', stargazersCount: 14, language: 'TypeScript' });
+  });
 });

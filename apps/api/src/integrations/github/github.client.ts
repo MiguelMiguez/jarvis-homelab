@@ -22,6 +22,8 @@ export interface GithubRepoSummary {
   description: string;
   defaultBranch: string;
   openIssuesCount: number;
+  stargazersCount: number;
+  forksCount: number;
   language: string | null;
   pushedAt: string | null;
   url: string;
@@ -72,6 +74,8 @@ interface RawGithubRepo {
   description?: string | null;
   default_branch?: string;
   open_issues_count?: number;
+  stargazers_count?: number;
+  forks_count?: number;
   language?: string | null;
   pushed_at?: string | null;
   html_url?: string;
@@ -109,6 +113,19 @@ interface RawGithubPrFile {
   status?: string;
   additions?: number;
   deletions?: number;
+}
+
+interface RawPinnedNode {
+  nameWithOwner?: string;
+  isPrivate?: boolean;
+  description?: string | null;
+  defaultBranchRef?: { name?: string } | null;
+  openIssues?: { totalCount?: number } | null;
+  stargazerCount?: number;
+  forkCount?: number;
+  primaryLanguage?: { name?: string } | null;
+  pushedAt?: string | null;
+  url?: string;
 }
 
 interface RawGithubRun {
@@ -203,16 +220,22 @@ export class GithubClient {
     signal: AbortSignal,
   ): Promise<GithubRepoSummary[]> {
     const limit = Math.max(1, Math.min(30, options.limit ?? 15));
-    const perPage = options.query?.trim() ? 30 : limit;
+    const perPage = options.query?.trim() ? 100 : limit;
     const raw = await this.request<RawGithubRepo[]>(
       `/user/repos?sort=pushed&direction=desc&per_page=${perPage}&affiliation=owner,collaborator,organization_member`,
       { method: 'GET' },
       signal,
     );
 
-    const needle = options.query?.trim().toLowerCase() ?? '';
+    const normalize = (s: string) => s.toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ').trim();
+    const needle = normalize(options.query ?? '');
     return raw
-      .filter((r) => !needle || r.full_name.toLowerCase().includes(needle) || (r.description ?? '').toLowerCase().includes(needle))
+      .filter(
+        (r) =>
+          !needle ||
+          normalize(r.full_name).includes(needle) ||
+          normalize(r.description ?? '').includes(needle),
+      )
       .slice(0, limit)
       .map((r) => ({
         fullName: r.full_name,
@@ -220,9 +243,55 @@ export class GithubClient {
         description: sanitize(r.description, 220),
         defaultBranch: r.default_branch ?? 'main',
         openIssuesCount: r.open_issues_count ?? 0,
+        stargazersCount: r.stargazers_count ?? 0,
+        forksCount: r.forks_count ?? 0,
         language: r.language ?? null,
         pushedAt: r.pushed_at ?? null,
         url: r.html_url ?? '',
+      }));
+  }
+
+  async listPinnedRepos(owner: string | undefined, signal: AbortSignal): Promise<GithubRepoSummary[]> {
+    const trimmedOwner = owner?.trim();
+    let query: string;
+    let variables: Record<string, string> = {};
+    if (trimmedOwner) {
+      if (!OWNER_RE.test(trimmedOwner)) {
+        throw new ToolError('invalid_arguments', 'Usuario u organización de GitHub inválido.');
+      }
+      query =
+        'query($login: String!) { user(login: $login) { pinnedItems(first: 6, types: REPOSITORY) { nodes { ... on Repository { nameWithOwner isPrivate description defaultBranchRef { name } openIssues: issues(states: OPEN) { totalCount } stargazerCount forkCount primaryLanguage { name } pushedAt url } } } } }';
+      variables = { login: trimmedOwner };
+    } else {
+      query =
+        'query { viewer { pinnedItems(first: 6, types: REPOSITORY) { nodes { ... on Repository { nameWithOwner isPrivate description defaultBranchRef { name } openIssues: issues(states: OPEN) { totalCount } stargazerCount forkCount primaryLanguage { name } pushedAt url } } } } }';
+    }
+
+    const res = await this.request<{
+      data?: {
+        viewer?: { pinnedItems?: { nodes?: RawPinnedNode[] } };
+        user?: { pinnedItems?: { nodes?: RawPinnedNode[] } };
+      };
+      errors?: { message?: string }[];
+    }>('/graphql', { method: 'POST', body: JSON.stringify({ query, variables }) }, signal);
+
+    if (res.errors && res.errors.length > 0 && !res.data?.viewer && !res.data?.user) {
+      throw new ToolError('execution_failed', 'No se pudieron consultar los repositorios fijados en GitHub.');
+    }
+    const nodes = (trimmedOwner ? res.data?.user?.pinnedItems?.nodes : res.data?.viewer?.pinnedItems?.nodes) ?? [];
+    return nodes
+      .filter((n): n is RawPinnedNode & { nameWithOwner: string } => Boolean(n?.nameWithOwner))
+      .map((n) => ({
+        fullName: n.nameWithOwner,
+        private: Boolean(n.isPrivate),
+        description: sanitize(n.description, 220),
+        defaultBranch: n.defaultBranchRef?.name ?? 'main',
+        openIssuesCount: n.openIssues?.totalCount ?? 0,
+        stargazersCount: n.stargazerCount ?? 0,
+        forksCount: n.forkCount ?? 0,
+        language: n.primaryLanguage?.name ?? null,
+        pushedAt: n.pushedAt ?? null,
+        url: n.url ?? '',
       }));
   }
 

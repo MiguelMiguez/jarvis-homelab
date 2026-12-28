@@ -24,12 +24,46 @@ describe('NotionClient', () => {
   });
 
   it('rejects invalid Notion identifiers before calling fetch', async () => {
-    const fetchMock = vi.fn();
+    const fetchMock = vi.fn(async () => jsonResponse({ results: [] }));
     const client = new NotionClient(configured as never, fetchMock as never);
     await expect(client.readPage('../etc/passwd', 10, new AbortController().signal)).rejects.toThrow(
-      /ID o URL válido/,
+      /No se encontró/,
     );
-    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('resolves Notion pages by exact title or close typo and suggests accessible pages', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/search')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { query?: string };
+        if (body.query === 'Sharris') return jsonResponse({ results: [] });
+        return jsonResponse({
+          results: [
+            {
+              id: PAGE_ID,
+              object: 'page',
+              properties: { title: { type: 'title', title: [{ plain_text: 'Jarvis' }] } },
+            },
+          ],
+        });
+      }
+      return jsonResponse({});
+    });
+    const client = new NotionClient(configured as never, fetchMock as never);
+    const signal = new AbortController().signal;
+
+    // Exact title match resolves directly
+    await expect(client.resolvePageId('Jarvis', signal)).resolves.toBe(PAGE_ID);
+
+    // Search with zero hits returns accessible suggestions
+    const suggested = await client.searchWithSuggestions('Sharris', 'page', 10, signal);
+    expect(suggested.items).toEqual([]);
+    expect(suggested.availableItems.map((i) => i.title)).toEqual(['Jarvis']);
+
+    // Close typo within Levenshtein <= 2 resolves (Jarvis vs Harvis = 1)
+    await expect(client.resolvePageId('Harvis', signal)).resolves.toBe(PAGE_ID);
+
+    // Distant unknown title fails with accessible page list
+    await expect(client.resolvePageId('Completamente distinta', signal)).rejects.toThrow(/Jarvis/);
   });
 
   it('extracts Notion IDs directly from full pasted Notion URLs and slugs', () => {

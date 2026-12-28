@@ -21,7 +21,11 @@ const PAGE_ID = '11111111-2222-3333-4444-555555555555';
 
 describe('Notion tools', () => {
   const client = {
-    search: vi.fn(async () => [{ id: PAGE_ID, object: 'page', title: 'Notas', url: null, lastEditedTime: null }]),
+    isConfigured: true,
+    searchWithSuggestions: vi.fn(async () => ({
+      items: [{ id: PAGE_ID, object: 'page', title: 'Notas', url: null, lastEditedTime: null }],
+      availableItems: [],
+    })),
     readPage: vi.fn(async () => ({ id: PAGE_ID, title: 'Notas', url: null, lastEditedTime: null, content: 'hola', truncated: false })),
     queryDatabase: vi.fn(async () => [{ id: PAGE_ID, url: null, lastEditedTime: null, properties: { Name: 'A' } }]),
     createPage: vi.fn(async () => ({ id: PAGE_ID, title: 'Nueva', url: null })),

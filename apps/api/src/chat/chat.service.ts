@@ -47,7 +47,7 @@ const PLACEHOLDER_TITLE = '';
 /** Maximum LLM ↔ tool round-trips per user message. */
 export const MAX_AGENT_STEPS = 5;
 /** Max characters of one tool result fed back to the model (several must fit a ~16k-token context). */
-export const MAX_TOOL_MESSAGE_CHARS = 8_000;
+export const MAX_TOOL_MESSAGE_CHARS = 5_000;
 export const TOOL_MESSAGE_TRUNCATION_MARKER = '…[truncado]';
 /** How long POST …/generation/cancel waits for the generation to stop and be persisted. */
 export const CANCEL_WAIT_MS = 3_000;
@@ -65,6 +65,7 @@ const INTEGRATION_LABELS: readonly { prefix: string; label: string }[] = [
   { prefix: 'github.', label: 'GitHub (falta GITHUB_TOKEN)' },
   { prefix: 'spotify.', label: 'Spotify (faltan credenciales OAuth2)' },
   { prefix: 'drive.', label: 'Google Drive (faltan credenciales OAuth2)' },
+  { prefix: 'git.', label: 'Repositorios Git locales (falta GIT_REPOS_ROOT)' },
 ];
 
 function collectUnconfiguredIntegrations(unavailableTools: readonly { id: string }[]): string[] {

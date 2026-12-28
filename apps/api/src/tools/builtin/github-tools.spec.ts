@@ -9,6 +9,7 @@ import {
   GithubListReposTool,
   GithubListWorkflowRunsTool,
   GithubMergePullRequestTool,
+  GithubPinnedReposTool,
 } from './github-tools.js';
 
 const USER: AuthenticatedUser = {
@@ -20,7 +21,9 @@ const USER: AuthenticatedUser = {
 
 describe('GitHub tools', () => {
   const client = {
+    isConfigured: true,
     listRepos: vi.fn(async () => [{ fullName: 'MiguelMiguez/jarvis-homelab' }]),
+    listPinnedRepos: vi.fn(async () => [{ fullName: 'MiguelMiguez/jarvis-homelab', stargazersCount: 10 }]),
     listIssues: vi.fn(async () => [{ number: 1, title: 'Issue' }]),
     getPullRequest: vi.fn(async () => ({ number: 2, title: 'PR', files: [] })),
     listWorkflowRuns: vi.fn(async () => [{ id: 10, name: 'CI' }]),
@@ -32,6 +35,7 @@ describe('GitHub tools', () => {
   it('all GitHub tools satisfy assertValidTool invariants and risk levels', () => {
     const tools = [
       new GithubListReposTool(client as never),
+      new GithubPinnedReposTool(client as never),
       new GithubListIssuesTool(client as never),
       new GithubGetPullRequestTool(client as never),
       new GithubListWorkflowRunsTool(client as never),
@@ -46,15 +50,19 @@ describe('GitHub tools', () => {
       expect(tool.requiredRoles).toEqual(['admin']);
     }
 
-    expect(tools.slice(0, 4).map((t) => t.riskLevel)).toEqual(['L0', 'L0', 'L0', 'L0']);
-    expect(tools.slice(4, 6).map((t) => t.riskLevel)).toEqual(['L1', 'L1']);
-    expect(tools[6]!.riskLevel).toBe('L2');
+    expect(tools.slice(0, 5).map((t) => t.riskLevel)).toEqual(['L0', 'L0', 'L0', 'L0', 'L0']);
+    expect(tools.slice(5, 7).map((t) => t.riskLevel)).toEqual(['L1', 'L1']);
+    expect(tools[7]!.riskLevel).toBe('L2');
   });
 
   it('delegates execution and marks read outputs as untrusted data', async () => {
     const ctx = { user: USER, invocationId: 'inv-gh', signal: new AbortController().signal };
 
     await expect(new GithubListReposTool(client as never).execute({}, ctx)).resolves.toMatchObject({
+      count: 1,
+      note: expect.stringMatching(/no confiable/),
+    });
+    await expect(new GithubPinnedReposTool(client as never).execute({}, ctx)).resolves.toMatchObject({
       count: 1,
       note: expect.stringMatching(/no confiable/),
     });

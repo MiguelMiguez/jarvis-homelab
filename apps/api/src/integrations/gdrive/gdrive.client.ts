@@ -36,6 +36,25 @@ function sanitize(value: string): string {
   return value.replace(CONTROL_CHARS, ' ');
 }
 
+function normalizeForMatch(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tokenMatchesFuzzy(haystack: string, token: string): boolean {
+  if (!token) return false;
+  if (haystack.includes(token)) return true;
+  if (token.length >= 4 && token.endsWith('s')) {
+    return haystack.includes(token.slice(0, -1));
+  }
+  return false;
+}
+
 export function escapeDriveQuery(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
@@ -127,7 +146,7 @@ export class GdriveClient {
   }
 
   async searchFiles(
-    options: { query?: string; mimeType?: string; parentFolderId?: string; limit?: number },
+    options: { query?: string; mimeType?: string; parentFolderId?: string; onlyFolders?: boolean; limit?: number },
     signal: AbortSignal,
   ): Promise<GdriveFileSummary[]> {
     const pageSize = Math.max(1, Math.min(50, options.limit ?? 15));
@@ -136,7 +155,9 @@ export class GdriveClient {
       const safeParent = assertFileId(options.parentFolderId);
       baseClauses.push(`'${safeParent}' in parents`);
     }
-    if (options.mimeType?.trim()) {
+    if (options.onlyFolders) {
+      baseClauses.push(`mimeType = '${GDRIVE_FOLDER_MIME}'`);
+    } else if (options.mimeType?.trim()) {
       const mime = options.mimeType.trim();
       if (!MIME_TYPE_RE.test(mime)) {
         throw new ToolError('invalid_arguments', 'mimeType inválido para la búsqueda en Google Drive.');
@@ -151,10 +172,10 @@ export class GdriveClient {
       .filter((t) => t.length > 0)
       .slice(0, 5);
 
-    const runQuery = async (clauses: string[]) => {
+    const runQuery = async (clauses: string[], take = pageSize) => {
       const params = new URLSearchParams({
         q: clauses.join(' and '),
-        pageSize: String(pageSize),
+        pageSize: String(take),
         orderBy: 'modifiedTime desc',
         supportsAllDrives: 'true',
         includeItemsFromAllDrives: 'true',
@@ -181,22 +202,58 @@ export class GdriveClient {
       return runQuery(baseClauses);
     }
 
+    let results: GdriveFileSummary[];
     if (tokens.length === 1) {
       const escaped = escapeDriveQuery(tokens[0]!);
-      return runQuery([...baseClauses, `(name contains '${escaped}' or fullText contains '${escaped}')`]);
+      results = await runQuery([...baseClauses, `(name contains '${escaped}' or fullText contains '${escaped}')`]);
+    } else {
+      const escapedFull = escapeDriveQuery(rawQuery);
+      const andNames = tokens.map((t) => `name contains '${escapeDriveQuery(t)}'`).join(' and ');
+      results = await runQuery([...baseClauses, `((${andNames}) or fullText contains '${escapedFull}')`]);
+      if (results.length === 0 && !options.parentFolderId?.trim() && !options.mimeType?.trim()) {
+        const fallbackTokens = tokens.filter((t) => t.length >= 3);
+        if (fallbackTokens.length > 0) {
+          const orNames = fallbackTokens.map((t) => `name contains '${escapeDriveQuery(t)}'`).join(' or ');
+          results = await runQuery([...baseClauses, `(${orNames})`]);
+        }
+      }
     }
 
-    const escapedFull = escapeDriveQuery(rawQuery);
-    const andNames = tokens.map((t) => `name contains '${escapeDriveQuery(t)}'`).join(' and ');
-    const primary = await runQuery([...baseClauses, `((${andNames}) or fullText contains '${escapedFull}')`]);
-    if (primary.length > 0 || options.parentFolderId?.trim() || options.mimeType?.trim()) {
-      return primary;
-    }
+    if (results.length > 0) return results;
 
-    const fallbackTokens = tokens.filter((t) => t.length >= 3);
-    if (fallbackTokens.length === 0) return primary;
-    const orNames = fallbackTokens.map((t) => `name contains '${escapeDriveQuery(t)}'`).join(' or ');
-    return runQuery([...baseClauses, `(${orNames})`]);
+    // Fuzzy accent/plural-insensitive fallback over the 50 most recent matching items.
+    const normalizedTokens = normalizeForMatch(rawQuery).split(' ').filter((t) => t.length >= 3);
+    if (normalizedTokens.length === 0) return results;
+    const recent = await runQuery(baseClauses, 50);
+    return recent
+      .map((file) => {
+        const hay = normalizeForMatch(file.name);
+        const hits = normalizedTokens.reduce((acc, tok) => acc + (tokenMatchesFuzzy(hay, tok) ? 1 : 0), 0);
+        return { file, hits };
+      })
+      .filter((entry) => entry.hits > 0)
+      .sort((a, b) => b.hits - a.hits)
+      .slice(0, pageSize)
+      .map((entry) => entry.file);
+  }
+
+  async searchFilesWithSuggestions(
+    options: { query?: string; mimeType?: string; parentFolderId?: string; onlyFolders?: boolean; limit?: number },
+    signal: AbortSignal,
+  ): Promise<{ files: GdriveFileSummary[]; availableRecent: GdriveFileSummary[] }> {
+    const files = await this.searchFiles(options, signal);
+    if (files.length > 0 || !options.query?.trim()) {
+      return { files, availableRecent: [] };
+    }
+    const availableRecent = await this.searchFiles(
+      {
+        onlyFolders: options.onlyFolders,
+        parentFolderId: options.parentFolderId,
+        limit: 10,
+      },
+      signal,
+    );
+    return { files: [], availableRecent };
   }
 
   async listFolder(folderId: string, limit = 50, signal: AbortSignal): Promise<GdriveFileSummary[]> {

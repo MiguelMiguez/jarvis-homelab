@@ -44,6 +44,10 @@ export class VisionAnalyzeSnapshotTool implements ToolDefinition<VisionAnalyzeAr
     private readonly gaming: GamingModeStateService,
   ) {}
 
+  isAvailable(): boolean {
+    return this.vision.configured;
+  }
+
   async execute(args: VisionAnalyzeArgs, ctx: ToolContext): Promise<unknown> {
     if (await this.gaming.isActive()) {
       throw new ToolError('execution_failed', 'La visión local está en pausa mientras Gaming Mode está activo.');

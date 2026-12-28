@@ -47,6 +47,10 @@ export class WebSearchTool implements ToolDefinition<WebSearchArgs> {
 
   constructor(private readonly searxng: SearxngClient) {}
 
+  isAvailable(): boolean {
+    return this.searxng.configured;
+  }
+
   async execute(args: WebSearchArgs, context: ToolContext) {
     const results = await this.searxng.search(args.query, {
       limit: args.limit,

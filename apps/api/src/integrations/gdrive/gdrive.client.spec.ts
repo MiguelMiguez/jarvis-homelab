@@ -161,4 +161,45 @@ describe('GdriveClient', () => {
     expect(results).toHaveLength(1);
     expect(results[0]!.name).toBe('Asado_2025');
   });
+
+  it('supports onlyFolders, accent/plural fuzzy fallback, and recent suggestions on empty search', async () => {
+    let call = 0;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('oauth2.googleapis.com')) return jsonResponse({ access_token: ACCESS_TOKEN, expires_in: 3600 });
+      call++;
+      // Call 1: onlyFolders direct query -> verify folder mimeType
+      if (call === 1) {
+        expect(decodeURIComponent(url.replace(/\+/g, ' '))).toContain("mimeType = 'application/vnd.google-apps.folder'");
+        return jsonResponse({
+          files: [{ id: FILE_ID, name: 'DOMCELAR', mimeType: 'application/vnd.google-apps.folder' }],
+        });
+      }
+      // Calls 2, 3, 4: fuzzy fallback for 'gasto mensual' -> exact 0, OR 0, recent returns 'Nuevos Gastos Mensuales'
+      if (call === 2 || call === 3) return jsonResponse({ files: [] });
+      if (call === 4) {
+        return jsonResponse({
+          files: [{ id: FILE_ID, name: 'Nuevos Gastos Mensuales', mimeType: 'application/vnd.google-apps.spreadsheet' }],
+        });
+      }
+      // Calls 5, 6, 7: suggestions for unmatched query
+      if (call === 5 || call === 6) return jsonResponse({ files: [] });
+      return jsonResponse({
+        files: [{ id: FILE_ID, name: 'Asados Anuales', mimeType: 'application/vnd.google-apps.spreadsheet' }],
+      });
+    });
+
+    const client = new GdriveClient(configured as never, fetchMock as never);
+    const signal = new AbortController().signal;
+
+    const folders = await client.searchFiles({ onlyFolders: true }, signal);
+    expect(folders).toHaveLength(1);
+    expect(folders[0]!.isFolder).toBe(true);
+
+    const fuzzy = await client.searchFiles({ query: 'gasto mensual' }, signal);
+    expect(fuzzy.map((f) => f.name)).toEqual(['Nuevos Gastos Mensuales']);
+
+    const suggested = await client.searchFilesWithSuggestions({ query: 'inexistente xyz' }, signal);
+    expect(suggested.files).toEqual([]);
+    expect(suggested.availableRecent.map((f) => f.name)).toEqual(['Asados Anuales']);
+  });
 });

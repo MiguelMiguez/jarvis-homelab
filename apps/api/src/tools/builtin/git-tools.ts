@@ -32,6 +32,10 @@ export class GitListReposTool implements ToolDefinition<NoArguments> {
 
   constructor(private readonly git: GitReposClient) {}
 
+  isAvailable(): boolean {
+    return this.git.configured;
+  }
+
   async execute() {
     const repos = await this.git.listRepos();
     return { count: repos.length, repos };
@@ -62,6 +66,10 @@ export class GitRepoOverviewTool implements ToolDefinition<GitRepoArgs> {
   readonly argsType = GitRepoArgs;
 
   constructor(private readonly git: GitReposClient) {}
+
+  isAvailable(): boolean {
+    return this.git.configured;
+  }
 
   execute(args: GitRepoArgs) {
     return this.git.repoOverview(args.repo);
@@ -114,6 +122,10 @@ export class GitReadFileTool implements ToolDefinition<GitReadFileArgs> {
 
   constructor(private readonly git: GitReposClient) {}
 
+  isAvailable(): boolean {
+    return this.git.configured;
+  }
+
   execute(args: GitReadFileArgs) {
     return this.git.readFile(args.repo, args.path, args.startLine, args.endLine);
   }
@@ -153,6 +165,10 @@ export class GitRecentCommitsTool implements ToolDefinition<GitRecentCommitsArgs
 
   constructor(private readonly git: GitReposClient) {}
 
+  isAvailable(): boolean {
+    return this.git.configured;
+  }
+
   async execute(args: GitRecentCommitsArgs, _context: ToolContext) {
     const commits = await this.git.recentCommits(args.repo, args.limit ?? 10);
     return { repo: args.repo, count: commits.length, commits };
@@ -191,6 +207,10 @@ export class GitDiffSummaryTool implements ToolDefinition<GitDiffSummaryArgs> {
   readonly argsType = GitDiffSummaryArgs;
 
   constructor(private readonly git: GitReposClient) {}
+
+  isAvailable(): boolean {
+    return this.git.configured;
+  }
 
   execute(args: GitDiffSummaryArgs) {
     return this.git.diffSummary(args.repo, args.staged === true);

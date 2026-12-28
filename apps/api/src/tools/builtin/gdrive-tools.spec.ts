@@ -14,7 +14,11 @@ const FILE_ID = '1AbCdEfGhIjKlMnOpQrStUvWxYz';
 
 describe('Google Drive tools', () => {
   const gdrive = {
-    searchFiles: vi.fn(async () => [{ id: FILE_ID, name: 'Plan.gdoc', mimeType: 'application/vnd.google-apps.document', sizeBytes: null, modifiedTime: null, url: null }]),
+    isConfigured: true,
+    searchFilesWithSuggestions: vi.fn(async () => ({
+      files: [{ id: FILE_ID, name: 'Plan.gdoc', mimeType: 'application/vnd.google-apps.document', isFolder: false, sizeBytes: null, modifiedTime: null, url: null }],
+      availableRecent: [],
+    })),
     readFileText: vi.fn(async () => ({ id: FILE_ID, name: 'Plan.gdoc', mimeType: 'application/vnd.google-apps.document', modifiedTime: null, url: null, content: 'Texto del plan', truncated: false })),
   };
   const profile = {
@@ -68,7 +72,11 @@ describe('Google Drive tools', () => {
 
   it('passes parentFolderId to drive.search and rejects importing folders into RAG', async () => {
     const folderClient = {
-      searchFiles: vi.fn(async () => []),
+      isConfigured: true,
+      searchFilesWithSuggestions: vi.fn(async () => ({
+        files: [],
+        availableRecent: [{ id: FILE_ID, name: 'DOMCELAR', mimeType: 'application/vnd.google-apps.folder', isFolder: true, sizeBytes: null, modifiedTime: null, url: null }],
+      })),
       readFileText: vi.fn(async () => ({
         id: FILE_ID,
         name: 'DOMCELAR',
@@ -83,8 +91,12 @@ describe('Google Drive tools', () => {
     };
     const ctx = { user: USER, invocationId: 'inv-gd-folder', signal: new AbortController().signal };
 
-    await new GdriveSearchTool(folderClient as never).execute({ parentFolderId: FILE_ID }, ctx);
-    expect(folderClient.searchFiles).toHaveBeenCalledWith({ parentFolderId: FILE_ID }, ctx.signal);
+    const res = await new GdriveSearchTool(folderClient as never).execute({ parentFolderId: FILE_ID, onlyFolders: true }, ctx);
+    expect(folderClient.searchFilesWithSuggestions).toHaveBeenCalledWith(
+      { parentFolderId: FILE_ID, onlyFolders: true },
+      ctx.signal,
+    );
+    expect(res.availableRecent).toHaveLength(1);
 
     await expect(
       new GdriveImportToKnowledgeTool(folderClient as never, profile as never).execute({ fileId: FILE_ID }, ctx),

@@ -2,6 +2,7 @@ import type { PersonalPromptContext } from '../profile/profile.service.js';
 import {
   HISTORY_MAX_CHARS,
   HISTORY_MAX_MESSAGES,
+  HISTORY_SINGLE_MSG_MAX_CHARS,
   SYSTEM_PROMPT,
   buildContext,
   buildSystemPrompt,
@@ -40,8 +41,8 @@ describe('buildContext', () => {
     expect(context.map((m) => m.content)).toEqual([SYSTEM_PROMPT, 'ok', 'next']);
   });
 
-  it('drops the oldest messages first to fit the character budget', () => {
-    const big = 'x'.repeat(HISTORY_MAX_CHARS / 2);
+  it('caps individual history messages and drops oldest messages first to fit the budget', () => {
+    const big = 'x'.repeat(HISTORY_MAX_CHARS);
     const context = buildContext(
       [
         { role: 'user', content: `old ${big}` },
@@ -51,7 +52,10 @@ describe('buildContext', () => {
       'new',
     );
 
-    expect(context.map((m) => m.content.slice(0, 6))).toEqual([SYSTEM_PROMPT.slice(0, 6), 'xxxxxx', 'recent', 'new']);
+    expect(context[1]?.content).toHaveLength(HISTORY_SINGLE_MSG_MAX_CHARS);
+    expect(context[1]?.content.endsWith('…')).toBe(true);
+    expect(context.at(-2)?.content).toBe('recent');
+    expect(context.at(-1)?.content).toBe('new');
   });
 
   it('caps the number of history messages', () => {
@@ -152,6 +156,7 @@ describe('buildSystemPrompt', () => {
       { id: 'workspace', name: 'Notion y Google Drive', systemInstructions: 'Operá solo Notion.' },
     );
     expect(prompt).toContain('Herramientas disponibles en este turno: notion.search, notion.update_page.');
+    expect(prompt).toContain('NUNCA repitas ni copies esta advertencia');
     expect(prompt).not.toContain('Gaming Mode');
   });
 });

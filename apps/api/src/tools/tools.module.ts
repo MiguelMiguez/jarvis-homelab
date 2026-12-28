@@ -47,6 +47,7 @@ import {
   GithubListReposTool,
   GithubListWorkflowRunsTool,
   GithubMergePullRequestTool,
+  GithubPinnedReposTool,
 } from './builtin/github-tools.js';
 import {
   HOMELAB_TOOLS,
@@ -226,6 +227,7 @@ import { ToolsService } from './tools.service.js';
         GitRecentCommitsTool,
         GitDiffSummaryTool,
         GithubListReposTool,
+        GithubPinnedReposTool,
         GithubListIssuesTool,
         GithubGetPullRequestTool,
         GithubListWorkflowRunsTool,

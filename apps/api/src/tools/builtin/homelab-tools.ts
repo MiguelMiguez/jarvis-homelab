@@ -95,6 +95,10 @@ export class HomelabAdguardStatsTool implements ToolDefinition<NoArguments> {
 
   constructor(private readonly adguard: AdguardClient) {}
 
+  isAvailable(): boolean {
+    return this.adguard.configured;
+  }
+
   async execute(_args: NoArguments, ctx: ToolContext): Promise<unknown> {
     try {
       return await this.adguard.getStats(ctx.signal);

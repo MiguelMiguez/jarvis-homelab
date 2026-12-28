@@ -249,6 +249,34 @@ function assertNotionId(id: string, label: string): string {
   return extracted;
 }
 
+function normalizeNotionTitle(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function levenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0]!;
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const temp = prev[j]!;
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      prev[j] = Math.min(prev[j]! + 1, prev[j - 1]! + 1, diag + cost);
+      diag = temp;
+    }
+  }
+  return prev[b.length]!;
+}
+
 async function readJsonCapped<T>(res: Response): Promise<T> {
   const tooLarge = () => new ToolError('execution_failed', 'Respuesta demasiado grande de Notion.');
   const declared = Number(res.headers.get('content-length') ?? Number.NaN);
@@ -320,8 +348,66 @@ export class NotionClient {
       });
   }
 
+  async searchWithSuggestions(
+    query: string,
+    filterType: 'page' | 'database' | 'all',
+    limit: number,
+    signal: AbortSignal,
+  ): Promise<{ items: NotionSearchHit[]; availableItems: NotionSearchHit[] }> {
+    const items = await this.search(query, filterType, limit, signal);
+    if (items.length > 0 || !query.trim()) {
+      return { items, availableItems: [] };
+    }
+    const availableItems = await this.search('', filterType, 15, signal);
+    return { items: [], availableItems };
+  }
+
+  async resolvePageId(rawIdOrTitle: string, signal: AbortSignal): Promise<string> {
+    const direct = extractNotionId(rawIdOrTitle);
+    if (direct) return direct;
+
+    const target = normalizeNotionTitle(rawIdOrTitle);
+    if (!target) {
+      throw new ToolError(
+        'invalid_arguments',
+        'Indicá un ID, URL o título de página de Notion válido.',
+      );
+    }
+
+    let candidates = await this.search(rawIdOrTitle, 'page', 5, signal);
+    if (candidates.length === 0) {
+      candidates = await this.search('', 'page', 15, signal);
+    }
+
+    const exact = candidates.filter((c) => normalizeNotionTitle(c.title) === target);
+    if (exact.length === 1) return exact[0]!.id;
+
+    const substring = candidates.filter((c) => {
+      const nt = normalizeNotionTitle(c.title);
+      return nt.length > 0 && (nt.includes(target) || target.includes(nt));
+    });
+    if (substring.length === 1) return substring[0]!.id;
+
+    const closeTypo = candidates.filter((c) => {
+      const nt = normalizeNotionTitle(c.title);
+      return nt.length >= 4 && target.length >= 4 && levenshtein(nt, target) <= 2;
+    });
+    if (closeTypo.length === 1) return closeTypo[0]!.id;
+
+    const list = candidates
+      .slice(0, 8)
+      .map((c) => `"${c.title}" (${c.id})`)
+      .join(', ');
+    throw new ToolError(
+      'invalid_arguments',
+      list
+        ? `No se encontró una página única para "${rawIdOrTitle}". Páginas accesibles: ${list}.`
+        : `No se encontró ninguna página accesible de Notion para "${rawIdOrTitle}".`,
+    );
+  }
+
   async readPage(pageId: string, maxBlocks: number, signal: AbortSignal): Promise<NotionPageContent> {
-    const safeId = assertNotionId(pageId, 'pageId');
+    const safeId = await this.resolvePageId(pageId, signal);
     const blockLimit = Math.max(1, Math.min(100, maxBlocks));
     const [page, blocksRes] = await Promise.all([
       this.request<RawNotionObject>(`/pages/${safeId}`, { method: 'GET' }, signal),
@@ -423,7 +509,7 @@ export class NotionClient {
           'Indicá parentPageId o databaseId, o configurá NOTION_DEFAULT_PARENT_PAGE_ID.',
         );
       }
-      parent = { page_id: assertNotionId(targetParent, 'parentPageId') };
+      parent = { page_id: await this.resolvePageId(targetParent, signal) };
       properties = { title: { title: [{ type: 'text', text: { content: title } }] } };
     }
 
@@ -445,7 +531,7 @@ export class NotionClient {
   }
 
   async updatePageTitle(pageId: string, title: string, signal: AbortSignal): Promise<NotionCreatedPage> {
-    const safeId = assertNotionId(pageId, 'pageId');
+    const safeId = await this.resolvePageId(pageId, signal);
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       throw new ToolError('invalid_arguments', 'El nuevo título de la página no puede estar vacío.');
@@ -473,7 +559,7 @@ export class NotionClient {
   }
 
   async appendBlocks(pageId: string, content: string, signal: AbortSignal): Promise<{ pageId: string; appendedBlocks: number }> {
-    const safeId = assertNotionId(pageId, 'pageId');
+    const safeId = await this.resolvePageId(pageId, signal);
     const children = markdownToNotionBlocks(content);
     if (children.length === 0) {
       throw new ToolError('invalid_arguments', 'El contenido a agregar no puede estar vacío.');
