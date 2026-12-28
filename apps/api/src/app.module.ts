@@ -14,6 +14,7 @@ import { SettingsModule } from './settings/settings.module.js';
 import { SystemModule } from './system/system.module.js';
 import { ToolsModule } from './tools/tools.module.js';
 import { ApprovalModule } from './approvals/approvals.module.js';
+import { VisionModule } from './vision/vision.module.js';
 import { VoiceModule } from './voice/voice.module.js';
 
 @Module({
@@ -31,6 +32,7 @@ import { VoiceModule } from './voice/voice.module.js';
     ToolsModule,
     ApprovalModule,
     SystemModule,
+    VisionModule,
     VoiceModule,
     AutomationModule,
     MediaModule,

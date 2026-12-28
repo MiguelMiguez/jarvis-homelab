@@ -3,6 +3,7 @@ import type { AuthenticatedUser } from '../../auth/auth.constants.js';
 import { assertValidTool } from '../tool-registry.js';
 import {
   AutomationCreateTool,
+  AutomationDeleteTool,
   AutomationListTool,
   AutomationRunNowTool,
   AutomationToggleTool,
@@ -22,6 +23,7 @@ describe('AUTOMATION_TOOLS (Stage 6)', () => {
       create: vi.fn(async () => ({ id: 'a-1' })),
       update: vi.fn(async () => ({ id: 'a-1', enabled: false })),
       runById: vi.fn(async () => ({ id: 'r-1', status: 'succeeded' })),
+      remove: vi.fn(async () => undefined),
     };
 
     const tools = [
@@ -29,6 +31,7 @@ describe('AUTOMATION_TOOLS (Stage 6)', () => {
       new AutomationCreateTool(service as never),
       new AutomationToggleTool(service as never),
       new AutomationRunNowTool(service as never),
+      new AutomationDeleteTool(service as never),
     ];
 
     for (const tool of tools) {
@@ -46,5 +49,7 @@ describe('AUTOMATION_TOOLS (Stage 6)', () => {
       expect.objectContaining({ name: 'Test', scheduleHour: 9, actionConfig: { message: 'Hola' } }),
       'assistant',
     );
+    await tools[4]!.execute({ id: 'a-1' } as never, ctx);
+    expect(service.remove).toHaveBeenCalledWith(USER, 'a-1', 'assistant');
   });
 });

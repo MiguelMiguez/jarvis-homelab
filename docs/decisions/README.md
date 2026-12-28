@@ -49,6 +49,7 @@ Un ADR aceptado no se edita en su sustancia: si cambia la decisión se crea uno 
 | [0025](./0025-chat-background-generation.md) | Generación del chat en segundo plano, persistida y reanudable | Propuesta |
 | [0026](./0026-semantic-memory-and-rag-pgvector.md) | Memoria semántica enriquecida y RAG liviano con `pgvector` | Propuesta |
 | [0027](./0027-handsfree-voice-satellite-and-local-usb-vision.md) | Satélite de voz manos libres (`openWakeWord` + PipeWire AEC) y visión USB local bajo demanda | Propuesta |
+| [0028](./0028-desktop-pwa-local-screen-vision-and-knowledge-graph.md) | PWA de escritorio, visión local de pantalla, navegación transversal y mapa mental | Propuesta |
 
 ## Decisiones pendientes
 

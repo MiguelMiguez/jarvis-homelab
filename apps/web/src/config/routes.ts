@@ -6,6 +6,7 @@ export const ROUTES = {
   ai: '/ai',
   tools: '/tools',
   productivity: '/productivity',
+  graph: '/graph',
   automations: '/automations',
   profile: '/profile',
   approvals: '/approvals',

@@ -5,6 +5,8 @@ import type { AuthenticatedUser } from '../../auth/auth.constants.js';
 import { assertValidTool } from '../tool-registry.js';
 import {
   CurrentTimeTool,
+  KnowledgeDeleteNoteTool,
+  KnowledgeNavigateTool,
   KnowledgeSaveNoteTool,
   KnowledgeSearchTool,
   MemoryForgetTool,
@@ -14,6 +16,7 @@ import {
   MemoryUpdateTool,
   ReminderCompleteTool,
   ReminderCreateTool,
+  ReminderDeleteTool,
   ReminderListArgs,
   ReminderListTool,
 } from './personal-tools.js';
@@ -41,10 +44,14 @@ describe('Personal built-in tools', () => {
     updateMemory: vi.fn(async (_u, id, dto) => ({ id, ...dto })),
     deleteMemory: vi.fn(async () => undefined),
     searchKnowledge: vi.fn(async () => []),
+    listKnowledgeDocuments: vi.fn(async () => [{ sourceType: 'note', sourceKey: 'note:1', title: 'Nota vieja' }]),
     upsertKnowledgeDocument: vi.fn(async (_u, dto) => ({ sourceType: 'note', sourceKey: 'n', title: dto.title, chunkCount: 1 })),
+    deleteKnowledgeDocument: vi.fn(async () => undefined),
+    navigateAllEntities: vi.fn(async () => ({ query: 'nota', total: 0, items: [] })),
     listReminders: vi.fn(async () => []),
     createReminder: vi.fn(async (_u, dto) => ({ id: 'r1', ...dto, status: 'pending' })),
     updateReminder: vi.fn(async (_u, id, dto) => ({ id, status: dto.status })),
+    deleteReminder: vi.fn(async () => undefined),
   };
 
   const tools = [
@@ -53,11 +60,14 @@ describe('Personal built-in tools', () => {
     new MemoryRememberTool(profileMock as never),
     new MemoryUpdateTool(profileMock as never),
     new MemoryForgetTool(profileMock as never),
+    new KnowledgeNavigateTool(profileMock as never),
     new KnowledgeSearchTool(profileMock as never),
     new KnowledgeSaveNoteTool(profileMock as never),
+    new KnowledgeDeleteNoteTool(profileMock as never),
     new ReminderListTool(profileMock as never),
     new ReminderCreateTool(profileMock as never),
     new ReminderCompleteTool(profileMock as never),
+    new ReminderDeleteTool(profileMock as never),
   ];
 
   it('every personal tool passes assertValidTool security invariants', () => {

@@ -1,5 +1,5 @@
 import { FileText, Lock, MessageSquarePlus, ShieldAlert, Volume2, VolumeX } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent } from 'react';
 import { useParams } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ConversationList, type ConversationListItem } from '../../components/ConversationList';
@@ -8,9 +8,12 @@ import { SplitView } from '../../components/SplitView';
 import { useChatController } from '../../hooks/chat/useChatController';
 import { useMessageSpeech } from '../../hooks/chat/useMessageSpeech';
 import { useVoiceDictation } from '../../hooks/chat/useVoiceDictation';
+import { useNotification } from '../../hooks/useNotification';
 import { useVoiceIO } from '../../hooks/useVoiceIO';
 import { CONVERSATION_TITLE_MAX_LENGTH } from '../../interfaces';
+import { analyzeScreenImage } from '../../services/vision.service';
 import { formatRelative } from '../../utils/format';
+import { captureScreenFrame, fileToImageAttachment, type ImageAttachment } from '../../utils/screenCapture';
 import { chatHeaderBadges } from './parts/chatHeader';
 import { ChatComposer } from './parts/ChatComposer';
 import { ChatThread } from './parts/ChatThread';
@@ -28,7 +31,11 @@ export const ChatPage = () => {
     voiceMode ? (transcript) => void chat.submitText(transcript) : undefined,
   );
   const speech = useMessageSpeech(voice, id);
+  const { notify } = useNotification();
   const [confirmSensitive, setConfirmSensitive] = useState(false);
+  const [attachment, setAttachment] = useState<ImageAttachment | null>(null);
+  const [analyzingImage, setAnalyzingImage] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { conversations, thread, models, current } = chat;
   const wasStreamingRef = useRef(false);
   const lastSpokenIdRef = useRef<string | null>(null);
@@ -56,6 +63,75 @@ export const ChatPage = () => {
   // Busy only for this conversation's own reply: the others (and "new") stay usable.
   const busy = thread.isStreaming || chat.creating;
   const pending = thread.pending;
+
+  const handleCaptureScreen = async () => {
+    try {
+      const captured = await captureScreenFrame();
+      setAttachment(captured);
+      if (!id && chat.newSensitivity !== 'sensitive') chat.setNewSensitivity('sensitive');
+    } catch (err) {
+      if (err instanceof Error && err.name === 'NotAllowedError') return;
+      notify('error', err instanceof Error ? err.message : 'No se pudo capturar la pantalla.');
+    }
+  };
+
+  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const attached = await fileToImageAttachment(file);
+      setAttachment(attached);
+      if (!id && chat.newSensitivity !== 'sensitive') chat.setNewSensitivity('sensitive');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'No se pudo cargar la imagen.');
+    }
+  };
+
+  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (!file) continue;
+        event.preventDefault();
+        void fileToImageAttachment(file)
+          .then((attached) => {
+            setAttachment(attached);
+            if (!id && chat.newSensitivity !== 'sensitive') chat.setNewSensitivity('sensitive');
+          })
+          .catch((err: unknown) => {
+            notify('error', err instanceof Error ? err.message : 'No se pudo pegar la imagen.');
+          });
+        return;
+      }
+    }
+  };
+
+  const handleSubmitWithOptionalImage = async () => {
+    if (!attachment) {
+      await chat.submit();
+      return;
+    }
+    const userQuestion = chat.draft.trim() || 'Describí en detalle lo que se ve en esta captura y ayudame si detectás algún problema.';
+    setAnalyzingImage(true);
+    try {
+      const vision = await analyzeScreenImage({
+        imageBase64: attachment.base64,
+        mimeType: attachment.mimeType,
+        prompt: userQuestion,
+      });
+      setAttachment(null);
+      chat.setDraft('');
+      const composed = `${userQuestion}\n\n[Análisis visual local (${vision.model}) de "${attachment.label}"]:\n${vision.description}`;
+      await chat.submitText(composed);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Error analizando la captura localmente.');
+    } finally {
+      setAnalyzingImage(false);
+    }
+  };
 
   const headerActions: PageHeaderAction[] = [];
   if (voice.ttsSupported) {
@@ -141,29 +217,47 @@ export const ChatPage = () => {
           />
         }
         footer={
-          <ChatComposer
-            draft={chat.draft}
-            onDraftChange={chat.setDraft}
-            onSubmit={() => void chat.submit()}
-            onCancel={thread.cancel}
-            busy={busy}
-            cancelling={thread.cancelling}
-            disabled={Boolean(thread.error) || thread.loading}
-            provider={models.provider}
-            onProviderChange={models.setProvider}
-            providerOptions={models.providerOptions}
-            model={models.model}
-            onModelChange={models.setModel}
-            modelOptions={models.modelOptions}
-            modelsLoading={models.modelsLoading}
-            agentId={chat.agents.agentId}
-            onAgentChange={chat.agents.setAgentId}
-            agentOptions={chat.agents.agentOptions}
-            newSensitivity={id ? undefined : chat.newSensitivity}
-            onNewSensitivityChange={id ? undefined : chat.setNewSensitivity}
-            voice={voice}
-            onVoiceToggle={dictation.toggle}
-          />
+          <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              hidden
+              onChange={(event) => void handleFileChange(event)}
+            />
+            <ChatComposer
+              draft={chat.draft}
+              onDraftChange={chat.setDraft}
+              onSubmit={() => void handleSubmitWithOptionalImage()}
+              onCancel={thread.cancel}
+              busy={busy}
+              cancelling={thread.cancelling}
+              disabled={Boolean(thread.error) || thread.loading}
+              provider={models.provider}
+              onProviderChange={models.setProvider}
+              providerOptions={models.providerOptions}
+              model={models.model}
+              onModelChange={models.setModel}
+              modelOptions={models.modelOptions}
+              modelsLoading={models.modelsLoading}
+              agentId={chat.agents.agentId}
+              onAgentChange={chat.agents.setAgentId}
+              agentOptions={chat.agents.agentOptions}
+              newSensitivity={id ? undefined : chat.newSensitivity}
+              onNewSensitivityChange={id ? undefined : chat.setNewSensitivity}
+              voice={voice}
+              onVoiceToggle={dictation.toggle}
+              attachment={
+                attachment
+                  ? { previewUrl: attachment.previewUrl, label: attachment.label, onRemove: () => setAttachment(null) }
+                  : undefined
+              }
+              onCaptureScreen={() => void handleCaptureScreen()}
+              onPickImage={() => fileInputRef.current?.click()}
+              onPaste={handlePaste}
+              analyzingImage={analyzingImage}
+            />
+          </>
         }
       />
 

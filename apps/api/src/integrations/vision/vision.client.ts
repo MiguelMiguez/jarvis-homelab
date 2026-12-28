@@ -86,10 +86,32 @@ export class VisionClient {
     }
 
     const snapshot = await this.captureSnapshot(signal);
+    return this.analyzeImageBase64(snapshot.base64, snapshot.mimeType, prompt, signal, snapshot.bytes);
+  }
+
+  async analyzeImageBase64(
+    base64: string,
+    mimeType: string,
+    prompt?: string,
+    signal?: AbortSignal,
+    knownBytes?: number,
+  ): Promise<VisionAnalysis> {
+    const allowedMime = ['image/jpeg', 'image/png', 'image/webp'];
+    const cleanMime = mimeType.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!allowedMime.includes(cleanMime)) {
+      throw new ToolError('invalid_arguments', 'Formato de imagen no soportado (usá JPEG, PNG o WebP).');
+    }
+    const decodedBytes = knownBytes ?? Buffer.from(base64, 'base64').byteLength;
+    if (decodedBytes === 0 || decodedBytes > VISION_MAX_IMAGE_BYTES) {
+      throw new ToolError('invalid_arguments', 'La imagen está vacía o supera el tamaño máximo (5 MB).');
+    }
+
+    const model = this.config.vision?.model ?? 'qwen2.5vl:7b';
+    const timeoutMs = this.config.vision?.timeoutMs ?? 90_000;
     const ollamaUrl = new URL('/api/chat', this.config.ai.ollama.baseUrl);
     const combined = signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(cfg.timeoutMs)])
-      : AbortSignal.timeout(cfg.timeoutMs);
+      ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+      : AbortSignal.timeout(timeoutMs);
 
     let res: Response;
     try {
@@ -98,15 +120,15 @@ export class VisionClient {
         headers: { 'content-type': 'application/json' },
         signal: combined,
         body: JSON.stringify({
-          model: cfg.model,
+          model,
           stream: false,
           keep_alive: 0,
-          options: { num_predict: 220 },
+          options: { num_predict: 450 },
           messages: [
             {
               role: 'user',
               content: prompt?.trim() || DEFAULT_VISION_PROMPT,
-              images: [snapshot.base64],
+              images: [base64],
             },
           ],
         }),
@@ -129,10 +151,10 @@ export class VisionClient {
     }
 
     return {
-      model: cfg.model,
+      model,
       description,
       capturedAt: new Date().toISOString(),
-      imageBytes: snapshot.bytes,
+      imageBytes: decodedBytes,
     };
   }
 }

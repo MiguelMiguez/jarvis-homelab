@@ -8,6 +8,7 @@ import {
   CreateReminderDto,
   DeleteKnowledgeQueryDto,
   KnowledgeDocumentSummaryDto,
+  KnowledgeGraphDto,
   KnowledgeHitDto,
   ListKnowledgeQueryDto,
   ListMemoriesQueryDto,
@@ -15,6 +16,7 @@ import {
   MemoryDto,
   MemoryIdParamDto,
   MemorySearchHitDto,
+  NavigateEntitiesResponseDto,
   ReminderDto,
   ReminderIdParamDto,
   SearchKnowledgeQueryDto,
@@ -155,5 +157,31 @@ export class ProfileController {
     @Body() body: UpdateReminderDto,
   ): Promise<ReminderDto> {
     return this.profile.updateReminder(auth.user, params.id, body);
+  }
+
+  @Delete('reminders/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete a reminder' })
+  @ApiNoContentResponse()
+  @ApiNotFoundResponse()
+  deleteReminder(@CurrentAuth() auth: AuthContext, @Param() params: ReminderIdParamDto): Promise<void> {
+    return this.profile.deleteReminder(auth.user, params.id, 'user');
+  }
+
+  @Get('navigate')
+  @ApiOperation({ summary: 'Search across all personal entities (notes, memories, knowledge, projects, tasks, reminders, automations, chats)' })
+  @ApiOkResponse({ type: NavigateEntitiesResponseDto })
+  navigate(
+    @CurrentAuth() auth: AuthContext,
+    @Query('q') q?: string,
+  ): Promise<NavigateEntitiesResponseDto> {
+    return this.profile.navigateAllEntities(auth.user, { query: q });
+  }
+
+  @Get('graph')
+  @ApiOperation({ summary: 'Build the authenticated user knowledge graph / mind map (ADR-0028)' })
+  @ApiOkResponse({ type: KnowledgeGraphDto })
+  graph(@CurrentAuth() auth: AuthContext): Promise<KnowledgeGraphDto> {
+    return this.profile.getKnowledgeGraph(auth.user);
   }
 }

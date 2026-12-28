@@ -385,13 +385,202 @@ export class ProductivityCreateNoteTool implements ToolDefinition<CreateNoteArgs
   }
 }
 
+export class UpdateProjectArgs {
+  @IsUUID()
+  id!: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  description?: string;
+
+  @IsOptional()
+  @IsIn(PROJECT_STATUSES)
+  status?: ProjectStatusValue;
+}
+
+@Injectable()
+export class ProductivityUpdateProjectTool implements ToolDefinition<UpdateProjectArgs> {
+  readonly id = 'productivity.update_project';
+  readonly description = 'Actualiza un proyecto personal por su ID (usá productivity.list_projects o knowledge.navigate antes).';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ROLES;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      name: { type: 'string', minLength: 1, maxLength: 120 },
+      description: { type: 'string', maxLength: 2000 },
+      status: { type: 'string', enum: [...PROJECT_STATUSES] },
+    },
+    required: ['id'],
+    additionalProperties: false,
+  };
+  readonly argsType = UpdateProjectArgs;
+
+  constructor(private readonly productivity: ProductivityService) {}
+
+  execute(args: UpdateProjectArgs, ctx: ToolContext): Promise<unknown> {
+    const { id, ...dto } = args;
+    return this.productivity.updateProject(ctx.user, id, dto, 'assistant');
+  }
+}
+
+export class EntityIdArgs {
+  @IsUUID()
+  id!: string;
+}
+
+@Injectable()
+export class ProductivityDeleteProjectTool implements ToolDefinition<EntityIdArgs> {
+  readonly id = 'productivity.delete_project';
+  readonly description = 'Elimina un proyecto personal por su ID (usá productivity.list_projects o knowledge.navigate antes).';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ROLES;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: { id: { type: 'string', format: 'uuid' } },
+    required: ['id'],
+    additionalProperties: false,
+  };
+  readonly argsType = EntityIdArgs;
+
+  constructor(private readonly productivity: ProductivityService) {}
+
+  async execute(args: EntityIdArgs, ctx: ToolContext): Promise<unknown> {
+    await this.productivity.deleteProject(ctx.user, args.id, 'assistant');
+    return { deleted: true, id: args.id };
+  }
+}
+
+@Injectable()
+export class ProductivityDeleteTaskTool implements ToolDefinition<EntityIdArgs> {
+  readonly id = 'productivity.delete_task';
+  readonly description = 'Elimina una tarea personal por su ID (usá productivity.list_tasks o knowledge.navigate antes).';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ROLES;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: { id: { type: 'string', format: 'uuid' } },
+    required: ['id'],
+    additionalProperties: false,
+  };
+  readonly argsType = EntityIdArgs;
+
+  constructor(private readonly productivity: ProductivityService) {}
+
+  async execute(args: EntityIdArgs, ctx: ToolContext): Promise<unknown> {
+    await this.productivity.deleteTask(ctx.user, args.id, 'assistant');
+    return { deleted: true, id: args.id };
+  }
+}
+
+export class UpdateNoteArgs {
+  @IsUUID()
+  id!: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(32_000)
+  content?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  @MaxLength(32, { each: true })
+  tags?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  pinned?: boolean;
+}
+
+@Injectable()
+export class ProductivityUpdateNoteTool implements ToolDefinition<UpdateNoteArgs> {
+  readonly id = 'productivity.update_note';
+  readonly description = 'Edita una nota personal existente por su ID (usá productivity.list_notes o knowledge.navigate antes) y la reindexa en RAG.';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ROLES;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      title: { type: 'string', minLength: 1, maxLength: 200 },
+      content: { type: 'string', minLength: 1, maxLength: 32000 },
+      tags: { type: 'array', items: { type: 'string', maxLength: 32 }, maxItems: 10 },
+      pinned: { type: 'boolean' },
+    },
+    required: ['id'],
+    additionalProperties: false,
+  };
+  readonly argsType = UpdateNoteArgs;
+
+  constructor(private readonly productivity: ProductivityService) {}
+
+  execute(args: UpdateNoteArgs, ctx: ToolContext): Promise<unknown> {
+    const { id, ...dto } = args;
+    return this.productivity.updateNote(ctx.user, id, dto, 'assistant');
+  }
+}
+
+@Injectable()
+export class ProductivityDeleteNoteTool implements ToolDefinition<EntityIdArgs> {
+  readonly id = 'productivity.delete_note';
+  readonly description = 'Elimina una nota personal por su ID (usá productivity.list_notes o knowledge.navigate antes; nunca le pidas el ID al usuario) y la quita del RAG local.';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ROLES;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: { id: { type: 'string', format: 'uuid' } },
+    required: ['id'],
+    additionalProperties: false,
+  };
+  readonly argsType = EntityIdArgs;
+
+  constructor(private readonly productivity: ProductivityService) {}
+
+  async execute(args: EntityIdArgs, ctx: ToolContext): Promise<unknown> {
+    await this.productivity.deleteNote(ctx.user, args.id, 'assistant');
+    return { deleted: true, id: args.id };
+  }
+}
+
 export const PRODUCTIVITY_TOOLS = [
   ProductivityAgendaTool,
   ProductivityListProjectsTool,
   ProductivityCreateProjectTool,
+  ProductivityUpdateProjectTool,
+  ProductivityDeleteProjectTool,
   ProductivityListTasksTool,
   ProductivityCreateTaskTool,
   ProductivityUpdateTaskTool,
+  ProductivityDeleteTaskTool,
   ProductivityListNotesTool,
   ProductivityCreateNoteTool,
+  ProductivityUpdateNoteTool,
+  ProductivityDeleteNoteTool,
 ];

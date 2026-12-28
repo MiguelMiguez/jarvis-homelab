@@ -57,4 +57,10 @@ describe('JSON body limits (e2e)', () => {
     await post('/api/v1/voice/satellite/turn', json(1_000_000)).expect(503);
     await post('/api/v1/voice/satellite/turn', json(4_300_000)).expect(413);
   });
+
+  it('allows up to 6 MB on POST /api/v1/vision/analyze-image and rejects over 6 MB with 413', async () => {
+    const imgJson = (bytes: number) => JSON.stringify({ imageBase64: 'A'.repeat(bytes), mimeType: 'image/jpeg' });
+    await post('/api/v1/vision/analyze-image', imgJson(1_500_000)).expect(401);
+    await post('/api/v1/vision/analyze-image', imgJson(6_500_000)).expect(413);
+  });
 });

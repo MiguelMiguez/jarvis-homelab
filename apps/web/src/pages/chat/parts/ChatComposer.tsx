@@ -1,4 +1,7 @@
-import { Composer, type ComposerSetting } from '../../../components/Composer';
+import { ImagePlus, Monitor } from 'lucide-react';
+import type { ClipboardEvent } from 'react';
+import { Composer, type ComposerAttachment, type ComposerSetting } from '../../../components/Composer';
+import type { IconButtonAction } from '../../../components/IconButton';
 import type { SegmentedOption } from '../../../components/SegmentedControl';
 import type { ModelOption } from '../../../hooks/chat/useChatModels';
 import { MESSAGE_MAX_CHARS, type ConversationSensitivity } from '../../../interfaces';
@@ -43,6 +46,12 @@ interface ChatComposerProps {
   voice: VoiceInputState;
   /** Mic button: starts recording, or stops it and dictates the transcript into the draft. */
   onVoiceToggle: () => void;
+  /** Optional local screen capture & image attachment controls (ADR-0028). */
+  attachment?: ComposerAttachment;
+  onCaptureScreen?: () => void;
+  onPickImage?: () => void;
+  onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
+  analyzingImage?: boolean;
 }
 
 /** Short summary on the collapsed options toggle (small screens): "ollama · qwen2.5:7b". */
@@ -72,6 +81,11 @@ export const ChatComposer = ({
   onNewSensitivityChange,
   voice,
   onVoiceToggle,
+  attachment,
+  onCaptureScreen,
+  onPickImage,
+  onPaste,
+  analyzingImage = false,
 }: ChatComposerProps) => {
   const settings: ComposerSetting[] = [
     {
@@ -118,20 +132,42 @@ export const ChatComposer = ({
     });
   }
 
+  const leadingActions: IconButtonAction[] = [voiceInputAction(voice, onVoiceToggle, disabled || analyzingImage)];
+  if (onCaptureScreen) {
+    leadingActions.push({
+      id: 'capture-screen',
+      icon: Monitor,
+      label: 'Capturar pantalla (análisis 100 % local)',
+      disabled: busy || disabled || analyzingImage,
+      onClick: onCaptureScreen,
+    });
+  }
+  if (onPickImage) {
+    leadingActions.push({
+      id: 'pick-image',
+      icon: ImagePlus,
+      label: 'Adjuntar imagen (análisis 100 % local)',
+      disabled: busy || disabled || analyzingImage,
+      onClick: onPickImage,
+    });
+  }
+
   return (
     <Composer
       label="Mensaje para JARVIS"
-      placeholder="Escribí tu mensaje…"
+      placeholder="Escribí tu mensaje… (o pegá una captura con Ctrl+V)"
       value={draft}
       onChange={onDraftChange}
       onSubmit={onSubmit}
       onCancel={onCancel}
       busy={busy}
-      disabled={disabled}
+      disabled={disabled || analyzingImage}
       cancelLabel={cancelling ? 'Deteniendo la respuesta…' : 'Detener respuesta'}
-      hint={busy ? BUSY_HINT : undefined}
+      hint={analyzingImage ? 'Analizando captura localmente con Ollama…' : busy ? BUSY_HINT : undefined}
       maxLength={MESSAGE_MAX_CHARS}
-      leadingActions={[voiceInputAction(voice, onVoiceToggle, disabled)]}
+      leadingActions={leadingActions}
+      attachment={attachment}
+      onPaste={onPaste}
       settings={{ fields: settings, summary: optionsSummary(provider, model), toggleLabel: 'Opciones del mensaje' }}
     />
   );

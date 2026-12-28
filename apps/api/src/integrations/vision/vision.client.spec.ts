@@ -52,4 +52,23 @@ describe('VisionClient', () => {
     expect(client.configured).toBe(false);
     await expect(client.analyzeSnapshot()).rejects.toThrow('no está configurada');
   });
+
+  it('analyzes base64 screenshots strictly on local Ollama and validates mime types', async () => {
+    const fetchFn = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ message: { content: 'Se ve un editor de código con un error TS2322.' } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    const client = new VisionClient({ vision: null, ai: baseConfig.ai } as never, fetchFn as unknown as typeof fetch);
+
+    await expect(client.analyzeImageBase64('AAAA', 'image/svg+xml')).rejects.toThrow('no soportado');
+    const res = await client.analyzeImageBase64(Buffer.from('jpegdata').toString('base64'), 'image/jpeg', '¿Qué error ves?');
+    expect(res.description).toContain('TS2322');
+    expect(res.model).toBe('qwen2.5vl:7b');
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const firstCall = fetchFn.mock.calls[0] as unknown as [URL | RequestInfo, RequestInit?];
+    expect(firstCall[0].toString()).toBe('http://127.0.0.1:11434/api/chat');
+  });
 });

@@ -1,3 +1,4 @@
+import type { ClipboardEvent } from 'react';
 import type { IconButtonAction } from '../IconButton';
 import type { SegmentedOption } from '../SegmentedControl';
 import type { SelectOption } from '../Select';
@@ -37,6 +38,12 @@ export interface ComposerSettings {
   toggleLabel: string;
 }
 
+export interface ComposerAttachment {
+  previewUrl: string;
+  label: string;
+  onRemove: () => void;
+}
+
 export interface ComposerProps {
   value: string;
   onChange: (value: string) => void;
@@ -53,8 +60,12 @@ export interface ComposerProps {
   maxLength?: number;
   submitLabel?: string;
   cancelLabel?: string;
-  /** Left-side icon controls (voice input...), rendered as IconButtons from configuration. */
+  /** Left-side icon controls (voice input, screen capture...), rendered as IconButtons from configuration. */
   leadingActions?: readonly IconButtonAction[];
+  /** Optional single image/screenshot attachment preview. */
+  attachment?: ComposerAttachment;
+  /** Optional paste handler (e.g. Ctrl+V screenshots). */
+  onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   /** Options row under the input, described by configuration. */
   settings?: ComposerSettings;
   hint?: string;

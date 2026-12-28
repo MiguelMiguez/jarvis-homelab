@@ -21,6 +21,9 @@ import type {
   CreateReminderDto,
   DeleteKnowledgeQueryDto,
   KnowledgeDocumentSummaryDto,
+  KnowledgeGraphDto,
+  KnowledgeGraphEdgeDto,
+  KnowledgeGraphNodeDto,
   KnowledgeHitDto,
   ListKnowledgeQueryDto,
   ListMemoriesQueryDto,
@@ -28,6 +31,9 @@ import type {
   MemoryConflictDto,
   MemoryDto,
   MemorySearchHitDto,
+  NavigateEntitiesResponseDto,
+  NavigateEntityHitDto,
+  NavigateEntityType,
   ReminderDto,
   SearchKnowledgeQueryDto,
   SearchMemoriesQueryDto,
@@ -897,6 +903,549 @@ export class ProfileService {
       metadata: { status: updated.status, via: origin },
     });
     return toReminderDto(updated);
+  }
+
+  async deleteReminder(user: AuthenticatedUser, id: string, origin: ChangeOrigin = 'user'): Promise<void> {
+    const deleted = await this.prisma.reminder.deleteMany({ where: { id, userId: user.id } });
+    if (deleted.count !== 1) throw new NotFoundException('Reminder not found');
+    await this.audit.record({
+      actor: { type: 'user', userId: user.id },
+      action: 'reminder.delete',
+      outcome: 'success',
+      target: { type: 'reminder', id },
+      metadata: { via: origin },
+    });
+  }
+
+  /**
+   * Cross-entity lookup across all user-owned personal collections (ADR-0028).
+   * Lets JARVIS resolve real UUIDs for notes, memories, tasks, projects, reminders, automations,
+   * knowledge documents and conversations without ever asking the user for an internal ID.
+   */
+  async navigateAllEntities(
+    user: AuthenticatedUser,
+    options: { query?: string; types?: NavigateEntityType[]; limitPerType?: number } = {},
+  ): Promise<NavigateEntitiesResponseDto> {
+    const query = options.query?.trim() ?? '';
+    const qLower = query.toLowerCase();
+    const wantAll = !options.types || options.types.length === 0;
+    const want = (type: NavigateEntityType) => wantAll || options.types!.includes(type);
+    const take = Math.min(20, Math.max(1, Math.trunc(options.limitPerType ?? 8)));
+    const contains = query ? { contains: query, mode: 'insensitive' as const } : undefined;
+    const items: NavigateEntityHitDto[] = [];
+
+    const clip = (value: string | null | undefined, max = 180) => {
+      const cleaned = (value ?? '').replace(/\s+/g, ' ').trim();
+      return cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned;
+    };
+
+    const tasks: Promise<void>[] = [];
+
+    if (want('note')) {
+      tasks.push(
+        this.prisma.note
+          .findMany({
+            where: {
+              userId: user.id,
+              ...(contains && {
+                OR: [{ title: contains }, { content: contains }, { tags: { has: qLower } }],
+              }),
+            },
+            include: { project: { select: { name: true } } },
+            orderBy: { updatedAt: 'desc' },
+            take,
+          })
+          .then((rows) => {
+            for (const row of rows) {
+              items.push({
+                entityType: 'note',
+                id: row.id,
+                title: row.title,
+                snippet: clip(row.content),
+                project: row.project?.name ?? null,
+                status: row.pinned ? 'pinned' : null,
+                tags: row.tags,
+                updatedAt: row.updatedAt.toISOString(),
+              });
+            }
+          }),
+      );
+    }
+
+    if (want('memory')) {
+      tasks.push(
+        this.prisma.userMemory
+          .findMany({
+            where: {
+              userId: user.id,
+              status: 'active',
+              ...(contains && { OR: [{ content: contains }, { project: contains }] }),
+            },
+            orderBy: { updatedAt: 'desc' },
+            take,
+          })
+          .then((rows) => {
+            for (const row of rows) {
+              items.push({
+                entityType: 'memory',
+                id: row.id,
+                title: clip(row.content, 64),
+                snippet: clip(row.content),
+                project: row.project ?? null,
+                status: row.status,
+                tags: [row.category, row.kind],
+                updatedAt: row.updatedAt.toISOString(),
+              });
+            }
+          }),
+      );
+    }
+
+    if (want('knowledge')) {
+      tasks.push(
+        this.prisma.knowledgeChunk
+          .findMany({
+            where: {
+              userId: user.id,
+              ...(contains && { OR: [{ title: contains }, { content: contains }, { project: contains }] }),
+            },
+            orderBy: { updatedAt: 'desc' },
+            take: take * 3,
+          })
+          .then((rows) => {
+            const seen = new Set<string>();
+            for (const row of rows) {
+              const key = `${row.sourceType}:${row.sourceKey}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              items.push({
+                entityType: 'knowledge',
+                id: row.sourceKey,
+                title: row.title,
+                snippet: clip(row.content),
+                project: row.project ?? null,
+                status: row.sourceType,
+                tags: [row.sourceType],
+                updatedAt: row.updatedAt.toISOString(),
+              });
+              if (seen.size >= take) break;
+            }
+          }),
+      );
+    }
+
+    if (want('project')) {
+      tasks.push(
+        this.prisma.project
+          .findMany({
+            where: {
+              userId: user.id,
+              ...(contains && { OR: [{ name: contains }, { description: contains }] }),
+            },
+            orderBy: { updatedAt: 'desc' },
+            take,
+          })
+          .then((rows) => {
+            for (const row of rows) {
+              items.push({
+                entityType: 'project',
+                id: row.id,
+                title: row.name,
+                snippet: clip(row.description),
+                project: row.name,
+                status: row.status,
+                tags: [],
+                updatedAt: row.updatedAt.toISOString(),
+              });
+            }
+          }),
+      );
+    }
+
+    if (want('task')) {
+      tasks.push(
+        this.prisma.task
+          .findMany({
+            where: {
+              userId: user.id,
+              ...(contains && { OR: [{ title: contains }, { notes: contains }] }),
+            },
+            include: { project: { select: { name: true } } },
+            orderBy: { updatedAt: 'desc' },
+            take,
+          })
+          .then((rows) => {
+            for (const row of rows) {
+              items.push({
+                entityType: 'task',
+                id: row.id,
+                title: row.title,
+                snippet: clip(row.notes ?? `Prioridad: ${row.priority} · Estado: ${row.status}`),
+                project: row.project?.name ?? null,
+                status: row.status,
+                tags: [row.priority],
+                updatedAt: row.updatedAt.toISOString(),
+              });
+            }
+          }),
+      );
+    }
+
+    if (want('reminder')) {
+      tasks.push(
+        this.prisma.reminder
+          .findMany({
+            where: {
+              userId: user.id,
+              ...(contains && { OR: [{ title: contains }, { notes: contains }] }),
+            },
+            orderBy: [{ dueAt: 'desc' }],
+            take,
+          })
+          .then((rows) => {
+            for (const row of rows) {
+              items.push({
+                entityType: 'reminder',
+                id: row.id,
+                title: row.title,
+                snippet: clip(row.notes ?? `Vence: ${row.dueAt.toISOString()}`),
+                project: null,
+                status: row.status,
+                tags: [],
+                updatedAt: row.dueAt.toISOString(),
+              });
+            }
+          }),
+      );
+    }
+
+    if (want('automation')) {
+      tasks.push(
+        this.prisma.automation
+          .findMany({
+            where: {
+              userId: user.id,
+              ...(contains && { OR: [{ name: contains }, { description: contains }] }),
+            },
+            orderBy: { updatedAt: 'desc' },
+            take,
+          })
+          .then((rows) => {
+            for (const row of rows) {
+              items.push({
+                entityType: 'automation',
+                id: row.id,
+                title: row.name,
+                snippet: clip(row.description || `${row.actionType} (${row.scheduleHour}:${String(row.scheduleMinute).padStart(2, '0')})`),
+                project: null,
+                status: row.enabled ? 'enabled' : 'paused',
+                tags: [row.actionType],
+                updatedAt: row.updatedAt.toISOString(),
+              });
+            }
+          }),
+      );
+    }
+
+    if (want('conversation')) {
+      tasks.push(
+        this.prisma.conversation
+          .findMany({
+            where: {
+              userId: user.id,
+              archivedAt: null,
+              ...(contains && { OR: [{ title: contains }, { summary: contains }] }),
+            },
+            orderBy: { updatedAt: 'desc' },
+            take,
+          })
+          .then((rows) => {
+            for (const row of rows) {
+              items.push({
+                entityType: 'conversation',
+                id: row.id,
+                title: row.title,
+                snippet: clip(row.summary ?? `Sensibilidad: ${row.sensitivity}`),
+                project: null,
+                status: row.sensitivity,
+                tags: [],
+                updatedAt: row.updatedAt.toISOString(),
+              });
+            }
+          }),
+      );
+    }
+
+    await Promise.all(tasks);
+    items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return { query, total: items.length, items };
+  }
+
+  /**
+   * Builds a user-scoped Knowledge Graph / Mind Map (ADR-0028) linking projects, tasks, notes,
+   * active memories, RAG knowledge documents, reminders, automations, categories and shared tags.
+   */
+  async getKnowledgeGraph(user: AuthenticatedUser): Promise<KnowledgeGraphDto> {
+    const [projects, tasks, notes, memories, knowledgeRows, reminders, automations] = await Promise.all([
+      this.prisma.project.findMany({ where: { userId: user.id }, orderBy: { updatedAt: 'desc' }, take: 60 }),
+      this.prisma.task.findMany({
+        where: { userId: user.id },
+        include: { project: { select: { name: true } } },
+        orderBy: { updatedAt: 'desc' },
+        take: 120,
+      }),
+      this.prisma.note.findMany({
+        where: { userId: user.id },
+        include: { project: { select: { name: true } } },
+        orderBy: { updatedAt: 'desc' },
+        take: 100,
+      }),
+      this.prisma.userMemory.findMany({
+        where: { userId: user.id, status: 'active' },
+        orderBy: { updatedAt: 'desc' },
+        take: 120,
+      }),
+      this.prisma.knowledgeChunk.findMany({
+        where: { userId: user.id },
+        orderBy: [{ updatedAt: 'desc' }, { chunkIndex: 'asc' }],
+        take: 240,
+      }),
+      this.prisma.reminder.findMany({
+        where: { userId: user.id },
+        orderBy: { dueAt: 'desc' },
+        take: 60,
+      }),
+      this.prisma.automation.findMany({
+        where: { userId: user.id },
+        orderBy: { updatedAt: 'desc' },
+        take: 40,
+      }),
+    ]);
+
+    const nodes: KnowledgeGraphNodeDto[] = [];
+    const edges: KnowledgeGraphEdgeDto[] = [];
+    const nodeIds = new Set<string>();
+    const edgeKeys = new Set<string>();
+    const tagNodes = new Set<string>();
+    const projectByName = new Map<string, string>();
+    const noteKeys = new Set<string>(notes.map((n) => `note:${n.id}`));
+
+    const addNode = (node: KnowledgeGraphNodeDto) => {
+      if (nodeIds.has(node.id)) return;
+      nodeIds.add(node.id);
+      nodes.push(node);
+    };
+    const addEdge = (source: string, target: string, relation: string) => {
+      if (!nodeIds.has(source) || !nodeIds.has(target) || source === target) return;
+      const key = `${source}->${target}:${relation}`;
+      if (edgeKeys.has(key)) return;
+      edgeKeys.add(key);
+      edges.push({ source, target, relation });
+    };
+    const clip = (val: string | null | undefined, max = 180) => {
+      const s = (val ?? '').replace(/\s+/g, ' ').trim();
+      return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+    };
+    const addTagBridge = (ownerNodeId: string, rawTag: string, relation = 'tagged') => {
+      const tag = rawTag.trim().toLowerCase();
+      if (!tag) return;
+      const tagId = `tag:${tag}`;
+      if (!tagNodes.has(tagId)) {
+        tagNodes.add(tagId);
+        addNode({
+          id: tagId,
+          entityId: tag,
+          kind: 'tag',
+          label: `#${tag}`,
+          group: 'tag',
+          weight: 1,
+        });
+      }
+      addEdge(ownerNodeId, tagId, relation);
+    };
+
+    const rootId = 'root:user';
+    addNode({
+      id: rootId,
+      entityId: user.id,
+      kind: 'hub',
+      label: `JARVIS · ${user.displayName}`,
+      group: 'hub',
+      weight: 5,
+    });
+
+    const hubs: { id: string; label: string; group: string; show: boolean }[] = [
+      { id: 'hub:projects', label: 'Proyectos', group: 'project', show: projects.length > 0 },
+      { id: 'hub:tasks', label: 'Tareas', group: 'task', show: tasks.length > 0 },
+      { id: 'hub:notes', label: 'Notas', group: 'note', show: notes.length > 0 },
+      { id: 'hub:memories', label: 'Recuerdos', group: 'memory', show: memories.length > 0 },
+      { id: 'hub:knowledge', label: 'Conocimiento RAG', group: 'knowledge', show: knowledgeRows.length > 0 },
+      { id: 'hub:reminders', label: 'Recordatorios', group: 'reminder', show: reminders.length > 0 },
+      { id: 'hub:automations', label: 'Automatizaciones', group: 'automation', show: automations.length > 0 },
+    ];
+    for (const h of hubs) {
+      if (!h.show) continue;
+      addNode({ id: h.id, entityId: h.id, kind: 'hub', label: h.label, group: h.group, weight: 3.5 });
+      addEdge(rootId, h.id, 'domain');
+    }
+
+    for (const p of projects) {
+      const id = `project:${p.id}`;
+      projectByName.set(p.name.toLowerCase(), id);
+      addNode({
+        id,
+        entityId: p.id,
+        kind: 'project',
+        label: p.name,
+        group: 'project',
+        weight: 2.6,
+        status: p.status,
+        snippet: clip(p.description),
+        updatedAt: p.updatedAt.toISOString(),
+      });
+      addEdge('hub:projects', id, 'contains');
+    }
+
+    for (const t of tasks) {
+      const id = `task:${t.id}`;
+      addNode({
+        id,
+        entityId: t.id,
+        kind: 'task',
+        label: clip(t.title, 44),
+        group: 'task',
+        weight: 1.4,
+        status: t.status,
+        snippet: clip(t.notes ?? `Prioridad: ${t.priority} · Estado: ${t.status}`),
+        updatedAt: t.updatedAt.toISOString(),
+        tags: [t.priority],
+      });
+      if (t.projectId && nodeIds.has(`project:${t.projectId}`)) {
+        addEdge(`project:${t.projectId}`, id, 'has_task');
+      } else {
+        addEdge('hub:tasks', id, 'contains');
+      }
+    }
+
+    for (const n of notes) {
+      const id = `note:${n.id}`;
+      addNode({
+        id,
+        entityId: n.id,
+        kind: 'note',
+        label: clip(n.title, 44),
+        group: 'note',
+        weight: n.pinned ? 2.0 : 1.5,
+        status: n.pinned ? 'pinned' : undefined,
+        snippet: clip(n.content),
+        updatedAt: n.updatedAt.toISOString(),
+        tags: n.tags,
+      });
+      if (n.projectId && nodeIds.has(`project:${n.projectId}`)) {
+        addEdge(`project:${n.projectId}`, id, 'has_note');
+      } else {
+        addEdge('hub:notes', id, 'contains');
+      }
+      for (const tag of n.tags.slice(0, 5)) addTagBridge(id, tag);
+    }
+
+    for (const m of memories) {
+      const id = `memory:${m.id}`;
+      addNode({
+        id,
+        entityId: m.id,
+        kind: 'memory',
+        label: clip(m.content, 40),
+        group: 'memory',
+        weight: 1.35,
+        status: m.status,
+        snippet: clip(m.content),
+        updatedAt: m.updatedAt.toISOString(),
+        tags: [m.category, m.kind],
+      });
+      const projNodeId = m.project ? projectByName.get(m.project.toLowerCase()) : undefined;
+      if (projNodeId) {
+        addEdge(projNodeId, id, 'has_memory');
+      } else {
+        addEdge('hub:memories', id, 'contains');
+      }
+      if (m.category !== 'general') addTagBridge(id, m.category, 'category');
+    }
+
+    const seenKnowledge = new Set<string>();
+    for (const k of knowledgeRows) {
+      const docKey = `${k.sourceType}:${k.sourceKey}`;
+      if (noteKeys.has(k.sourceKey) || seenKnowledge.has(docKey)) continue;
+      seenKnowledge.add(docKey);
+      const id = `knowledge:${docKey}`;
+      addNode({
+        id,
+        entityId: k.sourceKey,
+        kind: 'knowledge',
+        label: clip(k.title, 44),
+        group: 'knowledge',
+        weight: 1.6,
+        status: k.sourceType,
+        snippet: clip(k.content),
+        updatedAt: k.updatedAt.toISOString(),
+        tags: [k.sourceType],
+      });
+      const projNodeId = k.project ? projectByName.get(k.project.toLowerCase()) : undefined;
+      if (projNodeId) {
+        addEdge(projNodeId, id, 'has_doc');
+      } else {
+        addEdge('hub:knowledge', id, 'contains');
+      }
+      if (seenKnowledge.size >= 80) break;
+    }
+
+    for (const r of reminders) {
+      const id = `reminder:${r.id}`;
+      addNode({
+        id,
+        entityId: r.id,
+        kind: 'reminder',
+        label: clip(r.title, 44),
+        group: 'reminder',
+        weight: 1.3,
+        status: r.status,
+        snippet: clip(r.notes ?? `Vence: ${r.dueAt.toISOString()}`),
+        updatedAt: r.dueAt.toISOString(),
+      });
+      addEdge('hub:reminders', id, 'contains');
+    }
+
+    for (const a of automations) {
+      const id = `automation:${a.id}`;
+      addNode({
+        id,
+        entityId: a.id,
+        kind: 'automation',
+        label: clip(a.name, 44),
+        group: 'automation',
+        weight: 1.5,
+        status: a.enabled ? 'enabled' : 'paused',
+        snippet: clip(a.description || `${a.actionType} (${a.scheduleHour}:${String(a.scheduleMinute).padStart(2, '0')})`),
+        updatedAt: a.updatedAt.toISOString(),
+        tags: [a.actionType],
+      });
+      addEdge('hub:automations', id, 'contains');
+    }
+
+    return {
+      nodes,
+      edges,
+      stats: {
+        projects: projects.length,
+        tasks: tasks.length,
+        notes: notes.length,
+        memories: memories.length,
+        knowledge: seenKnowledge.size,
+        reminders: reminders.length,
+        automations: automations.length,
+        tags: tagNodes.size,
+      },
+    };
   }
 
   /**

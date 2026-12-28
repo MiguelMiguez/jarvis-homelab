@@ -182,9 +182,36 @@ export class AutomationRunNowTool implements ToolDefinition<AutomationRunNowArgs
   }
 }
 
+@Injectable()
+export class AutomationDeleteTool implements ToolDefinition<AutomationRunNowArgs> {
+  readonly id = 'automation.delete';
+  readonly description = 'Elimina una automatización del usuario por su ID (usá automation.list o knowledge.navigate antes).';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ROLES;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+    },
+    required: ['id'],
+    additionalProperties: false,
+  };
+  readonly argsType = AutomationRunNowArgs;
+
+  constructor(private readonly automations: UserAutomationsService) {}
+
+  async execute(args: AutomationRunNowArgs, ctx: ToolContext): Promise<unknown> {
+    await this.automations.remove(ctx.user, args.id, 'assistant');
+    return { deleted: true, id: args.id };
+  }
+}
+
 export const AUTOMATION_TOOLS = [
   AutomationListTool,
   AutomationCreateTool,
   AutomationToggleTool,
   AutomationRunNowTool,
+  AutomationDeleteTool,
 ];

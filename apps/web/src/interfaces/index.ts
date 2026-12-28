@@ -5,6 +5,7 @@ export * from './audit.interface';
 export * from './auth.interface';
 export * from './chat.interface';
 export * from './chatGeneration.interface';
+export * from './graph.interface';
 export * from './invisibleChars.interface';
 export * from './markdown.interface';
 export * from './navigation.interface';

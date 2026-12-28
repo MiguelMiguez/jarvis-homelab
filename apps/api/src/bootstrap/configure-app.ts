@@ -14,8 +14,11 @@ export const OPENAPI_PATH = `${API_PREFIX}/docs`;
 export const DEFAULT_JSON_LIMIT = '100kb';
 /** Only POST /api/v1/voice/transcribe and /api/v1/voice/satellite/turn carry base64 audio (capped at ~3.5 MB). */
 export const VOICE_TRANSCRIBE_JSON_LIMIT = '4mb';
+/** Only POST /api/v1/vision/analyze-image carries base64 screenshots/images (capped at 5 MB decoded). */
+export const VISION_ANALYZE_IMAGE_JSON_LIMIT = '6mb';
 export const VOICE_TRANSCRIBE_PATH = `/${API_PREFIX}/v1/voice/transcribe`;
 export const VOICE_SATELLITE_TURN_PATH = `/${API_PREFIX}/v1/voice/satellite/turn`;
+export const VISION_ANALYZE_IMAGE_PATH = `/${API_PREFIX}/v1/vision/analyze-image`;
 
 function isJsonRequest(req: IncomingMessage): boolean {
   const type = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
@@ -27,6 +30,12 @@ export function isVoiceTranscribeRequest(req: IncomingMessage): boolean {
   if (req.method !== 'POST') return false;
   const path = (req.url ?? '').split('?')[0]!.replace(/\/+$/, '').toLowerCase();
   return path === VOICE_TRANSCRIBE_PATH || path === VOICE_SATELLITE_TURN_PATH;
+}
+
+export function isVisionAnalyzeImageRequest(req: IncomingMessage): boolean {
+  if (req.method !== 'POST') return false;
+  const path = (req.url ?? '').split('?')[0]!.replace(/\/+$/, '').toLowerCase();
+  return path === VISION_ANALYZE_IMAGE_PATH;
 }
 
 /**
@@ -42,12 +51,17 @@ export function configureApp(app: NestExpressApplication): void {
   // Two mutually exclusive JSON parsers (selected by `type`): 4 MB only for voice transcription,
   // 100 kB everywhere else. Registering a json parser here also stops Nest from adding its default one.
   app.useBodyParser('json', {
+    limit: VISION_ANALYZE_IMAGE_JSON_LIMIT,
+    type: (req: IncomingMessage) => isJsonRequest(req) && isVisionAnalyzeImageRequest(req),
+  });
+  app.useBodyParser('json', {
     limit: VOICE_TRANSCRIBE_JSON_LIMIT,
     type: (req: IncomingMessage) => isJsonRequest(req) && isVoiceTranscribeRequest(req),
   });
   app.useBodyParser('json', {
     limit: DEFAULT_JSON_LIMIT,
-    type: (req: IncomingMessage) => isJsonRequest(req) && !isVoiceTranscribeRequest(req),
+    type: (req: IncomingMessage) =>
+      isJsonRequest(req) && !isVoiceTranscribeRequest(req) && !isVisionAnalyzeImageRequest(req),
   });
   app.use(cookieParser());
   app.use(requestContextMiddleware);

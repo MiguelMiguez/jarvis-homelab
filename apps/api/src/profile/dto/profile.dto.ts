@@ -538,3 +538,149 @@ export class ReminderIdParamDto {
   @IsUUID()
   id!: string;
 }
+
+// ---------------------------------------------------------------------------
+// Cross-entity navigation & knowledge graph (ADR-0028)
+// ---------------------------------------------------------------------------
+
+export const NAVIGATE_ENTITY_TYPES = [
+  'memory',
+  'knowledge',
+  'note',
+  'project',
+  'task',
+  'reminder',
+  'automation',
+  'conversation',
+] as const;
+export type NavigateEntityType = (typeof NAVIGATE_ENTITY_TYPES)[number];
+
+export class NavigateEntityHitDto {
+  @ApiProperty({ enum: NAVIGATE_ENTITY_TYPES })
+  entityType!: NavigateEntityType;
+
+  @ApiProperty()
+  id!: string;
+
+  @ApiProperty()
+  title!: string;
+
+  @ApiProperty()
+  snippet!: string;
+
+  @ApiProperty({ nullable: true })
+  project!: string | null;
+
+  @ApiProperty({ nullable: true })
+  status!: string | null;
+
+  @ApiProperty({ type: [String] })
+  tags!: string[];
+
+  @ApiProperty()
+  updatedAt!: string;
+}
+
+export class NavigateEntitiesResponseDto {
+  @ApiProperty()
+  query!: string;
+
+  @ApiProperty()
+  total!: number;
+
+  @ApiProperty({ type: [NavigateEntityHitDto] })
+  items!: NavigateEntityHitDto[];
+}
+
+export const GRAPH_NODE_KINDS = [
+  'hub',
+  'project',
+  'task',
+  'note',
+  'memory',
+  'knowledge',
+  'reminder',
+  'automation',
+  'tag',
+] as const;
+export type GraphNodeKind = (typeof GRAPH_NODE_KINDS)[number];
+
+export class KnowledgeGraphNodeDto {
+  @ApiProperty()
+  id!: string;
+
+  @ApiProperty()
+  entityId!: string;
+
+  @ApiProperty({ enum: GRAPH_NODE_KINDS })
+  kind!: GraphNodeKind;
+
+  @ApiProperty()
+  label!: string;
+
+  @ApiProperty()
+  group!: string;
+
+  @ApiProperty()
+  weight!: number;
+
+  @ApiPropertyOptional()
+  status?: string;
+
+  @ApiPropertyOptional()
+  snippet?: string;
+
+  @ApiPropertyOptional()
+  updatedAt?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  tags?: string[];
+}
+
+export class KnowledgeGraphEdgeDto {
+  @ApiProperty()
+  source!: string;
+
+  @ApiProperty()
+  target!: string;
+
+  @ApiProperty()
+  relation!: string;
+}
+
+export class KnowledgeGraphStatsDto {
+  @ApiProperty()
+  projects!: number;
+
+  @ApiProperty()
+  tasks!: number;
+
+  @ApiProperty()
+  notes!: number;
+
+  @ApiProperty()
+  memories!: number;
+
+  @ApiProperty()
+  knowledge!: number;
+
+  @ApiProperty()
+  reminders!: number;
+
+  @ApiProperty()
+  automations!: number;
+
+  @ApiProperty()
+  tags!: number;
+}
+
+export class KnowledgeGraphDto {
+  @ApiProperty({ type: [KnowledgeGraphNodeDto] })
+  nodes!: KnowledgeGraphNodeDto[];
+
+  @ApiProperty({ type: [KnowledgeGraphEdgeDto] })
+  edges!: KnowledgeGraphEdgeDto[];
+
+  @ApiProperty({ type: KnowledgeGraphStatsDto })
+  stats!: KnowledgeGraphStatsDto;
+}

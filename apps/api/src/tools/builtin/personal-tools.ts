@@ -610,15 +610,158 @@ export class ReminderCompleteTool implements ToolDefinition<ReminderCompleteArgs
   }
 }
 
+export class KnowledgeNavigateArgs {
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  query?: string;
+
+  @IsOptional()
+  @IsIn(['memory', 'knowledge', 'note', 'project', 'task', 'reminder', 'automation', 'conversation'], { each: true })
+  types?: ('memory' | 'knowledge' | 'note' | 'project' | 'task' | 'reminder' | 'automation' | 'conversation')[];
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  limitPerType?: number;
+}
+
+/** L0: cross-entity navigation over all user-owned personal records (ADR-0028). */
+@Injectable()
+export class KnowledgeNavigateTool implements ToolDefinition<KnowledgeNavigateArgs> {
+  readonly id = 'knowledge.navigate';
+  readonly description =
+    'Busca y navega por TODAS las entidades personales del usuario (notas, recuerdos, conocimiento RAG, proyectos, tareas, recordatorios, automatizaciones y chats) devolviendo sus IDs reales. Usala siempre antes de editar o borrar si no tenés el ID exacto; nunca le pidas UUIDs al usuario.';
+  readonly category = 'read' as const;
+  readonly riskLevel = 'L0' as const;
+  readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      query: { type: 'string', maxLength: 200, description: 'Texto a buscar (opcional; vacío devuelve lo más reciente).' },
+      types: {
+        type: 'array',
+        items: {
+          type: 'string',
+          enum: ['memory', 'knowledge', 'note', 'project', 'task', 'reminder', 'automation', 'conversation'],
+        },
+        description: 'Filtrar por tipos de entidad opcionales.',
+      },
+      limitPerType: { type: 'integer', minimum: 1, maximum: 20, description: 'Máximo por tipo (por defecto 8).' },
+    },
+    additionalProperties: false,
+  };
+  readonly argsType = KnowledgeNavigateArgs;
+
+  constructor(private readonly profile: ProfileService) {}
+
+  execute(args: KnowledgeNavigateArgs, context: ToolContext) {
+    return this.profile.navigateAllEntities(context.user, {
+      query: args.query,
+      types: args.types,
+      limitPerType: args.limitPerType,
+    });
+  }
+}
+
+export class KnowledgeDeleteNoteArgs {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  sourceKey?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  title?: string;
+}
+
+/** L1: delete a document/note from the personal RAG knowledge base. */
+@Injectable()
+export class KnowledgeDeleteNoteTool implements ToolDefinition<KnowledgeDeleteNoteArgs> {
+  readonly id = 'knowledge.delete_note';
+  readonly description =
+    'Elimina un documento o nota de la base de conocimiento RAG por sourceKey o por título exacto/coincidente.';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      sourceKey: { type: 'string', maxLength: 200, description: 'Clave sourceKey devuelta por knowledge.navigate.' },
+      title: { type: 'string', maxLength: 200, description: 'Título del documento si no tenés sourceKey.' },
+    },
+    additionalProperties: false,
+  };
+  readonly argsType = KnowledgeDeleteNoteArgs;
+
+  constructor(private readonly profile: ProfileService) {}
+
+  async execute(args: KnowledgeDeleteNoteArgs, context: ToolContext) {
+    let sourceKey = args.sourceKey?.trim();
+    if (!sourceKey && args.title?.trim()) {
+      const docs = await this.profile.listKnowledgeDocuments(context.user, {});
+      const target = args.title.trim().toLowerCase();
+      const match = docs.find((d) => d.title.toLowerCase() === target) ?? docs.find((d) => d.title.toLowerCase().includes(target));
+      sourceKey = match?.sourceKey;
+    }
+    if (!sourceKey) {
+      return { deleted: false, message: 'No se encontró el documento de conocimiento para eliminar.' };
+    }
+    await this.profile.deleteKnowledgeDocument(context.user, { sourceType: 'note', sourceKey }, originOf(context));
+    return { deleted: true, sourceKey };
+  }
+}
+
+export class ReminderDeleteArgs {
+  @IsUUID()
+  reminderId!: string;
+}
+
+/** L1: delete a reminder owned by the current user. */
+@Injectable()
+export class ReminderDeleteTool implements ToolDefinition<ReminderDeleteArgs> {
+  readonly id = 'reminder.delete';
+  readonly description = 'Elimina un recordatorio del usuario actual por su ID (usá reminder.list o knowledge.navigate antes).';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      reminderId: { type: 'string', format: 'uuid', description: 'UUID del recordatorio a eliminar.' },
+    },
+    required: ['reminderId'],
+    additionalProperties: false,
+  };
+  readonly argsType = ReminderDeleteArgs;
+
+  constructor(private readonly profile: ProfileService) {}
+
+  async execute(args: ReminderDeleteArgs, context: ToolContext) {
+    await this.profile.deleteReminder(context.user, args.reminderId, originOf(context));
+    return { deleted: true, reminderId: args.reminderId };
+  }
+}
+
 export const PERSONAL_TOOLS = [
   CurrentTimeTool,
   MemoryRecallTool,
   MemoryRememberTool,
   MemoryUpdateTool,
   MemoryForgetTool,
+  KnowledgeNavigateTool,
   KnowledgeSearchTool,
   KnowledgeSaveNoteTool,
+  KnowledgeDeleteNoteTool,
   ReminderListTool,
   ReminderCreateTool,
   ReminderCompleteTool,
+  ReminderDeleteTool,
 ];
