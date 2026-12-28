@@ -25,6 +25,12 @@ import {
   AutomationToggleTool,
 } from './builtin/automation-tools.js';
 import {
+  GDRIVE_TOOLS,
+  GdriveImportToKnowledgeTool,
+  GdriveReadFileTool,
+  GdriveSearchTool,
+} from './builtin/gdrive-tools.js';
+import {
   GIT_TOOLS,
   GitDiffSummaryTool,
   GitListReposTool,
@@ -108,6 +114,13 @@ import {
   ProductivityUpdateTaskTool,
 } from './builtin/productivity-tools.js';
 import { ApiHealthTool, BUILTIN_TOOLS, HomelabStatusTool, ListAiProvidersTool, MyAiUsageTool } from './builtin/read-tools.js';
+import {
+  SPOTIFY_TOOLS,
+  SpotifyControlTool,
+  SpotifyDevicesTool,
+  SpotifySearchTool,
+  SpotifyStatusTool,
+} from './builtin/spotify-tools.js';
 import { VISION_TOOLS, VisionAnalyzeSnapshotTool } from './builtin/vision-tools.js';
 import { WEB_TOOLS, WebFetchPageTool, WebSearchTool } from './builtin/web-tools.js';
 import { ToolRegistry } from './tool-registry.js';
@@ -131,9 +144,11 @@ import { ToolsService } from './tools.service.js';
     ...AUTOMATION_TOOLS,
     ...HOME_TOOLS,
     ...MEDIA_TOOLS,
+    ...SPOTIFY_TOOLS,
     ...GIT_TOOLS,
     ...GITHUB_TOOLS,
     ...NOTION_TOOLS,
+    ...GDRIVE_TOOLS,
     ...ADMIN_TOOLS,
     ...VISION_TOOLS,
     ...WEB_TOOLS,
@@ -191,11 +206,18 @@ import { ToolsService } from './tools.service.js';
         MediaStatusTool,
         MediaCancelDownloadTool,
         MediaPlayOnTvTool,
+        SpotifyStatusTool,
+        SpotifyDevicesTool,
+        SpotifySearchTool,
+        SpotifyControlTool,
         NotionSearchTool,
         NotionReadPageTool,
         NotionQueryDatabaseTool,
         NotionCreatePageTool,
         NotionAppendBlocksTool,
+        GdriveSearchTool,
+        GdriveReadFileTool,
+        GdriveImportToKnowledgeTool,
         GitListReposTool,
         GitRepoOverviewTool,
         GitReadFileTool,

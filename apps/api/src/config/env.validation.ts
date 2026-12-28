@@ -419,6 +419,37 @@ export class EnvironmentVariables {
   @Matches(/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/)
   GITHUB_DEFAULT_OWNER?: string;
 
+  // --- External OAuth2 integrations (ADR-0029, Fase C) ---
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  SPOTIFY_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  SPOTIFY_CLIENT_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  SPOTIFY_REFRESH_TOKEN?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  GDRIVE_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  GDRIVE_CLIENT_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  GDRIVE_REFRESH_TOKEN?: string;
+
   // --- Host agent & Gaming Mode (Phase 8 & 9, ADR-0010, ADR-0017) ---
   @IsOptional()
   @Matches(/^(\/(?!\.\.?(\/|$))[^/]+)+$/, {
@@ -516,6 +547,18 @@ function crossFieldErrors(env: EnvironmentVariables): string[] {
     if (!isPrivateOrLocalHostname(url.hostname)) {
       errors.push('  - ADGUARD_BASE_URL: must target a local or private host (ADR-0021)');
     }
+  }
+  const spotifyVars = [env.SPOTIFY_CLIENT_ID, env.SPOTIFY_CLIENT_SECRET, env.SPOTIFY_REFRESH_TOKEN];
+  if (spotifyVars.some(Boolean) && !spotifyVars.every(Boolean)) {
+    errors.push(
+      '  - SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET / SPOTIFY_REFRESH_TOKEN: all three must be set together (ADR-0029)',
+    );
+  }
+  const gdriveVars = [env.GDRIVE_CLIENT_ID, env.GDRIVE_CLIENT_SECRET, env.GDRIVE_REFRESH_TOKEN];
+  if (gdriveVars.some(Boolean) && !gdriveVars.every(Boolean)) {
+    errors.push(
+      '  - GDRIVE_CLIENT_ID / GDRIVE_CLIENT_SECRET / GDRIVE_REFRESH_TOKEN: all three must be set together (ADR-0029)',
+    );
   }
   return errors;
 }

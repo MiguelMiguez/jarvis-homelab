@@ -240,6 +240,22 @@ export class AppConfigService {
     };
   }
 
+  get spotify(): OAuthRefreshConfig | null {
+    const clientId = this.config.get('SPOTIFY_CLIENT_ID', { infer: true });
+    const clientSecret = this.config.get('SPOTIFY_CLIENT_SECRET', { infer: true });
+    const refreshToken = this.config.get('SPOTIFY_REFRESH_TOKEN', { infer: true });
+    if (!clientId || !clientSecret || !refreshToken) return null;
+    return { clientId, clientSecret, refreshToken };
+  }
+
+  get gdrive(): OAuthRefreshConfig | null {
+    const clientId = this.config.get('GDRIVE_CLIENT_ID', { infer: true });
+    const clientSecret = this.config.get('GDRIVE_CLIENT_SECRET', { infer: true });
+    const refreshToken = this.config.get('GDRIVE_REFRESH_TOKEN', { infer: true });
+    if (!clientId || !clientSecret || !refreshToken) return null;
+    return { clientId, clientSecret, refreshToken };
+  }
+
   get hostAgentSocketPath(): string | null {
     return this.config.get('HOST_AGENT_SOCKET_PATH', { infer: true }) ?? null;
   }
@@ -316,6 +332,12 @@ export interface NotionConfig {
 export interface GithubConfig {
   token: string;
   defaultOwner: string | null;
+}
+
+export interface OAuthRefreshConfig {
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
 }
 
 export interface VisionConfig {

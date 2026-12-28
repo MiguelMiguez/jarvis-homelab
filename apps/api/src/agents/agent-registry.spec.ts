@@ -31,8 +31,10 @@ describe('AgentRegistry', () => {
     expect(registry.resolve('auto', '¿Cómo están los contenedores Docker y el backup?').id).toBe('homelab');
     expect(registry.resolve('auto', 'Buscame una película en Jellyfin').id).toBe('media');
     expect(registry.resolve('auto', 'Quiero que cancelen las descargas de esos capítulos').id).toBe('media');
+    expect(registry.resolve('auto', 'Poneme algo de Soda Stereo en Spotify').id).toBe('media');
     expect(registry.resolve('auto', 'Revisá mi calendario de mañana').id).toBe('productivity');
     expect(registry.resolve('auto', 'Revisá mis páginas en Notion').id).toBe('productivity');
+    expect(registry.resolve('auto', 'Buscá mi presupuesto en Google Drive').id).toBe('productivity');
     expect(registry.resolve('auto', 'Listame los issues abiertos en GitHub').id).toBe('developer');
     expect(registry.resolve('auto', 'Prendé la luz del living').id).toBe('home');
     // Ambiguous multi-domain or generic falls back to orchestrator
@@ -52,6 +54,8 @@ describe('AgentRegistry', () => {
       { id: 'knowledge.search' },
       { id: 'knowledge.save_note' },
       { id: 'notion.search' },
+      { id: 'drive.search' },
+      { id: 'spotify.control' },
       { id: 'home.calendar_events' },
       { id: 'home.call_service' },
     ];
@@ -73,8 +77,10 @@ describe('AgentRegistry', () => {
       'knowledge.search',
       'knowledge.save_note',
       'notion.search',
+      'drive.search',
       'home.calendar_events',
     ]);
+    expect(registry.filterTools(registry.get('media'), allTools).map((t) => t.id)).toEqual(['spotify.control']);
     expect(registry.filterTools(registry.get('orchestrator'), allTools)).toHaveLength(allTools.length);
   });
 });

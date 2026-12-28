@@ -250,5 +250,55 @@ describe('validateEnv', () => {
         validateEnv({ ...REQUIRED, GITHUB_DEFAULT_OWNER: 'MiguelMiguez' }),
       ).not.toThrow();
     });
+
+    it('requires all three Spotify OAuth2 variables together without echoing secrets', () => {
+      expect(() =>
+        validateEnv({ ...REQUIRED, SPOTIFY_CLIENT_ID: 'sp-id', SPOTIFY_CLIENT_SECRET: 'sp-s3cr3t' }),
+      ).toThrow(
+        expect.objectContaining({
+          message: expect.stringMatching(/SPOTIFY_CLIENT_ID/),
+        }),
+      );
+      expect(() =>
+        validateEnv({ ...REQUIRED, SPOTIFY_CLIENT_SECRET: 'sp-s3cr3t' }),
+      ).toThrow(
+        expect.objectContaining({
+          message: expect.not.stringContaining('sp-s3cr3t'),
+        }),
+      );
+      expect(() =>
+        validateEnv({
+          ...REQUIRED,
+          SPOTIFY_CLIENT_ID: 'sp-id',
+          SPOTIFY_CLIENT_SECRET: 'sp-s3cr3t',
+          SPOTIFY_REFRESH_TOKEN: 'sp-refresh',
+        }),
+      ).not.toThrow();
+    });
+
+    it('requires all three Google Drive OAuth2 variables together without echoing secrets', () => {
+      expect(() =>
+        validateEnv({ ...REQUIRED, GDRIVE_CLIENT_ID: 'gd-id', GDRIVE_REFRESH_TOKEN: 'gd-refresh' }),
+      ).toThrow(
+        expect.objectContaining({
+          message: expect.stringMatching(/GDRIVE_CLIENT_ID/),
+        }),
+      );
+      expect(() =>
+        validateEnv({ ...REQUIRED, GDRIVE_CLIENT_SECRET: 'gd-s3cr3t' }),
+      ).toThrow(
+        expect.objectContaining({
+          message: expect.not.stringContaining('gd-s3cr3t'),
+        }),
+      );
+      expect(() =>
+        validateEnv({
+          ...REQUIRED,
+          GDRIVE_CLIENT_ID: 'gd-id',
+          GDRIVE_CLIENT_SECRET: 'gd-s3cr3t',
+          GDRIVE_REFRESH_TOKEN: 'gd-refresh',
+        }),
+      ).not.toThrow();
+    });
   });
 });
