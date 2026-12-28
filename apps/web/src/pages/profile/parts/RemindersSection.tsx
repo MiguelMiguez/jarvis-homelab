@@ -1,4 +1,4 @@
-import { Bell, Check, Plus } from 'lucide-react';
+import { Bell, Check, Plus, Trash2 } from 'lucide-react';
 import { Card } from '../../../components/Card';
 import { DynamicForm, type DynamicFormField } from '../../../components/DynamicForm';
 import { EmptyState } from '../../../components/EmptyState';
@@ -31,6 +31,9 @@ interface RemindersSectionProps {
   /** Reminder whose completion is in flight (its action is disabled). */
   completingId: string | null;
   onComplete: (reminder: Reminder) => void;
+  /** Reminder whose deletion is in flight (its action is disabled). */
+  deletingId: string | null;
+  onDelete: (reminder: Reminder) => void;
 }
 
 export const RemindersSection = ({
@@ -41,6 +44,8 @@ export const RemindersSection = ({
   onAdd,
   completingId,
   onComplete,
+  deletingId,
+  onDelete,
 }: RemindersSectionProps) => {
   const fields: DynamicFormField[] = [
     {
@@ -92,7 +97,14 @@ export const RemindersSection = ({
                 icon: Check,
                 label: 'Marcar como completado',
                 onClick: onComplete,
-                disabled: (row) => completingId !== null && row.id === completingId,
+                disabled: (row) => (completingId !== null && row.id === completingId) || deletingId === row.id,
+              },
+              {
+                icon: Trash2,
+                label: 'Eliminar',
+                tone: 'danger',
+                onClick: onDelete,
+                disabled: (row) => (deletingId !== null && row.id === deletingId) || completingId === row.id,
               },
             ]}
           />

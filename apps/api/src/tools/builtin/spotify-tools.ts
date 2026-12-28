@@ -46,6 +46,10 @@ export class SpotifyStatusTool implements ToolDefinition<NoArguments> {
 
   constructor(private readonly spotify: SpotifyClient) {}
 
+  isAvailable(): boolean {
+    return this.spotify.isConfigured;
+  }
+
   async execute(_args: NoArguments, context: ToolContext) {
     const state = await this.spotify.getPlaybackState(context.signal);
     return { ...state, note: UNTRUSTED_NOTE };
@@ -66,6 +70,10 @@ export class SpotifyDevicesTool implements ToolDefinition<NoArguments> {
   readonly timeoutMs = 15_000;
 
   constructor(private readonly spotify: SpotifyClient) {}
+
+  isAvailable(): boolean {
+    return this.spotify.isConfigured;
+  }
 
   async execute(_args: NoArguments, context: ToolContext) {
     const devices = await this.spotify.listDevices(context.signal);
@@ -124,6 +132,10 @@ export class SpotifySearchTool implements ToolDefinition<SpotifySearchArgs> {
 
   constructor(private readonly spotify: SpotifyClient) {}
 
+  isAvailable(): boolean {
+    return this.spotify.isConfigured;
+  }
+
   async execute(args: SpotifySearchArgs, context: ToolContext) {
     const results = await this.spotify.search(args.query, args.types ?? ['track', 'playlist'], args.limit ?? 5, context.signal);
     return { query: args.query, ...results, note: UNTRUSTED_NOTE };
@@ -181,6 +193,10 @@ export class SpotifyControlTool implements ToolDefinition<SpotifyControlArgs> {
   readonly timeoutMs = 15_000;
 
   constructor(private readonly spotify: SpotifyClient) {}
+
+  isAvailable(): boolean {
+    return this.spotify.isConfigured;
+  }
 
   execute(args: SpotifyControlArgs, context: ToolContext) {
     switch (args.action) {

@@ -114,6 +114,8 @@ export const ProfilePage = () => {
           onAdd={() => void reminderActions.add()}
           completingId={reminderActions.completingId}
           onComplete={(reminder) => void reminderActions.complete(reminder)}
+          deletingId={reminderActions.deletingId}
+          onDelete={(reminder) => void reminderActions.remove(reminder)}
         />
       </TabPanel>
 

@@ -5,6 +5,8 @@ export const AGENT_IDS = [
   'homelab',
   'research',
   'developer',
+  'memory',
+  'workspace',
   'productivity',
   'media',
   'home',

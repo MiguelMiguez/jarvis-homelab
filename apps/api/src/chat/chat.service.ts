@@ -60,6 +60,23 @@ export function capToolContent(content: string): string {
   return content.slice(0, MAX_TOOL_MESSAGE_CHARS - TOOL_MESSAGE_TRUNCATION_MARKER.length) + TOOL_MESSAGE_TRUNCATION_MARKER;
 }
 
+const INTEGRATION_LABELS: readonly { prefix: string; label: string }[] = [
+  { prefix: 'notion.', label: 'Notion (falta NOTION_TOKEN)' },
+  { prefix: 'github.', label: 'GitHub (falta GITHUB_TOKEN)' },
+  { prefix: 'spotify.', label: 'Spotify (faltan credenciales OAuth2)' },
+  { prefix: 'drive.', label: 'Google Drive (faltan credenciales OAuth2)' },
+];
+
+function collectUnconfiguredIntegrations(unavailableTools: readonly { id: string }[]): string[] {
+  const labels = new Set<string>();
+  for (const tool of unavailableTools) {
+    for (const entry of INTEGRATION_LABELS) {
+      if (tool.id.startsWith(entry.prefix)) labels.add(entry.label);
+    }
+  }
+  return [...labels];
+}
+
 /** pending/streaming rows that no live generation owns were orphaned by a restart: report them as error. */
 function isOrphaned(message: Pick<Message, 'id' | 'status'>, live: ChatGeneration | undefined): boolean {
   if (message.status !== 'pending' && message.status !== 'streaming') return false;
@@ -417,10 +434,15 @@ export class ChatService {
       const activeAgent = this.agents?.resolve(dto.agentId, dto.content);
 
       // Personal tools (explicit `personal` flag) are local-only, like the personal context.
-      const roleAndLocalityTools = selectedProvider?.capabilities.tools
+      const allRoleAndLocalityTools = selectedProvider?.capabilities.tools
         ? this.registry.availableTo(user.role).filter((t) => isLocal || !t.personal)
         : [];
-      const offeredTools = activeAgent ? this.agents!.filterTools(activeAgent, roleAndLocalityTools) : roleAndLocalityTools;
+      const agentScopedTools = activeAgent
+        ? this.agents!.filterTools(activeAgent, allRoleAndLocalityTools)
+        : allRoleAndLocalityTools;
+      const offeredTools = agentScopedTools.filter((t) => t.isAvailable?.() !== false);
+      const unavailableTools = agentScopedTools.filter((t) => t.isAvailable?.() === false);
+      const unconfiguredIntegrations = collectUnconfiguredIntegrations(unavailableTools);
       const toolSpecs: LlmToolSpec[] = offeredTools.map((t) => ({
         name: t.id,
         description: t.description,
@@ -434,6 +456,7 @@ export class ChatService {
         {
           hasTools: offeredTools.length > 0,
           hasPersonalTools: offeredTools.some((t) => t.personal === true),
+          ...(unconfiguredIntegrations.length > 0 && { unconfiguredIntegrations }),
         },
         conversation.summary,
         activeAgent,

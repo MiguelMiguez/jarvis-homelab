@@ -165,6 +165,11 @@ export class EnvironmentVariables {
   @Max(65_536)
   OLLAMA_NUM_CTX: number = 16_384;
 
+  /** Disable Qwen3 thinking tokens by default for faster, crisper tool calls and replies. */
+  @Transform(toOptionalBoolean)
+  @IsBoolean()
+  OLLAMA_THINK: boolean = false;
+
   // OpenAI-compatible cloud provider (OpenAI, Gemini OpenAI endpoint, ...). Disabled by default.
   @Transform(toOptionalBoolean)
   @IsBoolean()

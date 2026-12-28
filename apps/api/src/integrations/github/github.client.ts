@@ -194,6 +194,10 @@ export class GithubClient {
     private readonly fetchFn: typeof fetch = fetch,
   ) {}
 
+  get isConfigured(): boolean {
+    return this.config.github !== null;
+  }
+
   async listRepos(
     options: { query?: string; limit?: number },
     signal: AbortSignal,

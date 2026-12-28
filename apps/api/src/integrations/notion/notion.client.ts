@@ -9,6 +9,7 @@ const NOTION_MAX_CONTENT_CHARS = 12_000;
 const NOTION_MAX_RICH_TEXT_CHUNK = 1_800;
 const NOTION_MAX_BLOCKS_PER_REQUEST = 50;
 const NOTION_ID_RE = /^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$/;
+const NOTION_URL_ID_RE = /([0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?=[?#&/]|$)/;
 
 // oxlint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
@@ -219,12 +220,27 @@ export function markdownToNotionBlocks(text: string): Record<string, unknown>[] 
   return blocks;
 }
 
+export function extractNotionId(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (NOTION_ID_RE.test(trimmed)) return trimmed;
+  try {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      const parsed = new URL(trimmed);
+      const match = NOTION_URL_ID_RE.exec(parsed.pathname);
+      if (match?.[1]) return match[1];
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function assertNotionId(id: string, label: string): string {
-  const trimmed = id.trim();
-  if (!NOTION_ID_RE.test(trimmed)) {
+  const extracted = extractNotionId(id);
+  if (!extracted) {
     throw new ToolError('invalid_arguments', `${label} no es un identificador válido de Notion.`);
   }
-  return trimmed;
+  return extracted;
 }
 
 async function readJsonCapped<T>(res: Response): Promise<T> {
@@ -263,6 +279,10 @@ export class NotionClient {
     private readonly config: AppConfigService,
     private readonly fetchFn: typeof fetch = fetch,
   ) {}
+
+  get isConfigured(): boolean {
+    return this.config.notion !== null;
+  }
 
   async search(
     query: string,

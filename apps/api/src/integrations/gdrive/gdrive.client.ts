@@ -118,6 +118,10 @@ export class GdriveClient {
     private readonly fetchFn: typeof fetch = fetch,
   ) {}
 
+  get isConfigured(): boolean {
+    return this.config.gdrive !== null;
+  }
+
   async searchFiles(
     options: { query?: string; mimeType?: string; limit?: number },
     signal: AbortSignal,

@@ -1211,7 +1211,7 @@ export class ProfileService {
         take: 240,
       }),
       this.prisma.reminder.findMany({
-        where: { userId: user.id },
+        where: { userId: user.id, status: 'pending' },
         orderBy: { dueAt: 'desc' },
         take: 60,
       }),

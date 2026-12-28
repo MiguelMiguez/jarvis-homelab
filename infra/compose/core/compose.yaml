@@ -98,6 +98,7 @@ services:
       OLLAMA_BASE_URL: http://ollama:11434
       OLLAMA_DEFAULT_MODEL: ${OLLAMA_DEFAULT_MODEL:-qwen2.5:7b}
       OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-16384}
+      OLLAMA_THINK: ${OLLAMA_THINK:-false}
       # Server-side chat generations running at once per user (ADR-0025).
       CHAT_MAX_ACTIVE_GENERATIONS_PER_USER: ${CHAT_MAX_ACTIVE_GENERATIONS_PER_USER:-3}
       # Cloud LLM (ADR-0007): disabled unless explicitly enabled; key only in .env (0600).

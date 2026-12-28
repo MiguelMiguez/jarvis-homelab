@@ -17,6 +17,7 @@ import {
   createReminder,
   deleteKnowledgeDocument,
   deleteMemory,
+  deleteReminder,
   getProfile,
   listKnowledgeDocuments,
   listMemories,
@@ -284,12 +285,13 @@ const EMPTY_REMINDER_DRAFT: ReminderDraft = { title: '', dueAt: '' };
 
 const byDueDate = (a: Reminder, b: Reminder) => a.dueAt.localeCompare(b.dueAt);
 
-/** Create pending reminders and mark them completed. */
+/** Create pending reminders, mark them completed, or delete them. */
 export function useReminderActions(update: ProfileOverviewUpdater) {
   const notification = useNotification();
   const [draft, setDraft] = useState<ReminderDraft>(EMPTY_REMINDER_DRAFT);
   const [adding, setAdding] = useState(false);
   const [completingId, setCompletingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const setDraftField = useCallback((field: keyof ReminderDraft, value: string) => {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -324,5 +326,18 @@ export function useReminderActions(update: ProfileOverviewUpdater) {
     }
   };
 
-  return { draft, setDraftField, adding, add, completingId, complete };
+  const remove = async (reminder: Reminder) => {
+    setDeletingId(reminder.id);
+    try {
+      await deleteReminder(reminder.id);
+      update((current) => ({ ...current, reminders: current.reminders.filter((item) => item.id !== reminder.id) }));
+      notification.success('Recordatorio eliminado.');
+    } catch (reason) {
+      notification.error(getErrorMessage(reason), { title: 'No se pudo eliminar' });
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  return { draft, setDraftField, adding, add, completingId, complete, deletingId, remove };
 }

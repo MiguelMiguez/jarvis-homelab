@@ -287,4 +287,12 @@ describe('VoiceSatelliteService', () => {
     const events = chunks.join('').trim().split('\n').map((l) => JSON.parse(l) as { type: string });
     expect(events.map((e) => e.type)).toEqual(['transcript', 'done']);
   });
+
+  it('filters expanded silence outros and repetitive Whisper decoding loops', () => {
+    expect(isWhisperHallucination('¡Muchas gracias!')).toBe(true);
+    expect(isWhisperHallucination('de la chanada de la chanada de la chanada de la chanada')).toBe(true);
+    expect(isWhisperHallucination('gracias gracias gracias')).toBe(true);
+    expect(isWhisperHallucination('Prendeme la tele')).toBe(false);
+    expect(isWhisperHallucination('Eliminá el recordatorio de comprar leche')).toBe(false);
+  });
 });

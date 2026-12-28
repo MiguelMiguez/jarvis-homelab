@@ -44,12 +44,32 @@ export const AGENT_PROFILES: readonly AgentProfile[] = [
     taskModelKey: 'coding',
   },
   {
-    id: 'productivity',
-    name: 'Productividad',
-    description: 'Proyectos, tareas, notas, Notion, Google Drive, agenda unificada, recordatorios, Google Calendar y memoria.',
+    id: 'memory',
+    name: 'Memoria y recordatorios',
+    description: 'Recuerdos personales, recordatorios (pendientes/completados), base de conocimiento RAG y mapa mental.',
     systemInstructions:
-      'Especialista en organización personal. Consultá la agenda unificada (productivity.agenda), proyectos, tareas, notas, Notion (notion.*), Google Drive (drive.*, incluyendo importar documentos a la base de conocimiento local con drive.import_to_knowledge), recuerdos, calendario y recordatorios antes de proponer o crear nuevos elementos. NUNCA le pidas un ID interno (UUID) al usuario: para editar o eliminar cualquier entidad (por ejemplo "eliminá la nota que acabás de crear"), buscá primero su UUID real usando knowledge.navigate o productivity.list_* / reminder.list / memory.recall / automation.list y ejecutá la acción en el mismo turno. Confirmá fechas exactas con zona horaria y detectá posibles conflictos.',
-    allowedToolPrefixes: ['productivity.', 'notion.', 'drive.', 'automation.', 'memory.', 'reminder.', 'knowledge.', 'home.calendar_', 'system.current_time', 'notify.send'],
+      'Especialista en memoria personal y recordatorios. Para eliminar, actualizar o completar un recordatorio o recuerdo pedido por el usuario, buscá primero su UUID real con reminder.list (usá status="completed" si pregunta por recordatorios completados) o memory.recall / knowledge.navigate, y ejecutá la herramienta de escritura (reminder.delete, reminder.complete, memory.forget, memory.update, knowledge.delete_note) en el MISMO turno sin pedir confirmación extra ni IDs al usuario. PROHIBIDO decir que eliminaste o actualizaste algo si no recibiste un resultado exitoso de la herramienta en el turno actual.',
+    allowedToolPrefixes: ['memory.', 'reminder.', 'knowledge.', 'system.current_time'],
+    maxSteps: 6,
+    taskModelKey: 'general',
+  },
+  {
+    id: 'workspace',
+    name: 'Notion y Google Drive',
+    description: 'Páginas y bases de datos de Notion, búsqueda/lectura de Google Drive e importación al RAG local.',
+    systemInstructions:
+      'Especialista en Notion y Google Drive. Usá directamente las herramientas notion.* o drive.* (si el usuario pega una URL de Notion, podés pasarla directamente como pageId o databaseId). PROHIBIDO narrar "Buscando...", decir que accediste a una página o afirmar que agregaste secciones sin recibir un resultado real exitoso de la herramienta en el turno actual. Si no tenés herramientas notion.* o drive.* disponibles, decile explícitamente al usuario que falta configurar sus credenciales en el servidor.',
+    allowedToolPrefixes: ['notion.', 'drive.', 'knowledge.search'],
+    maxSteps: 6,
+    taskModelKey: 'general',
+  },
+  {
+    id: 'productivity',
+    name: 'Proyectos, tareas y agenda',
+    description: 'Proyectos, tareas, notas, agenda unificada, Google Calendar y automatizaciones programadas.',
+    systemInstructions:
+      'Especialista en organización personal. Consultá la agenda unificada (productivity.agenda), proyectos, tareas, notas, automatizaciones y calendario antes de proponer o crear nuevos elementos. NUNCA le pidas un ID interno (UUID) al usuario: para editar o eliminar cualquier entidad (por ejemplo "eliminá la nota que acabás de crear"), buscá primero su UUID real usando knowledge.navigate o productivity.list_* / automation.list y ejecutá la acción en el mismo turno. PROHIBIDO afirmar que creaste, editaste o eliminaste algo sin resultado exitoso de la herramienta en el turno actual.',
+    allowedToolPrefixes: ['productivity.', 'automation.', 'home.calendar_', 'reminder.list', 'knowledge.navigate', 'system.current_time'],
     maxSteps: 6,
     taskModelKey: 'general',
   },
@@ -101,6 +121,7 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
       'stacktrace',
       'git',
       'github',
+      'github.com',
       'issue',
       'issues',
       'workflow',
@@ -174,6 +195,7 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
       'cancelen las descargas',
       'detener descarga',
       'spotify',
+      'open.spotify.com',
       'musica',
       'cancion',
       'canciones',
@@ -189,11 +211,39 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
     ],
   },
   {
-    agentId: 'productivity',
+    agentId: 'memory',
     keywords: [
       'recordatorio',
       'recordatorios',
       'recordame',
+      'recuerdo',
+      'recuerdos',
+      'memoria',
+      'olvida',
+      'olvidate',
+      'conocimiento',
+      'mapa mental',
+    ],
+  },
+  {
+    agentId: 'workspace',
+    keywords: [
+      'notion',
+      'notion.so',
+      'notion.com',
+      'notion.site',
+      'drive',
+      'google drive',
+      'gdrive',
+      'google docs',
+      'google sheets',
+      'drive.google.com',
+      'docs.google.com',
+    ],
+  },
+  {
+    agentId: 'productivity',
+    keywords: [
       'calendario',
       'agenda',
       'agendame',
@@ -206,20 +256,6 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
       'proyectos',
       'nota',
       'notas',
-      'notion',
-      'drive',
-      'google drive',
-      'gdrive',
-      'google docs',
-      'google sheets',
-      'elimina',
-      'eliminar',
-      'borra',
-      'borrar',
-      'recuerdo',
-      'recuerdos',
-      'conocimiento',
-      'mapa mental',
       'mi dia',
       'que tengo hoy',
       'automatizacion',
@@ -247,6 +283,12 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
 
 const BARE_DOMAIN_RE =
   /(?<![a-z0-9@._-])(?:www\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|org|net|dev|io|app|ai|edu|gov|ar|es|co|me|xyz|info|tech|cloud|site|online)(?:\.[a-z]{2})?(?![a-z0-9_-])/i;
+
+const INTEGRATED_SERVICE_URL_RE =
+  /https?:\/\/(?:[a-z0-9-]+\.)?(?:notion\.so|notion\.com|notion\.site|github\.com|drive\.google\.com|docs\.google\.com|open\.spotify\.com)(?:\/[^\s]*)?/gi;
+
+const INTEGRATED_SERVICE_HOST_RE =
+  /\b(?:[a-z0-9-]+\.)?(?:notion\.so|notion\.com|notion\.site|github\.com|drive\.google\.com|docs\.google\.com|open\.spotify\.com)(?:\/[^\s]*)?/gi;
 
 function matchesKeyword(normalizedPadded: string, keyword: string): boolean {
   if (keyword.includes(' ') || keyword.includes('://')) {
@@ -321,14 +363,18 @@ export class AgentRegistry {
     }
 
     const normalized = ` ${normalizeText(userMessage)} `;
+    const forResearchUrls = normalized
+      .replace(INTEGRATED_SERVICE_URL_RE, ' ')
+      .replace(INTEGRATED_SERVICE_HOST_RE, ' ');
     let bestScore = 0;
     let bestAgents: AgentId[] = [];
     for (const rule of HEURISTIC_RULES) {
+      const target = rule.agentId === 'research' ? forResearchUrls : normalized;
       let score = 0;
       for (const kw of rule.keywords) {
-        if (matchesKeyword(normalized, kw)) score += 1;
+        if (matchesKeyword(target, kw)) score += 1;
       }
-      if (rule.agentId === 'research' && BARE_DOMAIN_RE.test(normalized)) {
+      if (rule.agentId === 'research' && BARE_DOMAIN_RE.test(forResearchUrls)) {
         score += 2;
       }
       if (score > bestScore) {

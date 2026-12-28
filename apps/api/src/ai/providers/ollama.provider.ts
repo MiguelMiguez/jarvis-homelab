@@ -15,6 +15,7 @@ export interface OllamaConfig {
   defaultModel: string;
   maxConcurrency: number;
   numCtx?: number;
+  think?: boolean;
 }
 
 export interface RunningModel {
@@ -146,6 +147,7 @@ export class OllamaProvider implements LlmProvider {
           model: request.model,
           messages: toOllamaMessages(request.messages),
           stream: true,
+          ...(this.config.think !== undefined && { think: this.config.think }),
           ...(tools && { tools }),
           options: {
             ...(this.config.numCtx !== undefined && { num_ctx: this.config.numCtx }),

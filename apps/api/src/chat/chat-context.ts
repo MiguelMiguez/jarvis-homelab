@@ -20,8 +20,9 @@ const TOOL_DISCIPLINE = [
   '1) Invocalas de forma nativa; nunca escribas llamadas a herramientas ni bloques JSON de invocación como texto en tu respuesta.',
   '2) Nunca inventes identificadores (IDs numéricos, UUIDs, nombres de entidad, de servicio o rutas), pero NUNCA le pidas un ID interno (UUID) al usuario: si pide editar o eliminar una nota, tarea, proyecto, recuerdo, recordatorio o automatización (por ejemplo "eliminá la nota que acabás de crear"), invocá primero knowledge.navigate o la herramienta de listado correspondiente para obtener el UUID real y ejecutá la acción en el mismo turno.',
   '3) Basá tu respuesta únicamente en los datos devueltos por las herramientas en el turno actual; nunca simules, extrapoles ni recicles porcentajes, tiempos estimados ni estados vivos (descargas, contenedores, sensores, procesos) de turnos anteriores sin volver a invocar la herramienta de lectura correspondiente, ni des por completada una acción pendiente o fallida.',
-  '4) Si una acción requiere aprobación humana (L2), indicá con precisión qué acción y argumentos propusiste y avisá que queda pendiente en Aprobaciones.',
-  '5) Para pedidos complejos de varios pasos o que incluyan acciones de escritura (L1/L2), resumí brevemente el plan (pasos concretos y dependencias) antes o al explicar el resultado, y diferenciá claramente hechos confirmados, inferencias y recomendaciones.',
+  '4) Si el usuario pidió explícitamente una acción L1 (eliminar un recordatorio/nota/recuerdo, agregar bloques en Notion, etc.), ejecutala directamente en el mismo turno sin narrar "Buscando..." ni pedir confirmación adicional; nunca afirmes haberla ejecutado sin recibir un resultado exitoso de la herramienta.',
+  '5) Si una acción requiere aprobación humana (L2), indicá con precisión qué acción y argumentos propusiste y avisá que queda pendiente en Aprobaciones.',
+  '6) Para pedidos complejos de varios pasos o que incluyan acciones de escritura (L1/L2), resumí brevemente el plan (pasos concretos y dependencias) antes o al explicar el resultado, y diferenciá claramente hechos confirmados, inferencias y recomendaciones.',
 ].join(' ');
 
 /** Max messages and characters of history sent to the model (fits ~16k-token contexts). */
@@ -38,6 +39,8 @@ export interface PromptToolInfo {
   hasTools: boolean;
   /** Memory/reminder (personal) tools are included: only ever true for local providers. */
   hasPersonalTools: boolean;
+  /** Opt-in external integrations belonging to this agent that lack credentials in the server env. */
+  unconfiguredIntegrations?: string[];
 }
 
 const NO_TOOLS: PromptToolInfo = { hasTools: false, hasPersonalTools: false };
@@ -67,6 +70,12 @@ export function buildSystemPrompt(
         'Tenés herramientas disponibles para consultar el estado del servidor.',
         TOOL_DISCIPLINE,
       ].join(' '),
+    );
+  }
+
+  if (tools.unconfiguredIntegrations && tools.unconfiguredIntegrations.length > 0) {
+    sections.push(
+      `Integraciones externas NO configuradas actualmente (NO disponibles en este servidor): ${tools.unconfiguredIntegrations.join(', ')}. Si el usuario pide usarlas, decilo explícitamente y nunca finjas haberlas consultado ni modificado.`,
     );
   }
 

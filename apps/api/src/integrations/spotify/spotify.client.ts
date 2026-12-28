@@ -185,6 +185,10 @@ export class SpotifyClient {
     private readonly fetchFn: typeof fetch = fetch,
   ) {}
 
+  get isConfigured(): boolean {
+    return this.config.spotify !== null;
+  }
+
   async getPlaybackState(signal: AbortSignal): Promise<SpotifyPlaybackState> {
     const raw = await this.request<RawSpotifyPlayback | null>('/me/player', { method: 'GET' }, signal);
     if (!raw || typeof raw !== 'object' || Object.keys(raw).length === 0) {

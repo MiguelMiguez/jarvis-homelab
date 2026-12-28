@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import { NotionClient, markdownToNotionBlocks } from './notion.client.js';
+import { NotionClient, extractNotionId, markdownToNotionBlocks } from './notion.client.js';
 
 const PAGE_ID = '11111111-2222-3333-4444-555555555555';
 const DB_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
@@ -30,6 +30,14 @@ describe('NotionClient', () => {
       /identificador válido/,
     );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('extracts Notion IDs directly from full pasted Notion URLs', () => {
+    expect(
+      extractNotionId('https://app.notion.com/p/Jarvis-4445cca88dc180b08e00f7c2340ca608?showMoveTo=true'),
+    ).toBe('4445cca88dc180b08e00f7c2340ca608');
+    expect(extractNotionId(PAGE_ID)).toBe(PAGE_ID);
+    expect(extractNotionId('not-an-id')).toBeNull();
   });
 
   it('searches pages and databases with redirect:error and Notion-Version header', async () => {

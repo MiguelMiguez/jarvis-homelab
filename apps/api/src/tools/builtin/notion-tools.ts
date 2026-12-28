@@ -50,6 +50,10 @@ export class NotionSearchTool implements ToolDefinition<NotionSearchArgs> {
 
   constructor(private readonly notion: NotionClient) {}
 
+  isAvailable(): boolean {
+    return this.notion.isConfigured;
+  }
+
   async execute(args: NotionSearchArgs, context: ToolContext) {
     const items = await this.notion.search(args.query ?? '', args.filterType ?? 'all', args.limit ?? 10, context.signal);
     return { count: items.length, items, note: UNTRUSTED_NOTE };
@@ -59,7 +63,7 @@ export class NotionSearchTool implements ToolDefinition<NotionSearchArgs> {
 export class NotionReadPageArgs {
   @IsString()
   @MinLength(32)
-  @MaxLength(36)
+  @MaxLength(300)
   pageId!: string;
 
   @IsOptional()
@@ -81,7 +85,12 @@ export class NotionReadPageTool implements ToolDefinition<NotionReadPageArgs> {
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
-      pageId: { type: 'string', minLength: 32, maxLength: 36, description: 'ID de la página obtenido con notion.search.' },
+      pageId: {
+        type: 'string',
+        minLength: 32,
+        maxLength: 300,
+        description: 'ID de la página o URL completa de Notion.',
+      },
       maxBlocks: { type: 'integer', minimum: 1, maximum: 100, description: 'Cantidad máxima de bloques (por defecto 60).' },
     },
     required: ['pageId'],
@@ -92,6 +101,10 @@ export class NotionReadPageTool implements ToolDefinition<NotionReadPageArgs> {
 
   constructor(private readonly notion: NotionClient) {}
 
+  isAvailable(): boolean {
+    return this.notion.isConfigured;
+  }
+
   async execute(args: NotionReadPageArgs, context: ToolContext) {
     const page = await this.notion.readPage(args.pageId, args.maxBlocks ?? 60, context.signal);
     return { ...page, note: UNTRUSTED_NOTE };
@@ -101,7 +114,7 @@ export class NotionReadPageTool implements ToolDefinition<NotionReadPageArgs> {
 export class NotionQueryDatabaseArgs {
   @IsString()
   @MinLength(32)
-  @MaxLength(36)
+  @MaxLength(300)
   databaseId!: string;
 
   @IsOptional()
@@ -128,7 +141,12 @@ export class NotionQueryDatabaseTool implements ToolDefinition<NotionQueryDataba
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
-      databaseId: { type: 'string', minLength: 32, maxLength: 36, description: 'ID de la base de datos de Notion.' },
+      databaseId: {
+        type: 'string',
+        minLength: 32,
+        maxLength: 300,
+        description: 'ID o URL completa de la base de datos de Notion.',
+      },
       query: { type: 'string', maxLength: 150, description: 'Filtro de texto simple opcional sobre propiedades.' },
       limit: { type: 'integer', minimum: 1, maximum: 25, description: 'Máximo de filas (por defecto 15).' },
     },
@@ -139,6 +157,10 @@ export class NotionQueryDatabaseTool implements ToolDefinition<NotionQueryDataba
   readonly timeoutMs = 15_000;
 
   constructor(private readonly notion: NotionClient) {}
+
+  isAvailable(): boolean {
+    return this.notion.isConfigured;
+  }
 
   async execute(args: NotionQueryDatabaseArgs, context: ToolContext) {
     const rows = await this.notion.queryDatabase(args.databaseId, args.query, args.limit ?? 15, context.signal);
@@ -160,13 +182,13 @@ export class NotionCreatePageArgs {
   @IsOptional()
   @IsString()
   @MinLength(32)
-  @MaxLength(36)
+  @MaxLength(300)
   parentPageId?: string;
 
   @IsOptional()
   @IsString()
   @MinLength(32)
-  @MaxLength(36)
+  @MaxLength(300)
   databaseId?: string;
 }
 
@@ -185,8 +207,8 @@ export class NotionCreatePageTool implements ToolDefinition<NotionCreatePageArgs
     properties: {
       title: { type: 'string', minLength: 1, maxLength: 200, description: 'Título de la nueva página.' },
       content: { type: 'string', maxLength: 10_000, description: 'Contenido en Markdown simple (opcional).' },
-      parentPageId: { type: 'string', minLength: 32, maxLength: 36, description: 'ID de página padre (opcional).' },
-      databaseId: { type: 'string', minLength: 32, maxLength: 36, description: 'ID de base de datos destino (opcional).' },
+      parentPageId: { type: 'string', minLength: 32, maxLength: 300, description: 'ID o URL de página padre (opcional).' },
+      databaseId: { type: 'string', minLength: 32, maxLength: 300, description: 'ID o URL de base de datos destino (opcional).' },
     },
     required: ['title'],
     additionalProperties: false,
@@ -196,6 +218,10 @@ export class NotionCreatePageTool implements ToolDefinition<NotionCreatePageArgs
 
   constructor(private readonly notion: NotionClient) {}
 
+  isAvailable(): boolean {
+    return this.notion.isConfigured;
+  }
+
   execute(args: NotionCreatePageArgs, context: ToolContext) {
     return this.notion.createPage(args, context.signal);
   }
@@ -204,7 +230,7 @@ export class NotionCreatePageTool implements ToolDefinition<NotionCreatePageArgs
 export class NotionAppendBlocksArgs {
   @IsString()
   @MinLength(32)
-  @MaxLength(36)
+  @MaxLength(300)
   pageId!: string;
 
   @IsString()
@@ -225,7 +251,7 @@ export class NotionAppendBlocksTool implements ToolDefinition<NotionAppendBlocks
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
-      pageId: { type: 'string', minLength: 32, maxLength: 36, description: 'ID de la página de Notion.' },
+      pageId: { type: 'string', minLength: 32, maxLength: 300, description: 'ID o URL completa de la página de Notion.' },
       content: { type: 'string', minLength: 1, maxLength: 10_000, description: 'Contenido en Markdown simple a agregar.' },
     },
     required: ['pageId', 'content'],
@@ -235,6 +261,10 @@ export class NotionAppendBlocksTool implements ToolDefinition<NotionAppendBlocks
   readonly timeoutMs = 15_000;
 
   constructor(private readonly notion: NotionClient) {}
+
+  isAvailable(): boolean {
+    return this.notion.isConfigured;
+  }
 
   execute(args: NotionAppendBlocksArgs, context: ToolContext) {
     return this.notion.appendBlocks(args.pageId, args.content, context.signal);

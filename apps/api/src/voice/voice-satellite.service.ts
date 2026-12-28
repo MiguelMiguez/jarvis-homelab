@@ -26,20 +26,67 @@ const WHISPER_HALLUCINATIONS = new Set<string>([
   'gracias por ver este video',
   'muchas gracias por ver',
   'muchas gracias por ver el video',
+  'muchas gracias',
+  'gracias',
+  'gracias a todos',
+  'gracias por su atencion',
   'gracias por mirar',
   'gracias por vernos',
   'subtitulos realizados por la comunidad de amara org',
   'subtitulos por la comunidad de amara org',
   'subtitulos en espanol',
   'amara org',
+  'adios',
+  'hasta luego',
+  'nos vemos',
+  'chao',
   'thank you for watching',
   'thanks for watching',
+  'thank you',
+  'thanks',
   'please subscribe',
   'like and subscribe',
   'subscribe',
+  'you',
+  'bye',
+  'ok',
+  'si',
+  'eh',
+  'mmm',
 ]);
 
-/** Detects exact whole-transcript Whisper silence/YouTube-outro hallucinations. */
+/** Detects repetitive n-gram Whisper decoding loops such as "de la chanada de la chanada ...". */
+function isRepetitiveHallucination(normalized: string): boolean {
+  const tokens = normalized.split(' ').filter(Boolean);
+  if (tokens.length < 3) return false;
+  for (let n = 1; n <= 5; n++) {
+    if (tokens.length < n * 3) continue;
+    // Consecutive identical n-grams repeated >= 3 times.
+    for (let i = 0; i <= tokens.length - n * 3; i++) {
+      const phrase = tokens.slice(i, i + n).join(' ');
+      if (
+        tokens.slice(i + n, i + n * 2).join(' ') === phrase &&
+        tokens.slice(i + n * 2, i + n * 3).join(' ') === phrase
+      ) {
+        return true;
+      }
+    }
+    // Single n-gram dominating >= 60% of a >= 6-token transcript.
+    if (tokens.length >= 6) {
+      const counts = new Map<string, number>();
+      for (let i = 0; i <= tokens.length - n; i += n) {
+        const phrase = tokens.slice(i, i + n).join(' ');
+        counts.set(phrase, (counts.get(phrase) ?? 0) + 1);
+      }
+      for (const count of counts.values()) {
+        if (count >= 3 && count * n >= tokens.length * 0.6) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Detects exact whole-transcript Whisper silence/YouTube-outro hallucinations and repetition loops. */
 export function isWhisperHallucination(text: string): boolean {
   const normalized = text
     .toLowerCase()
@@ -48,7 +95,8 @@ export function isWhisperHallucination(text: string): boolean {
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return normalized.length > 0 && WHISPER_HALLUCINATIONS.has(normalized);
+  if (!normalized) return false;
+  return WHISPER_HALLUCINATIONS.has(normalized) || isRepetitiveHallucination(normalized);
 }
 
 function writeNdjson(res: Response, payload: Record<string, unknown>): void {

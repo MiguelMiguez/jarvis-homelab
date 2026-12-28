@@ -32,10 +32,26 @@ describe('AgentRegistry', () => {
     expect(registry.resolve('auto', 'Buscame una película en Jellyfin').id).toBe('media');
     expect(registry.resolve('auto', 'Quiero que cancelen las descargas de esos capítulos').id).toBe('media');
     expect(registry.resolve('auto', 'Poneme algo de Soda Stereo en Spotify').id).toBe('media');
+    expect(registry.resolve('auto', 'Poné https://open.spotify.com/track/123').id).toBe('media');
     expect(registry.resolve('auto', 'Revisá mi calendario de mañana').id).toBe('productivity');
-    expect(registry.resolve('auto', 'Revisá mis páginas en Notion').id).toBe('productivity');
-    expect(registry.resolve('auto', 'Buscá mi presupuesto en Google Drive').id).toBe('productivity');
+    expect(
+      registry.resolve(
+        'auto',
+        'Quiero que revisen los recordatorios que fueron completados y me indique si podés eliminar el de comprar leche',
+      ).id,
+    ).toBe('memory');
+    expect(registry.resolve('auto', 'Revisá mis páginas en Notion').id).toBe('workspace');
+    expect(
+      registry.resolve(
+        'auto',
+        'https://app.notion.com/p/Jarvis-4445cca88dc180b08e00f7c2340ca608?showMoveTo=true Esta es tu página de notion',
+      ).id,
+    ).toBe('workspace');
+    expect(registry.resolve('auto', 'Buscá mi presupuesto en Google Drive').id).toBe('workspace');
     expect(registry.resolve('auto', 'Listame los issues abiertos en GitHub').id).toBe('developer');
+    expect(
+      registry.resolve('auto', 'Revisá https://github.com/MiguelMiguez/jarvis-homelab/pull/12').id,
+    ).toBe('developer');
     expect(registry.resolve('auto', 'Prendé la luz del living').id).toBe('home');
     // Ambiguous multi-domain or generic falls back to orchestrator
     expect(registry.resolve('auto', 'Hola, ¿todo bien?').id).toBe('orchestrator');
@@ -53,6 +69,8 @@ describe('AgentRegistry', () => {
       { id: 'host.restart_service' },
       { id: 'knowledge.search' },
       { id: 'knowledge.save_note' },
+      { id: 'reminder.delete' },
+      { id: 'memory.recall' },
       { id: 'notion.search' },
       { id: 'drive.search' },
       { id: 'spotify.control' },
@@ -67,17 +85,26 @@ describe('AgentRegistry', () => {
       'web.fetch_page',
       'knowledge.search',
       'knowledge.save_note',
+      'memory.recall',
     ]);
     expect(registry.filterTools(registry.get('research'), allTools).map((t) => t.id)).toEqual([
       'web.search',
       'web.fetch_page',
       'knowledge.search',
+      'memory.recall',
     ]);
-    expect(registry.filterTools(registry.get('productivity'), allTools).map((t) => t.id)).toEqual([
+    expect(registry.filterTools(registry.get('memory'), allTools).map((t) => t.id)).toEqual([
       'knowledge.search',
       'knowledge.save_note',
+      'reminder.delete',
+      'memory.recall',
+    ]);
+    expect(registry.filterTools(registry.get('workspace'), allTools).map((t) => t.id)).toEqual([
+      'knowledge.search',
       'notion.search',
       'drive.search',
+    ]);
+    expect(registry.filterTools(registry.get('productivity'), allTools).map((t) => t.id)).toEqual([
       'home.calendar_events',
     ]);
     expect(registry.filterTools(registry.get('media'), allTools).map((t) => t.id)).toEqual(['spotify.control']);

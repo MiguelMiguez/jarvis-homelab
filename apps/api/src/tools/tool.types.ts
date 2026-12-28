@@ -43,6 +43,8 @@ export interface ToolDefinition<TArgs extends object = object, TResult = unknown
    * Personal tools are never offered to cloud LLMs (ADR-0007); ChatService filters on this flag.
    */
   readonly personal?: boolean;
+  /** Optional readiness check for opt-in external integrations; false hides the tool from LLM prompts. */
+  isAvailable?(): boolean;
   execute(args: TArgs, context: ToolContext): Promise<TResult>;
 }
 

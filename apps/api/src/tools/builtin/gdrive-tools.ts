@@ -48,6 +48,10 @@ export class GdriveSearchTool implements ToolDefinition<GdriveSearchArgs> {
 
   constructor(private readonly gdrive: GdriveClient) {}
 
+  isAvailable(): boolean {
+    return this.gdrive.isConfigured;
+  }
+
   async execute(args: GdriveSearchArgs, context: ToolContext) {
     const files = await this.gdrive.searchFiles(args, context.signal);
     return { count: files.length, files, note: UNTRUSTED_NOTE };
@@ -90,6 +94,10 @@ export class GdriveReadFileTool implements ToolDefinition<GdriveReadFileArgs> {
   readonly timeoutMs = 20_000;
 
   constructor(private readonly gdrive: GdriveClient) {}
+
+  isAvailable(): boolean {
+    return this.gdrive.isConfigured;
+  }
 
   async execute(args: GdriveReadFileArgs, context: ToolContext) {
     const file = await this.gdrive.readFileText(args.fileId, args.maxChars ?? 16_000, context.signal);
@@ -141,6 +149,10 @@ export class GdriveImportToKnowledgeTool implements ToolDefinition<GdriveImportT
     private readonly gdrive: GdriveClient,
     private readonly profile: ProfileService,
   ) {}
+
+  isAvailable(): boolean {
+    return this.gdrive.isConfigured;
+  }
 
   async execute(args: GdriveImportToKnowledgeArgs, context: ToolContext) {
     const file = await this.gdrive.readFileText(args.fileId, 30_000, context.signal);

@@ -84,3 +84,7 @@ export function createReminder(body: CreateReminderRequest): Promise<Reminder> {
 export function updateReminder(id: string, body: UpdateReminderRequest): Promise<Reminder> {
   return api.patch<Reminder>(`/profile/reminders/${encodeURIComponent(id)}`, body);
 }
+
+export function deleteReminder(id: string): Promise<void> {
+  return api.delete<void>(`/profile/reminders/${encodeURIComponent(id)}`);
+}

@@ -108,7 +108,7 @@ describe('OllamaProvider', () => {
     });
 
     const p = new OllamaProvider(
-      { baseUrl: server.url, defaultModel: 'qwen2.5:7b', maxConcurrency: 1, numCtx: 16384 },
+      { baseUrl: server.url, defaultModel: 'qwen2.5:7b', maxConcurrency: 1, numCtx: 16384, think: false },
       TIMEOUTS,
     );
     const chunks = await collect(
@@ -131,7 +131,12 @@ describe('OllamaProvider', () => {
       { type: 'tool_calls', calls: [{ id: 'ollama_call_0', name: 'system.current_time', arguments: {} }] },
       { type: 'done', usage: { promptTokens: 20, completionTokens: 5 }, finishReason: 'tool_calls' },
     ]);
-    const sent = JSON.parse(server.requests[0]!.body) as { options: { num_ctx: number }; tools: unknown[] };
+    const sent = JSON.parse(server.requests[0]!.body) as {
+      think: boolean;
+      options: { num_ctx: number };
+      tools: unknown[];
+    };
+    expect(sent.think).toBe(false);
     expect(sent.options.num_ctx).toBe(16384);
     expect(sent.tools).toHaveLength(1);
   });

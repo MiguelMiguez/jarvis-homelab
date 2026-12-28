@@ -94,6 +94,7 @@ export class AppConfigService {
         defaultModel: get('OLLAMA_DEFAULT_MODEL'),
         maxConcurrency: get('OLLAMA_MAX_CONCURRENCY'),
         numCtx: get('OLLAMA_NUM_CTX'),
+        think: get('OLLAMA_THINK'),
       },
       cloud: get('CLOUD_ENABLED')
         ? {
@@ -292,7 +293,7 @@ export interface AiConfig {
   userRequestsPerMinute: number;
   queueTimeoutMs: number;
   timeouts: StreamTimeouts;
-  ollama: { baseUrl: string; defaultModel: string; maxConcurrency: number; numCtx: number };
+  ollama: { baseUrl: string; defaultModel: string; maxConcurrency: number; numCtx: number; think: boolean };
   /** null when CLOUD_ENABLED=false: the cloud provider is not even registered. */
   cloud: CloudProviderConfig | null;
   /** Gaming Mode active: reroute standard local requests to `cloud` instead of holding (ADR-0017). */

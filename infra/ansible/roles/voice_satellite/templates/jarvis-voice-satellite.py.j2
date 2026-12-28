@@ -461,6 +461,7 @@ def capture_utterance(rec_stdout: object, wait_speech_seconds: float) -> bytes |
     recorded = bytearray()
     started = False
     speech_chunks = 0
+    peak_rms = 0.0
     silence_chunks = 0
     max_silence_chunks = max(1, SILENCE_MS // FRAME_MS)
     start_time = time.monotonic()
@@ -480,6 +481,7 @@ def capture_utterance(rec_stdout: object, wait_speech_seconds: float) -> bytes |
             if rms >= VAD_RMS_THRESHOLD:
                 started = True
                 speech_chunks = 1
+                peak_rms = rms
                 for p in preroll:
                     recorded.extend(p)
                 silence_chunks = 0
@@ -488,6 +490,8 @@ def capture_utterance(rec_stdout: object, wait_speech_seconds: float) -> bytes |
                 return None
         else:
             recorded.extend(chunk)
+            if rms > peak_rms:
+                peak_rms = rms
             if rms >= VAD_RMS_THRESHOLD:
                 speech_chunks += 1
                 silence_chunks = 0
@@ -496,7 +500,7 @@ def capture_utterance(rec_stdout: object, wait_speech_seconds: float) -> bytes |
             if silence_chunks >= max_silence_chunks or now >= max_end:
                 break
 
-    if not started or speech_chunks < 3 or len(recorded) < CHUNK_BYTES * 5:
+    if not started or speech_chunks < 5 or peak_rms < VAD_RMS_THRESHOLD * 1.35 or len(recorded) < CHUNK_BYTES * 6:
         return None
     return build_wav(bytes(recorded))
 
@@ -631,7 +635,7 @@ def main() -> int:
                 in_followup = False
 
             while not stop_event.is_set():
-                wait_s = FOLLOWUP_SECONDS if in_followup else 5.0
+                wait_s = min(FOLLOWUP_SECONDS, 8.0) if in_followup else 5.0
                 drain_stream(rec.stdout)
                 led = start_listening_led()
                 try:

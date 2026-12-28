@@ -55,6 +55,10 @@ export class GithubListReposTool implements ToolDefinition<GithubListReposArgs> 
 
   constructor(private readonly github: GithubClient) {}
 
+  isAvailable(): boolean {
+    return this.github.isConfigured;
+  }
+
   async execute(args: GithubListReposArgs, context: ToolContext) {
     const repos = await this.github.listRepos(args, context.signal);
     return { count: repos.length, repos, note: UNTRUSTED_NOTE };
@@ -108,6 +112,10 @@ export class GithubListIssuesTool implements ToolDefinition<GithubListIssuesArgs
 
   constructor(private readonly github: GithubClient) {}
 
+  isAvailable(): boolean {
+    return this.github.isConfigured;
+  }
+
   async execute(args: GithubListIssuesArgs, context: ToolContext) {
     const items = await this.github.listIssues(args.owner, args.repo, { state: args.state, limit: args.limit }, context.signal);
     return { count: items.length, items, note: UNTRUSTED_NOTE };
@@ -153,6 +161,10 @@ export class GithubGetPullRequestTool implements ToolDefinition<GithubGetPullReq
   readonly timeoutMs = 15_000;
 
   constructor(private readonly github: GithubClient) {}
+
+  isAvailable(): boolean {
+    return this.github.isConfigured;
+  }
 
   async execute(args: GithubGetPullRequestArgs, context: ToolContext) {
     const pr = await this.github.getPullRequest(args.owner, args.repo, args.pullNumber, context.signal);
@@ -201,6 +213,10 @@ export class GithubListWorkflowRunsTool implements ToolDefinition<GithubListWork
   readonly timeoutMs = 15_000;
 
   constructor(private readonly github: GithubClient) {}
+
+  isAvailable(): boolean {
+    return this.github.isConfigured;
+  }
 
   async execute(args: GithubListWorkflowRunsArgs, context: ToolContext) {
     const runs = await this.github.listWorkflowRuns(args.owner, args.repo, args.limit ?? 10, context.signal);
@@ -262,6 +278,10 @@ export class GithubCreateIssueTool implements ToolDefinition<GithubCreateIssueAr
 
   constructor(private readonly github: GithubClient) {}
 
+  isAvailable(): boolean {
+    return this.github.isConfigured;
+  }
+
   execute(args: GithubCreateIssueArgs, context: ToolContext) {
     return this.github.createIssue(
       args.owner,
@@ -317,6 +337,10 @@ export class GithubCommentIssueTool implements ToolDefinition<GithubCommentIssue
   readonly timeoutMs = 15_000;
 
   constructor(private readonly github: GithubClient) {}
+
+  isAvailable(): boolean {
+    return this.github.isConfigured;
+  }
 
   execute(args: GithubCommentIssueArgs, context: ToolContext) {
     return this.github.commentIssue(args.owner, args.repo, args.issueNumber, args.body, context.signal);
@@ -374,6 +398,10 @@ export class GithubMergePullRequestTool implements ToolDefinition<GithubMergePul
   readonly timeoutMs = 20_000;
 
   constructor(private readonly github: GithubClient) {}
+
+  isAvailable(): boolean {
+    return this.github.isConfigured;
+  }
 
   execute(args: GithubMergePullRequestArgs, context: ToolContext) {
     return this.github.mergePullRequest(
