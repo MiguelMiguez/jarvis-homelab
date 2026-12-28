@@ -7,6 +7,7 @@ import {
   AutomationListTool,
   AutomationRunNowTool,
   AutomationToggleTool,
+  AutomationUpdateTool,
 } from './automation-tools.js';
 
 const USER: AuthenticatedUser = {
@@ -29,6 +30,7 @@ describe('AUTOMATION_TOOLS (Stage 6)', () => {
     const tools = [
       new AutomationListTool(service as never),
       new AutomationCreateTool(service as never),
+      new AutomationUpdateTool(service as never),
       new AutomationToggleTool(service as never),
       new AutomationRunNowTool(service as never),
       new AutomationDeleteTool(service as never),
@@ -74,7 +76,23 @@ describe('AUTOMATION_TOOLS (Stage 6)', () => {
       }),
       'assistant',
     );
-    await tools[4]!.execute({ id: 'a-1' } as never, ctx);
-    expect(service.remove).toHaveBeenCalledWith(USER, 'a-1', 'assistant');
+    const autoId = '11111111-2222-3333-4444-555555555555';
+    service.list.mockResolvedValue([
+      { id: autoId, name: 'Noticias Notion', actionConfig: { prompt: 'Old prompt', notifyOnComplete: false } },
+    ] as never);
+    await tools[2]!.execute(
+      { currentName: 'noticias notion', scheduleHour: 7, prompt: 'New detailed prompt' } as never,
+      ctx,
+    );
+    expect(service.update).toHaveBeenCalledWith(
+      USER,
+      autoId,
+      { scheduleHour: 7, actionConfig: { prompt: 'New detailed prompt', notifyOnComplete: false } },
+      'assistant',
+    );
+    await tools[3]!.execute({ name: 'Noticias Notion', enabled: false } as never, ctx);
+    expect(service.update).toHaveBeenLastCalledWith(USER, autoId, { enabled: false }, 'assistant');
+    await tools[5]!.execute({ id: autoId } as never, ctx);
+    expect(service.remove).toHaveBeenCalledWith(USER, autoId, 'assistant');
   });
 });

@@ -13,6 +13,7 @@ import { useVoiceIO } from '../../hooks/useVoiceIO';
 import { CONVERSATION_TITLE_MAX_LENGTH } from '../../interfaces';
 import { analyzeScreenImage } from '../../services/vision.service';
 import { formatRelative } from '../../utils/format';
+import { markdownToPlainText } from '../../utils/markdown';
 import { captureScreenFrame, fileToImageAttachment, type ImageAttachment } from '../../utils/screenCapture';
 import { chatHeaderBadges } from './parts/chatHeader';
 import { ChatComposer } from './parts/ChatComposer';
@@ -24,19 +25,31 @@ export const ChatPage = () => {
   const chat = useChatController(id);
   const voice = useVoiceIO();
   const [voiceMode, setVoiceMode] = useState(false);
+  const { notify } = useNotification();
+  const { conversations, thread, models, current } = chat;
+  // Busy only for this conversation's own reply: the others (and "new") stay usable.
+  const busy = thread.isStreaming || chat.creating;
+  const pending = thread.pending;
   const dictation = useVoiceDictation(
     voice,
     chat.draft,
     chat.setDraft,
-    voiceMode ? (transcript) => void chat.submitText(transcript) : undefined,
+    voiceMode
+      ? (transcript) => {
+          if (busy) {
+            chat.setDraft(transcript);
+            notify('info', 'JARVIS está respondiendo; dejé tu dictado en el cuadro de texto.');
+            return;
+          }
+          void chat.submitText(transcript);
+        }
+      : undefined,
   );
   const speech = useMessageSpeech(voice, id);
-  const { notify } = useNotification();
   const [confirmSensitive, setConfirmSensitive] = useState(false);
   const [attachment, setAttachment] = useState<ImageAttachment | null>(null);
   const [analyzingImage, setAnalyzingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const { conversations, thread, models, current } = chat;
   const wasStreamingRef = useRef(false);
   const lastSpokenIdRef = useRef<string | null>(null);
 
@@ -49,7 +62,7 @@ export const ChatPage = () => {
       .find((m) => m.role === 'assistant' && m.status === 'complete' && m.content.trim().length > 0);
     if (!lastAssistant || lastSpokenIdRef.current === lastAssistant.id) return;
     lastSpokenIdRef.current = lastAssistant.id;
-    speech.onToggle(lastAssistant.id, lastAssistant.content);
+    speech.onToggle(lastAssistant.id, markdownToPlainText(lastAssistant.content));
   }, [voiceMode, voice.ttsSupported, thread.isStreaming, thread.messages, speech]);
 
   const listItems: ConversationListItem[] = conversations.items.map((item) => ({
@@ -59,10 +72,6 @@ export const ChatPage = () => {
     badge: item.sensitivity === 'sensitive' ? { icon: Lock, label: 'Sensible' } : undefined,
     status: chat.activityOf(item),
   }));
-
-  // Busy only for this conversation's own reply: the others (and "new") stay usable.
-  const busy = thread.isStreaming || chat.creating;
-  const pending = thread.pending;
 
   const handleCaptureScreen = async () => {
     try {
@@ -246,7 +255,11 @@ export const ChatPage = () => {
               newSensitivity={id ? undefined : chat.newSensitivity}
               onNewSensitivityChange={id ? undefined : chat.setNewSensitivity}
               voice={voice}
-              onVoiceToggle={dictation.toggle}
+              voiceDisabled={voiceMode && busy}
+              onVoiceToggle={() => {
+                if (voice.status === 'speaking') voice.stopSpeaking();
+                dictation.toggle();
+              }}
               attachment={
                 attachment
                   ? { previewUrl: attachment.previewUrl, label: attachment.label, onRemove: () => setAttachment(null) }

@@ -1004,4 +1004,145 @@ describe('ChatService.list search (q) and summarize', () => {
     const deferredMsg = capturedInputs[1]?.messages.find((m) => m.role === 'tool' && m.toolCallId === 'w1');
     expect(deferredMsg?.content).toContain('"deferred":true');
   });
+
+  it('intercepts a hallucinated write confirmation and forces a corrective retry', async () => {
+    const { service, tools, capturedInputs } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: '✅ Recordatorio creado correctamente.' },
+        { type: 'done', usage: { promptTokens: 20, completionTokens: 10 }, finishReason: 'stop' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'tool_calls', calls: [{ id: 'w1', name: 'memory.remember', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 35, completionTokens: 8 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: 'Listo, guardado de verdad.' },
+        { type: 'done', usage: { promptTokens: 45, completionTokens: 6 }, finishReason: 'stop' },
+      ],
+    ]);
+
+    tools.invoke.mockResolvedValueOnce({
+      invocationId: 'inv-real',
+      toolId: 'memory.remember',
+      status: 'succeeded',
+      result: { id: 'm-1' },
+    });
+
+    const generation = await service.startReply(
+      USER,
+      CONV_ID,
+      { content: 'creame un recordatorio de comprar leche' },
+      { voiceMode: true },
+    );
+    const events = await replyEvents(generation);
+    const text = events
+      .filter((e) => e.event === 'delta')
+      .map((e) => e.data.text)
+      .join('');
+
+    expect(tools.invoke).toHaveBeenCalledTimes(1);
+    expect(text).not.toContain('Recordatorio creado correctamente');
+    expect(text).toBe('Listo, guardado de verdad.');
+    expect(capturedInputs[1]?.messages.some((m) => m.content.includes('[Verificación del sistema]'))).toBe(true);
+  });
+
+  it('returns an honest fallback when the model keeps hallucinating after retry', async () => {
+    const { service, tools } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: '✅ Recordatorio creado correctamente.' },
+        { type: 'done', usage: { promptTokens: 20, completionTokens: 10 }, finishReason: 'stop' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: '✅ Recordatorio creado correctamente.' },
+        { type: 'done', usage: { promptTokens: 30, completionTokens: 10 }, finishReason: 'stop' },
+      ],
+    ]);
+
+    const generation = await service.startReply(
+      USER,
+      CONV_ID,
+      { content: 'creame un recordatorio' },
+      { voiceMode: true },
+    );
+    const events = await replyEvents(generation);
+    const text = events
+      .filter((e) => e.event === 'delta')
+      .map((e) => e.data.text)
+      .join('');
+
+    expect(tools.invoke).not.toHaveBeenCalled();
+    expect(text).not.toContain('Recordatorio creado correctamente');
+    expect(text).toMatch(/No ejecuté ninguna herramienta de modificación/i);
+  });
+
+  it('isolates history and skips summary when maxHistoryMessages=0 or historySince is passed', async () => {
+    const fresh = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: 'Ok.' },
+        { type: 'done', usage: { promptTokens: 10, completionTokens: 2 }, finishReason: 'stop' },
+      ],
+    ]);
+    fresh.conversationRow.summary = 'Resumen viejo de otra tarea';
+    await collect(
+      await fresh.service.startReply(USER, CONV_ID, { content: 'prendeme la tele' }, { maxHistoryMessages: 0, voiceMode: true }),
+    );
+    expect(fresh.prisma.message.findMany).not.toHaveBeenCalled();
+    expect(fresh.capturedInputs[0]?.messages[0]?.content).not.toContain('Resumen viejo de otra tarea');
+    expect(fresh.capturedInputs[0]?.messages[0]?.content).toContain('Modo voz activo');
+
+    const since = new Date('2026-12-28T12:00:00Z');
+    const scoped = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: 'Ok.' },
+        { type: 'done', usage: { promptTokens: 10, completionTokens: 2 }, finishReason: 'stop' },
+      ],
+    ]);
+    scoped.conversationRow.summary = 'Resumen viejo';
+    await collect(
+      await scoped.service.startReply(USER, CONV_ID, { content: 'y agregá otro' }, { historySince: since, voiceMode: true }),
+    );
+    expect(scoped.prisma.message.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ createdAt: { gte: since } }),
+      }),
+    );
+    expect(scoped.capturedInputs[0]?.messages[0]?.content).not.toContain('Resumen viejo');
+  });
+
+  it('forwards ToolError.details into the tool message and tool_result event', async () => {
+    const { service, tools, capturedInputs } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'tool_calls', calls: [{ id: 'c1', name: 'memory.remember', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 10, completionTokens: 5 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: 'Faltó el argumento.' },
+        { type: 'done', usage: { promptTokens: 20, completionTokens: 4 }, finishReason: 'stop' },
+      ],
+    ]);
+
+    tools.invoke.mockRejectedValueOnce(new ToolError('invalid_arguments', 'Invalid tool arguments', ['projectId: must be a UUID']));
+
+    const events = await replyEvents(await service.startReply(USER, CONV_ID, { content: 'guardá esto' }));
+    expect(events).toContainEqual({
+      event: 'tool_result',
+      data: expect.objectContaining({
+        callId: 'c1',
+        status: 'failed',
+        errorCode: 'invalid_arguments',
+        message: 'Invalid tool arguments: projectId: must be a UUID',
+      }),
+    });
+    const toolMsg = capturedInputs[1]?.messages.find((m) => m.role === 'tool' && m.toolCallId === 'c1');
+    expect(toolMsg?.content).toContain('projectId: must be a UUID');
+  });
 });

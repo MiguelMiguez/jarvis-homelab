@@ -46,6 +46,8 @@ export interface PromptToolInfo {
   offeredToolIds?: string[];
   /** Opt-in external integrations belonging to this agent that lack credentials in the server env. */
   unconfiguredIntegrations?: string[];
+  /** True when the turn comes from hands-free voice control (concise plain text, strict task isolation). */
+  voiceMode?: boolean;
 }
 
 const NO_TOOLS: PromptToolInfo = { hasTools: false, hasPersonalTools: false };
@@ -80,6 +82,12 @@ export function buildSystemPrompt(
   if (tools.unconfiguredIntegrations && tools.unconfiguredIntegrations.length > 0) {
     sections.push(
       `Integraciones externas NO configuradas actualmente (NO disponibles en este servidor): ${tools.unconfiguredIntegrations.join(', ')}. Si el usuario pide usarlas, decilo explícitamente y nunca finjas haberlas consultado ni modificado.`,
+    );
+  }
+
+  if (tools.voiceMode) {
+    sections.push(
+      '--- Modo voz activo ---\nRespondé de forma breve y natural en texto plano (sin emojis ni formato Markdown decorativo). Tratá cada nuevo pedido como una tarea independiente salvo referencia explícita al turno anterior. PROHIBIDO confirmar que creaste, editaste, eliminaste o controlaste algo si no recibiste un resultado exitoso de herramienta en este turno.',
     );
   }
 

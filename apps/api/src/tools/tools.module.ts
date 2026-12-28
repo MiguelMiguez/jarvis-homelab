@@ -23,6 +23,7 @@ import {
   AutomationListTool,
   AutomationRunNowTool,
   AutomationToggleTool,
+  AutomationUpdateTool,
 } from './builtin/automation-tools.js';
 import {
   GDRIVE_TOOLS,
@@ -48,6 +49,7 @@ import {
   GithubListWorkflowRunsTool,
   GithubMergePullRequestTool,
   GithubPinnedReposTool,
+  GithubUpdateIssueTool,
 } from './builtin/github-tools.js';
 import {
   HOMELAB_TOOLS,
@@ -76,6 +78,7 @@ import {
 import {
   NOTION_TOOLS,
   NotionAppendBlocksTool,
+  NotionArchivePageTool,
   NotionCreatePageTool,
   NotionQueryDatabaseTool,
   NotionReadPageTool,
@@ -98,6 +101,7 @@ import {
   ReminderCreateTool,
   ReminderDeleteTool,
   ReminderListTool,
+  ReminderUpdateTool,
 } from './builtin/personal-tools.js';
 import {
   PRODUCTIVITY_TOOLS,
@@ -185,6 +189,7 @@ import { ToolsService } from './tools.service.js';
         KnowledgeDeleteNoteTool,
         ReminderListTool,
         ReminderCreateTool,
+        ReminderUpdateTool,
         ReminderCompleteTool,
         ReminderDeleteTool,
         ProductivityAgendaTool,
@@ -202,6 +207,7 @@ import { ToolsService } from './tools.service.js';
         ProductivityDeleteNoteTool,
         AutomationListTool,
         AutomationCreateTool,
+        AutomationUpdateTool,
         AutomationToggleTool,
         AutomationRunNowTool,
         AutomationDeleteTool,
@@ -226,6 +232,7 @@ import { ToolsService } from './tools.service.js';
         NotionCreatePageTool,
         NotionUpdatePageTool,
         NotionAppendBlocksTool,
+        NotionArchivePageTool,
         GdriveSearchTool,
         GdriveReadFileTool,
         GdriveImportToKnowledgeTool,
@@ -240,6 +247,7 @@ import { ToolsService } from './tools.service.js';
         GithubGetPullRequestTool,
         GithubListWorkflowRunsTool,
         GithubCreateIssueTool,
+        GithubUpdateIssueTool,
         GithubCommentIssueTool,
         GithubMergePullRequestTool,
         HostRestartServiceTool,

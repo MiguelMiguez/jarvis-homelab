@@ -334,6 +334,50 @@ export class NotionAppendBlocksTool implements ToolDefinition<NotionAppendBlocks
   }
 }
 
+export class NotionArchivePageArgs {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(300)
+  pageId!: string;
+}
+
+/** L1: archive (move to trash, reversible in Notion) an existing Notion page. */
+@Injectable()
+export class NotionArchivePageTool implements ToolDefinition<NotionArchivePageArgs> {
+  readonly id = 'notion.archive_page';
+  readonly description =
+    'Archiva (envía a la papelera de Notion, reversible) una página existente por ID, slug, URL o título.';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      pageId: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 300,
+        description: 'ID, slug, URL o título de la página de Notion a archivar.',
+      },
+    },
+    required: ['pageId'],
+    additionalProperties: false,
+  };
+  readonly argsType = NotionArchivePageArgs;
+  readonly timeoutMs = 15_000;
+
+  constructor(private readonly notion: NotionClient) {}
+
+  isAvailable(): boolean {
+    return this.notion.isConfigured;
+  }
+
+  execute(args: NotionArchivePageArgs, context: ToolContext) {
+    return this.notion.archivePage(args.pageId, context.signal);
+  }
+}
+
 export const NOTION_TOOLS = [
   NotionSearchTool,
   NotionReadPageTool,
@@ -341,4 +385,5 @@ export const NOTION_TOOLS = [
   NotionCreatePageTool,
   NotionUpdatePageTool,
   NotionAppendBlocksTool,
+  NotionArchivePageTool,
 ];

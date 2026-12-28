@@ -229,6 +229,12 @@ describe('NotionClient', () => {
 
     const appended = await client.appendBlocks(PAGE_ID, 'Nuevo párrafo', new AbortController().signal);
     expect(appended).toEqual({ pageId: PAGE_ID, appendedBlocks: 1 });
+
+    const archived = await client.archivePage(PAGE_ID, new AbortController().signal);
+    expect(archived).toEqual({ id: PAGE_ID, archived: true, url: null });
+    const archiveCall = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit];
+    expect(archiveCall[1].method).toBe('PATCH');
+    expect(JSON.parse(String(archiveCall[1].body))).toEqual({ archived: true });
   });
 
   it('never leaks the token on HTTP auth errors', async () => {

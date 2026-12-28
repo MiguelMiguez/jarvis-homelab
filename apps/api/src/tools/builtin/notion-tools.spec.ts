@@ -3,6 +3,7 @@ import type { AuthenticatedUser } from '../../auth/auth.constants.js';
 import { assertValidTool } from '../tool-registry.js';
 import {
   NotionAppendBlocksTool,
+  NotionArchivePageTool,
   NotionCreatePageTool,
   NotionQueryDatabaseTool,
   NotionReadPageTool,
@@ -31,6 +32,7 @@ describe('Notion tools', () => {
     createPage: vi.fn(async () => ({ id: PAGE_ID, title: 'Nueva', url: null })),
     updatePageTitle: vi.fn(async () => ({ id: PAGE_ID, title: 'Renombrada', url: null })),
     appendBlocks: vi.fn(async () => ({ pageId: PAGE_ID, appendedBlocks: 2 })),
+    archivePage: vi.fn(async () => ({ id: PAGE_ID, archived: true, url: null })),
   };
 
   it('all Notion tools satisfy assertValidTool invariants and privacy rules', () => {
@@ -41,6 +43,7 @@ describe('Notion tools', () => {
       new NotionCreatePageTool(client as never),
       new NotionUpdatePageTool(client as never),
       new NotionAppendBlocksTool(client as never),
+      new NotionArchivePageTool(client as never),
     ];
 
     for (const tool of tools) {
@@ -54,6 +57,7 @@ describe('Notion tools', () => {
     expect(tools[3]!.riskLevel).toBe('L1');
     expect(tools[4]!.riskLevel).toBe('L1');
     expect(tools[5]!.riskLevel).toBe('L1');
+    expect(tools[6]!.riskLevel).toBe('L1');
   });
 
   it('delegates execution and labels read outputs as untrusted data', async () => {
@@ -79,6 +83,11 @@ describe('Notion tools', () => {
     await expect(new NotionAppendBlocksTool(client as never).execute({ pageId: PAGE_ID, content: 'abc' }, ctx)).resolves.toEqual({
       pageId: PAGE_ID,
       appendedBlocks: 2,
+    });
+    await expect(new NotionArchivePageTool(client as never).execute({ pageId: PAGE_ID }, ctx)).resolves.toEqual({
+      id: PAGE_ID,
+      archived: true,
+      url: null,
     });
   });
 });

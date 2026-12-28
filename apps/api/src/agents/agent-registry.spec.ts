@@ -60,6 +60,19 @@ describe('AgentRegistry', () => {
       registry.resolve('auto', 'Revisá https://github.com/MiguelMiguez/jarvis-homelab/pull/12').id,
     ).toBe('developer');
     expect(registry.resolve('auto', 'Prendé la luz del living').id).toBe('home');
+    // Voice commands for TV/home must route strictly to home (including media.play_on_tv) even after memory turns
+    const tvAgent = registry.resolve('auto', 'prendeme la tele', ['creame un recordatorio para mañana']);
+    expect(tvAgent.id).toBe('home');
+    expect(tvAgent.allowedToolPrefixes).toContain('home.');
+    expect(tvAgent.allowedToolPrefixes).toContain('media.play_on_tv');
+    // "pendientes" in reminder queries (including Whisper typo "recordadorios") must not drag productivity tools
+    expect(
+      registry.resolve('auto', 'dictame todos los recordadorios que tengo pendientes').id,
+    ).toBe('memory');
+    // Generic "Ahora" must not bleed an unrelated previous specialist into a new task
+    expect(
+      registry.resolve('auto', 'Ahora prendeme la luz del cuarto', ['creame un proyecto nuevo']).id,
+    ).toBe('home');
     // Generic greeting gets lean core toolset (not all 75+ tools), while explicit orchestrator keeps ['*']
     const greeting = registry.resolve('auto', 'Hola, ¿todo bien?');
     expect(greeting.id).toBe('orchestrator');

@@ -24,6 +24,7 @@ import { HISTORY_MAX_MESSAGES, buildContext, titleFrom } from './chat-context.js
 import { INTERRUPTED_CODE, INTERRUPTED_MESSAGE } from './chat-generation-recovery.service.js';
 import { ChatGenerationRegistry } from './chat-generation.registry.js';
 import type { ChatGeneration, ErrorStreamEvent, ReplyEvent, TerminalEvent } from './chat-generation.js';
+import { claimsUnverifiedMutation, hasMutationIntent } from './mutation-guard.js';
 import type {
   ConversationDetailDto,
   ConversationDto,
@@ -52,7 +53,18 @@ export const TOOL_MESSAGE_TRUNCATION_MARKER = '…[truncado]';
 /** How long POST …/generation/cancel waits for the generation to stop and be persisted. */
 export const CANCEL_WAIT_MS = 3_000;
 export const CONVERSATION_ARCHIVED = 'conversation_archived';
+/** Older user turns must not bleed their specialist agent into unrelated follow-up tasks. */
+export const RECENT_AGENT_CONTINUITY_MS = 10 * 60_000;
 const CANCELLED_MESSAGE = 'Generation cancelled';
+
+export interface StartReplyOptions {
+  /** Only load history messages created at or after this timestamp (also skips conversation summary). */
+  historySince?: Date;
+  /** Cap history messages sent to the model; 0 starts a completely clean context without summary. */
+  maxHistoryMessages?: number;
+  /** Hands-free voice turn: enables voice prompt rules and stricter mutation verification. */
+  voiceMode?: boolean;
+}
 
 /** Bounds a tool message for the model context (the full result stays in ToolInvocation). */
 export function capToolContent(content: string): string {
@@ -144,6 +156,7 @@ interface AgentContext {
   readToolIds: Set<string>;
   writeToolIds: Set<string>;
   maxSteps: number;
+  voiceMode: boolean;
   streamRef: { current: AsyncGenerator<AiStreamEvent> | undefined };
   signal: AbortSignal;
   /** Accumulated over every step (also kept when the reply fails or is cancelled). */
@@ -399,7 +412,12 @@ export class ChatService {
    * caller can still answer with a plain HTTP error. Then the user message and an assistant row
    * (`pending`) are stored and the generation keeps running whatever happens to the connection.
    */
-  async startReply(user: AuthenticatedUser, conversationId: string, dto: SendMessageDto): Promise<ChatGeneration> {
+  async startReply(
+    user: AuthenticatedUser,
+    conversationId: string,
+    dto: SendMessageDto,
+    options?: StartReplyOptions,
+  ): Promise<ChatGeneration> {
     const conversation = await this.findOwned(user, conversationId);
     if (conversation.archivedAt) {
       throw new ConflictException({
@@ -422,20 +440,37 @@ export class ChatService {
       const selectedProvider = route.kind === 'provider' ? route.provider : undefined;
       const isLocal = selectedProvider?.locality === 'local';
 
+      const maxHistory = options?.maxHistoryMessages ?? HISTORY_MAX_MESSAGES;
+      const isolateHistory = options?.maxHistoryMessages === 0 || options?.historySince !== undefined;
+      const historyPromise =
+        maxHistory <= 0
+          ? Promise.resolve([])
+          : this.prisma.message.findMany({
+              // Only finished turns: failed, cancelled or interrupted replies are shown but not fed back.
+              where: {
+                conversationId,
+                status: 'complete',
+                ...(options?.historySince && { createdAt: { gte: options.historySince } }),
+              },
+              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+              take: maxHistory,
+              select: { role: true, content: true, createdAt: true },
+            });
+
       const [history, personalContext] = await Promise.all([
-        this.prisma.message.findMany({
-          // Only finished turns: failed, cancelled or interrupted replies are shown but not fed back.
-          where: { conversationId, status: 'complete' },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          take: HISTORY_MAX_MESSAGES,
-          select: { role: true, content: true },
-        }),
+        historyPromise,
         isLocal ? this.profile.getPromptContext(user, dto.content) : Promise.resolve(undefined),
       ]);
 
       // Resolve logical specialist agent (sequential, least-privilege tool scope + follow-up continuity).
+      const continuityCutoffMs = Date.now() - RECENT_AGENT_CONTINUITY_MS;
       const recentUserMessages = history
-        .filter((m) => m.role === 'user')
+        .filter((m) => {
+          if (m.role !== 'user') return false;
+          const created = (m as { createdAt?: Date }).createdAt;
+          if (!created) return true;
+          return created.getTime() >= continuityCutoffMs;
+        })
         .slice(0, 3)
         .map((m) => m.content);
       const activeAgent = this.agents?.resolve(dto.agentId, dto.content, recentUserMessages);
@@ -456,8 +491,9 @@ export class ChatService {
         parameters: t.parameters,
       }));
 
+      const voiceMode = Boolean(options?.voiceMode);
       const workingMessages: ChatMessage[] = buildContext(
-        history.reverse(),
+        [...history].reverse(),
         dto.content,
         personalContext,
         {
@@ -465,8 +501,9 @@ export class ChatService {
           hasPersonalTools: offeredTools.some((t) => t.personal === true),
           offeredToolIds: offeredTools.map((t) => t.id),
           ...(unconfiguredIntegrations.length > 0 && { unconfiguredIntegrations }),
+          ...(voiceMode && { voiceMode }),
         },
-        conversation.summary,
+        isolateHistory ? null : conversation.summary,
         activeAgent,
       );
 
@@ -544,6 +581,7 @@ export class ChatService {
         readToolIds: new Set(offeredTools.filter((t) => t.category === 'read').map((t) => t.id)),
         writeToolIds: new Set(offeredTools.filter((t) => t.category === 'write').map((t) => t.id)),
         maxSteps: activeAgent?.maxSteps ?? MAX_AGENT_STEPS,
+        voiceMode,
         streamRef: { current: activeStream },
         signal,
         usage: { promptTokens: 0, completionTokens: 0 },
@@ -608,14 +646,19 @@ export class ChatService {
    */
   private async runAgentLoop(ctx: AgentContext, emit: (event: ReplyEvent) => void): Promise<FinishReason> {
     let lastFinishReason: FinishReason = 'stop';
+    const succeededWriteTools: string[] = [];
+    const pendingApprovalTools: string[] = [];
+    const failedTools: { toolId: string; errorCode: string; message: string }[] = [];
+    let mutationRetryCount = 0;
+    const mutationIntent = hasMutationIntent(ctx.dto.content);
 
     try {
       for (let step = 0; step < ctx.maxSteps; step++) {
         throwIfAborted(ctx.signal);
+        const allowTools = step < ctx.maxSteps - 1 && ctx.toolSpecs.length > 0;
         let stream = ctx.streamRef.current;
         if (!stream) {
           // On the final step, omit tools so the model must produce a final text answer.
-          const allowTools = step < ctx.maxSteps - 1 && ctx.toolSpecs.length > 0;
           stream = this.ai.streamChat({
             userId: ctx.user.id,
             conversationId: ctx.conversationId,
@@ -634,6 +677,12 @@ export class ChatService {
           ctx.streamRef.current = stream;
         }
 
+        const bufferStepText =
+          ctx.writeToolIds.size > 0 &&
+          succeededWriteTools.length === 0 &&
+          pendingApprovalTools.length === 0 &&
+          (ctx.voiceMode || mutationIntent || failedTools.length > 0);
+
         let stepText = '';
         const stepCalls: ToolCall[] = [];
 
@@ -641,7 +690,9 @@ export class ChatService {
           if (event.type === 'start') continue;
           if (event.type === 'delta') {
             stepText += event.text;
-            emit({ event: 'delta', data: { text: event.text } });
+            if (!bufferStepText) {
+              emit({ event: 'delta', data: { text: event.text } });
+            }
           } else if (event.type === 'tool_calls') {
             stepCalls.push(...event.calls);
           } else if (event.type === 'done') {
@@ -652,7 +703,44 @@ export class ChatService {
         }
         ctx.streamRef.current = undefined;
 
-        if (stepCalls.length === 0 || step === ctx.maxSteps - 1) return lastFinishReason;
+        if (stepCalls.length === 0) {
+          if (bufferStepText && claimsUnverifiedMutation(stepText)) {
+            if (mutationRetryCount === 0 && step < ctx.maxSteps - 1 && ctx.toolSpecs.length > 0) {
+              mutationRetryCount += 1;
+              this.logger.warn(
+                `Intercepted unverified mutation claim in conversation ${ctx.conversationId}; forcing corrective retry.`,
+              );
+              const writeList = [...ctx.writeToolIds].join(', ');
+              ctx.workingMessages.push({ role: 'assistant', content: stepText });
+              ctx.workingMessages.push({
+                role: 'user',
+                content:
+                  `[Verificación del sistema] Tu respuesta anterior afirmó haber ejecutado una acción, pero NO se completó ninguna herramienta de escritura real en este turno. ` +
+                  `Invocá ahora la herramienta real correspondiente (${writeList}) con argumentos válidos; si no podés realizar la acción o falta información, decilo con honestidad sin afirmar que se realizó.`,
+              });
+              continue;
+            }
+            const honestMessage =
+              failedTools.length > 0
+                ? `No se completó la acción solicitada. Error real: ${failedTools
+                    .map((f) => `${f.toolId}: ${f.message}`)
+                    .join(' | ')}.`
+                : 'No ejecuté ninguna herramienta de modificación en este turno, por lo que no se realizó ningún cambio. Intentá reformular el pedido indicando exactamente qué acción necesitás.';
+            emit({ event: 'delta', data: { text: honestMessage } });
+            return lastFinishReason;
+          }
+          if (bufferStepText && stepText) {
+            emit({ event: 'delta', data: { text: stepText } });
+          }
+          return lastFinishReason;
+        }
+
+        if (step === ctx.maxSteps - 1) {
+          if (bufferStepText && stepText && !claimsUnverifiedMutation(stepText)) {
+            emit({ event: 'delta', data: { text: stepText } });
+          }
+          return lastFinishReason;
+        }
 
         // Record the model's tool calls and execute each through ToolsService (validated + audited).
         ctx.workingMessages.push({ role: 'assistant', content: stepText, toolCalls: stepCalls });
@@ -686,6 +774,9 @@ export class ChatService {
               providerLocality: ctx.locality,
             });
             if (outcome.status === 'succeeded') {
+              if (ctx.writeToolIds.has(call.name)) {
+                succeededWriteTools.push(call.name);
+              }
               emit({
                 event: 'tool_result',
                 data: { callId: call.id, toolId: call.name, status: 'succeeded', invocationId: outcome.invocationId },
@@ -697,6 +788,9 @@ export class ChatService {
                 content: capToolContent(JSON.stringify(outcome.result ?? null)),
               });
             } else {
+              if (ctx.writeToolIds.has(call.name)) {
+                pendingApprovalTools.push(call.name);
+              }
               emit({
                 event: 'tool_result',
                 data: {
@@ -722,7 +816,10 @@ export class ChatService {
             }
           } catch (error) {
             const errorCode = error instanceof ToolError ? error.code : 'execution_failed';
-            const message = error instanceof ToolError ? error.message : 'Tool execution failed';
+            const baseMessage = error instanceof ToolError ? error.message : 'Tool execution failed';
+            const details = error instanceof ToolError && error.details?.length ? error.details : undefined;
+            const message = details ? `${baseMessage}: ${details.join('; ')}` : baseMessage;
+            failedTools.push({ toolId: call.name, errorCode, message });
             emit({
               event: 'tool_result',
               data: { callId: call.id, toolId: call.name, status: 'failed', errorCode, message },
@@ -731,7 +828,7 @@ export class ChatService {
               role: 'tool',
               toolCallId: call.id,
               name: call.name,
-              content: JSON.stringify({ error: errorCode, message }),
+              content: JSON.stringify({ error: errorCode, message: baseMessage, ...(details && { details }) }),
             });
           }
         }

@@ -109,4 +109,28 @@ describe('ChatComposer mic button', () => {
     expect(button).toContain('Entrada de voz: Voz local (Wyoming Whisper) no está configurada en el servidor');
     expect(button).toContain('aria-disabled="true"');
   });
+
+  it('voiceDisabled: disables only the mic button while awaiting voice reply', () => {
+    const html = renderToStaticMarkup(
+      createElement(ChatComposer, {
+        draft: '',
+        onDraftChange: noop,
+        onSubmit: noop,
+        onCancel: noop,
+        busy: false,
+        disabled: false,
+        provider: 'ollama',
+        onProviderChange: noop,
+        providerOptions: [{ value: 'ollama', label: 'ollama' }],
+        model: '',
+        onModelChange: noop,
+        modelOptions: [],
+        modelsLoading: false,
+        voice: voice('idle'),
+        voiceDisabled: true,
+        onVoiceToggle: noop,
+      }),
+    );
+    expect(micButton(html)).toContain('disabled=""');
+  });
 });

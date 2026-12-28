@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { instanceToPlain, plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import type { ProviderLocality } from '../ai/llm.types.js';
@@ -258,8 +258,16 @@ export class ToolsService {
       return { invocationId: invocation.id, toolId: tool.id, status: 'succeeded', result: JSON.parse(serialized) as unknown };
     } catch (error) {
       const toolError =
-        error instanceof ToolError ? error : new ToolError('execution_failed', 'The tool failed to execute');
-      if (!(error instanceof ToolError)) {
+        error instanceof ToolError
+          ? error
+          : error instanceof BadRequestException || error instanceof NotFoundException
+            ? new ToolError('invalid_arguments', error.message)
+            : new ToolError('execution_failed', 'The tool failed to execute');
+      if (
+        !(error instanceof ToolError) &&
+        !(error instanceof BadRequestException) &&
+        !(error instanceof NotFoundException)
+      ) {
         // Details stay in the server log; the client only gets a stable code.
         this.logger.error(`Tool ${tool.id} failed: ${error instanceof Error ? error.message : 'unknown error'}`);
       }

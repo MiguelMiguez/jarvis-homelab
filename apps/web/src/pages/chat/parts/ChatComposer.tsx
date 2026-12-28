@@ -44,6 +44,8 @@ interface ChatComposerProps {
   newSensitivity?: ConversationSensitivity;
   onNewSensitivityChange?: (value: ConversationSensitivity) => void;
   voice: VoiceInputState;
+  /** Disables only the microphone button (e.g. while voice mode is awaiting a reply). */
+  voiceDisabled?: boolean;
   /** Mic button: starts recording, or stops it and dictates the transcript into the draft. */
   onVoiceToggle: () => void;
   /** Optional local screen capture & image attachment controls (ADR-0028). */
@@ -80,6 +82,7 @@ export const ChatComposer = ({
   newSensitivity,
   onNewSensitivityChange,
   voice,
+  voiceDisabled = false,
   onVoiceToggle,
   attachment,
   onCaptureScreen,
@@ -132,7 +135,9 @@ export const ChatComposer = ({
     });
   }
 
-  const leadingActions: IconButtonAction[] = [voiceInputAction(voice, onVoiceToggle, disabled || analyzingImage)];
+  const leadingActions: IconButtonAction[] = [
+    voiceInputAction(voice, onVoiceToggle, disabled || analyzingImage || voiceDisabled),
+  ];
   if (onCaptureScreen) {
     leadingActions.push({
       id: 'capture-screen',

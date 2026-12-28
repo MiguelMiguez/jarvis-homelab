@@ -663,6 +663,23 @@ export class NotionClient {
     return { pageId: safeId, appendedBlocks: children.length };
   }
 
+  async archivePage(pageId: string, signal: AbortSignal): Promise<{ id: string; archived: true; url: string | null }> {
+    const safeId = await this.resolvePageId(pageId, signal);
+    const updated = await this.request<RawNotionObject>(
+      `/pages/${safeId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ archived: true }),
+      },
+      signal,
+    );
+    return {
+      id: updated.id ?? safeId,
+      archived: true,
+      url: updated.url ?? null,
+    };
+  }
+
   private requireConfig() {
     const cfg = this.config.notion;
     if (!cfg) {

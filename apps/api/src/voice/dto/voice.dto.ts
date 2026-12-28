@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBase64, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsBase64, IsBoolean, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class VoiceStatusDto {
   @ApiProperty()
@@ -69,4 +69,12 @@ export class SatelliteTurnRequestDto extends TranscribeRequestDto {
   @IsOptional()
   @IsIn(['audio', 'text'])
   replyMode?: 'audio' | 'text';
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'When true, starts an isolated voice context without prior conversation history.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  newSession?: boolean;
 }

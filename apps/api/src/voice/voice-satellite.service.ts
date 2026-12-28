@@ -11,6 +11,29 @@ import { extractPcmFromWav } from './wav-utils.js';
 import { WyomingClient } from './wyoming.client.js';
 
 export const SATELLITE_CONVERSATION_TITLE = 'Voz manos libres';
+/** Inactivity gap after which a voice conversation automatically starts a clean context. */
+export const VOICE_SESSION_IDLE_RESET_MS = 90_000;
+
+const WAKE_WORD_PREFIX_RE =
+  /^\s*(?:(?:hey|che|ok|oye|hola|ey)[\s,!.:;-]+)?(?:jarvis|charvis|yarvis|sharvis|harvis|jarbis|charbis)(?:[\s,!.:;-]+|$)/i;
+
+/** Removes a leading wake-word greeting only when meaningful command text follows it. */
+export function stripWakeWordPrefix(text: string): string {
+  const trimmed = text.trim();
+  const stripped = trimmed.replace(WAKE_WORD_PREFIX_RE, '').trim();
+  return stripped.length >= 2 ? stripped : trimmed;
+}
+
+/** Strips basic Markdown decorations and status emojis before sending text to Piper TTS. */
+export function sanitizeForSpeech(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_`#>~]+/g, '')
+    .replace(/(?:✅|⚠️|❌|ℹ️|🤖|🔧|📋)+/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 const WHISPER_HALLUCINATIONS = new Set<string>([
   'suscribete',
@@ -112,6 +135,7 @@ function writeNdjson(res: Response, payload: Record<string, unknown>): void {
 @Injectable()
 export class VoiceSatelliteService {
   private readonly logger = new Logger(VoiceSatelliteService.name);
+  private readonly sessions = new Map<string, { startedAt: Date; lastTurnAt: Date }>();
 
   constructor(
     private readonly config: AppConfigService,
@@ -167,7 +191,7 @@ export class VoiceSatelliteService {
       if (filtered) {
         this.logger.debug('Ignored Whisper silence hallucination');
       }
-      const transcript = filtered ? '' : rawTranscript;
+      const transcript = filtered ? '' : stripWakeWordPrefix(rawTranscript);
       writeNdjson(res, { type: 'transcript', text: transcript, conversationId: conversation.id });
 
       if (!transcript || closed) {
@@ -176,7 +200,25 @@ export class VoiceSatelliteService {
         return;
       }
 
-      const generation = await this.chat.startReply(user, conversation.id, { content: transcript });
+      const now = new Date();
+      const prevSession = this.sessions.get(conversation.id);
+      const expired = !prevSession || now.getTime() - prevSession.lastTurnAt.getTime() > VOICE_SESSION_IDLE_RESET_MS;
+      const startFresh = dto.newSession === true || expired;
+      const startOptions = startFresh
+        ? { maxHistoryMessages: 0, voiceMode: true }
+        : { historySince: prevSession.startedAt, voiceMode: true };
+      if (startFresh) {
+        this.sessions.set(conversation.id, { startedAt: now, lastTurnAt: now });
+      } else {
+        prevSession.lastTurnAt = now;
+      }
+
+      const generation = await this.chat.startReply(
+        user,
+        conversation.id,
+        { content: transcript },
+        startOptions,
+      );
       cancelGeneration = () => this.chat.cancelGeneration(user, conversation.id).catch(() => undefined);
 
       const splitter = new SentenceStreamSplitter();
@@ -186,15 +228,17 @@ export class VoiceSatelliteService {
 
       const enqueueSentence = (sentence: string) => {
         if (replyMode !== 'audio') return;
+        const spoken = sanitizeForSpeech(sentence);
+        if (!spoken) return;
         const idx = sentenceIndex++;
         synthChain = synthChain.then(async () => {
           if (closed) return;
-          const audioWav = await this.wyoming.synthesize(sentence);
+          const audioWav = await this.wyoming.synthesize(spoken);
           if (closed) return;
           writeNdjson(res, {
             type: 'audio',
             index: idx,
-            text: sentence,
+            text: spoken,
             audioBase64: audioWav.toString('base64'),
             mimeType: 'audio/wav',
           });

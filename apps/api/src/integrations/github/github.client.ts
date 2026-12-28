@@ -413,6 +413,44 @@ export class GithubClient {
     };
   }
 
+  async updateIssue(
+    owner: string | undefined,
+    repo: string,
+    issueNumber: number,
+    input: { title?: string; body?: string; state?: 'open' | 'closed'; labels?: string[] },
+    signal: AbortSignal,
+  ): Promise<{ number: number; title: string; state: string; labels: string[]; url: string }> {
+    if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
+      throw new ToolError('invalid_arguments', 'issueNumber debe ser un entero positivo.');
+    }
+    const payload: Record<string, unknown> = {};
+    if (input.title !== undefined) {
+      const trimmed = input.title.trim();
+      if (!trimmed) throw new ToolError('invalid_arguments', 'El título del issue no puede estar vacío.');
+      payload.title = trimmed;
+    }
+    if (input.body !== undefined) payload.body = input.body;
+    if (input.state !== undefined) payload.state = input.state;
+    if (input.labels !== undefined) payload.labels = input.labels;
+    if (Object.keys(payload).length === 0) {
+      throw new ToolError('invalid_arguments', 'Indicá al menos un campo a modificar (title, body, state o labels).');
+    }
+    const cfg = this.requireConfig();
+    const slug = resolveRepoSlug(owner, repo, cfg.defaultOwner);
+    const updated = await this.request<RawGithubIssue>(
+      `/repos/${slug.owner}/${slug.repo}/issues/${issueNumber}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      signal,
+    );
+    return {
+      number: updated.number ?? issueNumber,
+      title: sanitize(updated.title ?? input.title, 200),
+      state: updated.state ?? input.state ?? 'unknown',
+      labels: (updated.labels ?? []).map((l) => sanitize(l.name, 50)).filter(Boolean),
+      url: updated.html_url ?? '',
+    };
+  }
+
   async commentIssue(
     owner: string | undefined,
     repo: string,

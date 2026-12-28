@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsIn,
@@ -12,15 +13,23 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import type { MemoryCategory, MemoryKind, MemoryStatus, ReminderStatus } from '../../generated/prisma/client.js';
+import type {
+  KnowledgeSourceType,
+  MemoryCategory,
+  MemoryKind,
+  MemoryStatus,
+  ReminderStatus,
+} from '../../generated/prisma/client.js';
 import {
+  KNOWLEDGE_SOURCE_TYPES,
   MEMORY_CATEGORIES,
   MEMORY_KINDS,
   MEMORY_STATUSES,
   REMINDER_STATUSES,
 } from '../../profile/dto/profile.dto.js';
-import { formatLocalDateTime } from '../../profile/locale.js';
+import { DEFAULT_TIMEZONE, formatLocalDateTime, normalizeReminderDueAt } from '../../profile/locale.js';
 import { ProfileService, type ChangeOrigin } from '../../profile/profile.service.js';
+import { ToolError } from '../tool-error.js';
 import {
   NO_PARAMETERS,
   NoArguments,
@@ -28,6 +37,13 @@ import {
   type ToolDefinition,
   type ToolParametersSchema,
 } from '../tool.types.js';
+import { isUuid, normalizeLookup, resolveUniqueEntity } from './entity-match.js';
+
+function normalizeDueAtTransform({ value }: { value: unknown }): unknown {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}(?::\d{2})?)$/.test(trimmed) ? trimmed.replace(' ', 'T') : trimmed;
+}
 
 /** Max items a list tool returns (keeps results well under MAX_TOOL_RESULT_BYTES and the model context). */
 export const LIST_TOOL_MAX_LIMIT = 50;
@@ -490,6 +506,11 @@ export class ReminderListArgs {
   status?: ReminderStatus;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  query?: string;
+
+  @IsOptional()
   @IsInt()
   @Min(1)
   @Max(LIST_TOOL_MAX_LIMIT)
@@ -500,7 +521,7 @@ export class ReminderListArgs {
 @Injectable()
 export class ReminderListTool implements ToolDefinition<ReminderListArgs> {
   readonly id = 'reminder.list';
-  readonly description = 'Lista los recordatorios del usuario (por defecto los pendientes).';
+  readonly description = 'Lista los recordatorios del usuario (por defecto los pendientes), opcionalmente filtrados por texto.';
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -513,6 +534,11 @@ export class ReminderListTool implements ToolDefinition<ReminderListArgs> {
         enum: [...REMINDER_STATUSES],
         description: 'Estado a filtrar: pending (por defecto), completed o cancelled.',
       },
+      query: {
+        type: 'string',
+        maxLength: 200,
+        description: 'Filtro opcional de texto en título o notas (insensible a acentos/mayúsculas).',
+      },
       limit: LIMIT_PARAMETER,
     },
     additionalProperties: false,
@@ -522,10 +548,25 @@ export class ReminderListTool implements ToolDefinition<ReminderListArgs> {
   constructor(private readonly profile: ProfileService) {}
 
   async execute(args: ReminderListArgs, context: ToolContext) {
-    const { items, truncated } = await limited(args.limit, (take) =>
-      this.profile.listReminders(context.user, { status: args.status ?? 'pending', limit: take }),
-    );
-    return { count: items.length, truncated, reminders: items };
+    const query = args.query?.trim();
+    if (!query) {
+      const { items, truncated } = await limited(args.limit, (take) =>
+        this.profile.listReminders(context.user, { status: args.status ?? 'pending', limit: take }),
+      );
+      return { count: items.length, truncated, reminders: items };
+    }
+    const needle = normalizeLookup(query);
+    const all = await this.profile.listReminders(context.user, {
+      status: args.status ?? 'pending',
+      limit: LIST_TOOL_MAX_LIMIT,
+    });
+    const matched = all.filter((r) => {
+      const hay = `${normalizeLookup(r.title)} ${normalizeLookup(r.notes ?? '')}`;
+      return needle.length > 0 && hay.includes(needle);
+    });
+    const take = args.limit ?? LIST_TOOL_DEFAULT_LIMIT;
+    const items = matched.slice(0, take);
+    return { count: items.length, truncated: matched.length > take, reminders: items };
   }
 }
 
@@ -535,6 +576,7 @@ export class ReminderCreateArgs {
   @MaxLength(200)
   title!: string;
 
+  @Transform(normalizeDueAtTransform)
   @IsISO8601()
   dueAt!: string;
 
@@ -548,7 +590,8 @@ export class ReminderCreateArgs {
 @Injectable()
 export class ReminderCreateTool implements ToolDefinition<ReminderCreateArgs> {
   readonly id = 'reminder.create';
-  readonly description = 'Crea un recordatorio con título y fecha/hora ISO-8601 para el usuario actual.';
+  readonly description =
+    'Crea un recordatorio con título y fecha/hora ISO-8601 para el usuario actual (si omitís zona horaria, usa automáticamente la zona horaria del usuario).';
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -559,7 +602,8 @@ export class ReminderCreateTool implements ToolDefinition<ReminderCreateArgs> {
       title: { type: 'string', minLength: 1, maxLength: 200, description: 'Título breve del recordatorio.' },
       dueAt: {
         type: 'string',
-        description: 'Fecha y hora en formato ISO-8601 con zona horaria (ej. 2026-12-23T09:00:00-03:00).',
+        description:
+          'Fecha y hora en formato ISO-8601 (ej. 2026-12-23T09:00:00-03:00 o 2026-12-23 09:00). Si no trae offset se interpreta en la zona horaria local del usuario.',
       },
       notes: { type: 'string', maxLength: 1000, description: 'Notas adicionales opcionales.' },
     },
@@ -570,25 +614,86 @@ export class ReminderCreateTool implements ToolDefinition<ReminderCreateArgs> {
 
   constructor(private readonly profile: ProfileService) {}
 
-  execute(args: ReminderCreateArgs, context: ToolContext) {
+  async execute(args: ReminderCreateArgs, context: ToolContext) {
+    const profile = await this.profile.getProfile(context.user);
+    const dueAt = normalizeReminderDueAt(args.dueAt, profile?.timezone ?? DEFAULT_TIMEZONE);
     return this.profile.createReminder(
       context.user,
-      { title: args.title, dueAt: args.dueAt, notes: args.notes },
+      { title: args.title, dueAt, notes: args.notes },
       originOf(context),
     );
   }
 }
 
-export class ReminderCompleteArgs {
-  @IsUUID()
-  reminderId!: string;
+async function resolveReminderId(
+  profile: ProfileService,
+  user: ToolContext['user'],
+  rawId?: string,
+  rawTitle?: string,
+): Promise<string> {
+  const candidate = rawId?.trim() || rawTitle?.trim();
+  if (!candidate) {
+    throw new ToolError('invalid_arguments', 'Indicá reminderId o currentTitle/title del recordatorio.');
+  }
+  if (isUuid(candidate)) return candidate;
+
+  const pending = await profile.listReminders(user, { status: 'pending', limit: LIST_TOOL_MAX_LIMIT });
+  try {
+    return resolveUniqueEntity(pending, candidate, {
+      label: 'recordatorio',
+      getId: (r) => r.id,
+      getNames: (r) => [r.title],
+    }).id;
+  } catch {
+    const all = await profile.listReminders(user, { limit: LIST_TOOL_MAX_LIMIT });
+    return resolveUniqueEntity(all, candidate, {
+      label: 'recordatorio',
+      getId: (r) => r.id,
+      getNames: (r) => [r.title],
+    }).id;
+  }
 }
 
-/** L1: mark one of the current user's reminders as completed. */
+export class ReminderUpdateArgs {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  reminderId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  currentTitle?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  title?: string;
+
+  @IsOptional()
+  @Transform(normalizeDueAtTransform)
+  @IsISO8601()
+  dueAt?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1_000)
+  notes?: string;
+
+  @IsOptional()
+  @IsIn(REMINDER_STATUSES)
+  status?: ReminderStatus;
+}
+
+/** L1: edit title, due date, notes or status of an existing reminder by UUID or title. */
 @Injectable()
-export class ReminderCompleteTool implements ToolDefinition<ReminderCompleteArgs> {
-  readonly id = 'reminder.complete';
-  readonly description = 'Marca como completado un recordatorio del usuario actual por su ID.';
+export class ReminderUpdateTool implements ToolDefinition<ReminderUpdateArgs> {
+  readonly id = 'reminder.update';
+  readonly description =
+    'Actualiza el título, fecha/hora, notas o estado de un recordatorio existente. Acepta UUID en reminderId o el título actual en currentTitle (resolución aproximada).';
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -596,17 +701,95 @@ export class ReminderCompleteTool implements ToolDefinition<ReminderCompleteArgs
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
-      reminderId: { type: 'string', format: 'uuid', description: 'UUID del recordatorio a completar.' },
+      reminderId: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'UUID del recordatorio (o título actual si no tenés el UUID).',
+      },
+      currentTitle: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'Título actual del recordatorio a modificar.',
+      },
+      title: { type: 'string', minLength: 1, maxLength: 200, description: 'Nuevo título.' },
+      dueAt: {
+        type: 'string',
+        description: 'Nueva fecha/hora ISO-8601 (si no trae offset se interpreta en la zona horaria del usuario).',
+      },
+      notes: { type: 'string', maxLength: 1000, description: 'Nuevas notas.' },
+      status: { type: 'string', enum: [...REMINDER_STATUSES], description: 'Nuevo estado: pending, completed o cancelled.' },
     },
-    required: ['reminderId'],
     additionalProperties: false,
   };
-  readonly argsType = ReminderCompleteArgs;
+  readonly argsType = ReminderUpdateArgs;
 
   constructor(private readonly profile: ProfileService) {}
 
-  execute(args: ReminderCompleteArgs, context: ToolContext) {
-    return this.profile.updateReminder(context.user, args.reminderId, { status: 'completed' }, originOf(context));
+  async execute(args: ReminderUpdateArgs, context: ToolContext) {
+    if (
+      args.title === undefined &&
+      args.dueAt === undefined &&
+      args.notes === undefined &&
+      args.status === undefined
+    ) {
+      throw new ToolError(
+        'invalid_arguments',
+        'Indicá al menos un campo a modificar (title, dueAt, notes o status).',
+      );
+    }
+    const id = await resolveReminderId(this.profile, context.user, args.reminderId, args.currentTitle);
+    const patch: { title?: string; dueAt?: string; notes?: string; status?: ReminderStatus } = {};
+    if (args.title !== undefined) patch.title = args.title;
+    if (args.notes !== undefined) patch.notes = args.notes;
+    if (args.status !== undefined) patch.status = args.status;
+    if (args.dueAt !== undefined) {
+      const profile = await this.profile.getProfile(context.user);
+      patch.dueAt = normalizeReminderDueAt(args.dueAt, profile?.timezone ?? DEFAULT_TIMEZONE);
+    }
+    return this.profile.updateReminder(context.user, id, patch, originOf(context));
+  }
+}
+
+export class ReminderTargetArgs {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  reminderId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  title?: string;
+}
+
+/** L1: mark one of the current user's reminders as completed. */
+@Injectable()
+export class ReminderCompleteTool implements ToolDefinition<ReminderTargetArgs> {
+  readonly id = 'reminder.complete';
+  readonly description = 'Marca como completado un recordatorio del usuario actual por UUID o título.';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      reminderId: { type: 'string', minLength: 1, maxLength: 200, description: 'UUID o título del recordatorio a completar.' },
+      title: { type: 'string', minLength: 1, maxLength: 200, description: 'Título del recordatorio si no tenés el UUID.' },
+    },
+    additionalProperties: false,
+  };
+  readonly argsType = ReminderTargetArgs;
+
+  constructor(private readonly profile: ProfileService) {}
+
+  async execute(args: ReminderTargetArgs, context: ToolContext) {
+    const id = await resolveReminderId(this.profile, context.user, args.reminderId, args.title);
+    return this.profile.updateReminder(context.user, id, { status: 'completed' }, originOf(context));
   }
 }
 
@@ -678,6 +861,10 @@ export class KnowledgeDeleteNoteArgs {
   @MinLength(1)
   @MaxLength(200)
   title?: string;
+
+  @IsOptional()
+  @IsIn(KNOWLEDGE_SOURCE_TYPES)
+  sourceType?: KnowledgeSourceType;
 }
 
 /** L1: delete a document/note from the personal RAG knowledge base. */
@@ -685,7 +872,7 @@ export class KnowledgeDeleteNoteArgs {
 export class KnowledgeDeleteNoteTool implements ToolDefinition<KnowledgeDeleteNoteArgs> {
   readonly id = 'knowledge.delete_note';
   readonly description =
-    'Elimina un documento o nota de la base de conocimiento RAG por sourceKey o por título exacto/coincidente.';
+    'Elimina un documento o nota de la base de conocimiento RAG por sourceKey o por título exacto/coincidente (soporta note, project_doc y conversation_summary).';
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -695,6 +882,11 @@ export class KnowledgeDeleteNoteTool implements ToolDefinition<KnowledgeDeleteNo
     properties: {
       sourceKey: { type: 'string', maxLength: 200, description: 'Clave sourceKey devuelta por knowledge.navigate.' },
       title: { type: 'string', maxLength: 200, description: 'Título del documento si no tenés sourceKey.' },
+      sourceType: {
+        type: 'string',
+        enum: [...KNOWLEDGE_SOURCE_TYPES],
+        description: 'Tipo opcional de documento (note, project_doc o conversation_summary).',
+      },
     },
     additionalProperties: false,
   };
@@ -704,30 +896,34 @@ export class KnowledgeDeleteNoteTool implements ToolDefinition<KnowledgeDeleteNo
 
   async execute(args: KnowledgeDeleteNoteArgs, context: ToolContext) {
     let sourceKey = args.sourceKey?.trim();
+    let sourceType: KnowledgeSourceType | undefined = args.sourceType;
     if (!sourceKey && args.title?.trim()) {
       const docs = await this.profile.listKnowledgeDocuments(context.user, {});
+      const filtered = sourceType ? docs.filter((d) => d.sourceType === sourceType) : docs;
       const target = args.title.trim().toLowerCase();
-      const match = docs.find((d) => d.title.toLowerCase() === target) ?? docs.find((d) => d.title.toLowerCase().includes(target));
+      const match =
+        filtered.find((d) => d.title.toLowerCase() === target) ??
+        filtered.find((d) => d.title.toLowerCase().includes(target));
       sourceKey = match?.sourceKey;
+      sourceType = sourceType ?? match?.sourceType;
+    } else if (sourceKey && !sourceType) {
+      const docs = await this.profile.listKnowledgeDocuments(context.user, {});
+      sourceType = docs.find((d) => d.sourceKey === sourceKey)?.sourceType;
     }
     if (!sourceKey) {
       return { deleted: false, message: 'No se encontró el documento de conocimiento para eliminar.' };
     }
-    await this.profile.deleteKnowledgeDocument(context.user, { sourceType: 'note', sourceKey }, originOf(context));
-    return { deleted: true, sourceKey };
+    const resolvedType: KnowledgeSourceType = sourceType ?? 'note';
+    await this.profile.deleteKnowledgeDocument(context.user, { sourceType: resolvedType, sourceKey }, originOf(context));
+    return { deleted: true, sourceType: resolvedType, sourceKey };
   }
-}
-
-export class ReminderDeleteArgs {
-  @IsUUID()
-  reminderId!: string;
 }
 
 /** L1: delete a reminder owned by the current user. */
 @Injectable()
-export class ReminderDeleteTool implements ToolDefinition<ReminderDeleteArgs> {
+export class ReminderDeleteTool implements ToolDefinition<ReminderTargetArgs> {
   readonly id = 'reminder.delete';
-  readonly description = 'Elimina un recordatorio del usuario actual por su ID (usá reminder.list o knowledge.navigate antes).';
+  readonly description = 'Elimina un recordatorio del usuario actual por UUID o título.';
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -735,18 +931,19 @@ export class ReminderDeleteTool implements ToolDefinition<ReminderDeleteArgs> {
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
-      reminderId: { type: 'string', format: 'uuid', description: 'UUID del recordatorio a eliminar.' },
+      reminderId: { type: 'string', minLength: 1, maxLength: 200, description: 'UUID o título del recordatorio a eliminar.' },
+      title: { type: 'string', minLength: 1, maxLength: 200, description: 'Título del recordatorio si no tenés el UUID.' },
     },
-    required: ['reminderId'],
     additionalProperties: false,
   };
-  readonly argsType = ReminderDeleteArgs;
+  readonly argsType = ReminderTargetArgs;
 
   constructor(private readonly profile: ProfileService) {}
 
-  async execute(args: ReminderDeleteArgs, context: ToolContext) {
-    await this.profile.deleteReminder(context.user, args.reminderId, originOf(context));
-    return { deleted: true, reminderId: args.reminderId };
+  async execute(args: ReminderTargetArgs, context: ToolContext) {
+    const id = await resolveReminderId(this.profile, context.user, args.reminderId, args.title);
+    await this.profile.deleteReminder(context.user, id, originOf(context));
+    return { deleted: true, reminderId: id };
   }
 }
 
@@ -762,6 +959,7 @@ export const PERSONAL_TOOLS = [
   KnowledgeDeleteNoteTool,
   ReminderListTool,
   ReminderCreateTool,
+  ReminderUpdateTool,
   ReminderCompleteTool,
   ReminderDeleteTool,
 ];

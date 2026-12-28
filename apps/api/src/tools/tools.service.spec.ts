@@ -1,3 +1,4 @@
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { vi } from 'vitest';
 import type { AuthenticatedUser } from '../auth/auth.constants.js';
 import { ToolError } from './tool-error.js';
@@ -90,5 +91,35 @@ describe('ToolsService personal tools and provider locality (ADR-0007, ADR-0010 
     ).resolves.toMatchObject({ status: 'succeeded', toolId: 'system.api_health' });
     expect(personal.execute).toHaveBeenCalledTimes(1);
     expect(shared.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps domain BadRequestException and NotFoundException to actionable invalid_arguments ToolError', async () => {
+    const failing = readTool('memory.recall', true);
+    (failing.execute as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new NotFoundException('Project not found'))
+      .mockRejectedValueOnce(new BadRequestException('Reminder title cannot be empty'))
+      .mockRejectedValueOnce(new Error('secret db crash'));
+    const registry = new ToolRegistry([failing]);
+    const prisma = {
+      toolInvocation: {
+        create: vi.fn(async () => ({ id: 'inv-err' })),
+        update: vi.fn(async () => ({})),
+      },
+    };
+    const audit = { record: vi.fn(async () => undefined) };
+    const service = new ToolsService(registry, prisma as never, audit as never);
+
+    await expect(service.invoke(request({ providerLocality: 'local' }))).rejects.toMatchObject({
+      code: 'invalid_arguments',
+      message: 'Project not found',
+    });
+    await expect(service.invoke(request({ providerLocality: 'local' }))).rejects.toMatchObject({
+      code: 'invalid_arguments',
+      message: 'Reminder title cannot be empty',
+    });
+    await expect(service.invoke(request({ providerLocality: 'local' }))).rejects.toMatchObject({
+      code: 'execution_failed',
+      message: 'The tool failed to execute',
+    });
   });
 });

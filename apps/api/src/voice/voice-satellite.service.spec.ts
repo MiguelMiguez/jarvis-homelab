@@ -6,6 +6,9 @@ import { buildWav } from './wav-utils.js';
 import {
   isWhisperHallucination,
   SATELLITE_CONVERSATION_TITLE,
+  sanitizeForSpeech,
+  stripWakeWordPrefix,
+  VOICE_SESSION_IDLE_RESET_MS,
   VoiceSatelliteService,
 } from './voice-satellite.service.js';
 
@@ -294,5 +297,96 @@ describe('VoiceSatelliteService', () => {
     expect(isWhisperHallucination('gracias gracias gracias')).toBe(true);
     expect(isWhisperHallucination('Prendeme la tele')).toBe(false);
     expect(isWhisperHallucination('Eliminá el recordatorio de comprar leche')).toBe(false);
+  });
+
+  it('isolates voice sessions on newSession=true, keeps follow-ups inside 90s, and resets after idle gap', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-28T12:00:00Z'));
+      const config = { voice: { satellite: { secret: 's'.repeat(32), username: 'miguel' } } };
+      const prisma = {
+        user: {
+          findUnique: vi.fn(async () => ({
+            id: 'u-1',
+            username: 'miguel',
+            displayName: 'Miguel',
+            role: 'admin',
+            disabledAt: null,
+          })),
+        },
+        conversation: {
+          findFirst: vi.fn(async () => ({ id: 'conv-voice' })),
+        },
+      };
+      const wyoming = {
+        transcribe: vi.fn(async () => 'Hey Jarvis, prendeme la tele'),
+        synthesize: vi.fn(async (text: string) => buildWav(Buffer.from(text, 'utf8'), 22050, 2, 1)),
+      };
+      const chat = {
+        startReply: vi.fn(async () => ({
+          subscribe: (cb: (ev: { event: string; data?: Record<string, unknown> }) => void) => {
+            queueMicrotask(() => {
+              cb({ event: 'delta', data: { text: '✅ **Listo**, ya la prendí.' } });
+              cb({ event: 'done', data: {} });
+            });
+            return () => undefined;
+          },
+        })),
+        cancelGeneration: vi.fn(async () => null),
+      };
+      const audit = { record: vi.fn(async () => undefined) };
+
+      const service = new VoiceSatelliteService(
+        config as never,
+        prisma as never,
+        wyoming as never,
+        chat as never,
+        audit as never,
+      );
+      const wavBase64 = buildWav(Buffer.alloc(64), 16000, 2, 1).toString('base64');
+
+      // 1) First turn with wake word starts an isolated voice context and strips the wake-word prefix.
+      await service.handleTurn({ audioBase64: wavBase64, newSession: true }, makeMockResponse().res);
+      expect(chat.startReply).toHaveBeenNthCalledWith(
+        1,
+        expect.anything(),
+        'conv-voice',
+        { content: 'prendeme la tele' },
+        { maxHistoryMessages: 0, voiceMode: true },
+      );
+      expect(wyoming.synthesize).toHaveBeenCalledWith('Listo, ya la prendí.');
+
+      // 2) Follow-up 10s later keeps only messages from the active voice session.
+      vi.advanceTimersByTime(10_000);
+      wyoming.transcribe.mockResolvedValueOnce('subile el volumen');
+      await service.handleTurn({ audioBase64: wavBase64, newSession: false }, makeMockResponse().res);
+      expect(chat.startReply).toHaveBeenNthCalledWith(
+        2,
+        expect.anything(),
+        'conv-voice',
+        { content: 'subile el volumen' },
+        { historySince: new Date('2026-12-28T12:00:00Z'), voiceMode: true },
+      );
+
+      // 3) After idle timeout (>90s), context resets cleanly even when newSession is false.
+      vi.advanceTimersByTime(VOICE_SESSION_IDLE_RESET_MS + 1_000);
+      wyoming.transcribe.mockResolvedValueOnce('creame un recordatorio');
+      await service.handleTurn({ audioBase64: wavBase64, newSession: false }, makeMockResponse().res);
+      expect(chat.startReply).toHaveBeenNthCalledWith(
+        3,
+        expect.anything(),
+        'conv-voice',
+        { content: 'creame un recordatorio' },
+        { maxHistoryMessages: 0, voiceMode: true },
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('strips wake word prefixes and cleans markdown/emojis for TTS', () => {
+    expect(stripWakeWordPrefix('Hey Jarvis, prendeme la tele')).toBe('prendeme la tele');
+    expect(stripWakeWordPrefix('Jarvis')).toBe('Jarvis');
+    expect(sanitizeForSpeech('⚠️ **Error** en [Notion](https://notion.so): `404`')).toBe('Error en Notion: 404');
   });
 });

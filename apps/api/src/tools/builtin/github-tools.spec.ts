@@ -10,6 +10,7 @@ import {
   GithubListWorkflowRunsTool,
   GithubMergePullRequestTool,
   GithubPinnedReposTool,
+  GithubUpdateIssueTool,
 } from './github-tools.js';
 
 const USER: AuthenticatedUser = {
@@ -28,6 +29,7 @@ describe('GitHub tools', () => {
     getPullRequest: vi.fn(async () => ({ number: 2, title: 'PR', files: [] })),
     listWorkflowRuns: vi.fn(async () => [{ id: 10, name: 'CI' }]),
     createIssue: vi.fn(async () => ({ number: 3, title: 'New', url: '' })),
+    updateIssue: vi.fn(async () => ({ number: 3, title: 'Updated', state: 'closed', labels: ['done'], url: '' })),
     commentIssue: vi.fn(async () => ({ id: 4, url: '' })),
     mergePullRequest: vi.fn(async () => ({ merged: true, sha: 'abc', message: 'ok' })),
   };
@@ -40,6 +42,7 @@ describe('GitHub tools', () => {
       new GithubGetPullRequestTool(client as never),
       new GithubListWorkflowRunsTool(client as never),
       new GithubCreateIssueTool(client as never),
+      new GithubUpdateIssueTool(client as never),
       new GithubCommentIssueTool(client as never),
       new GithubMergePullRequestTool(client as never),
     ];
@@ -51,8 +54,8 @@ describe('GitHub tools', () => {
     }
 
     expect(tools.slice(0, 5).map((t) => t.riskLevel)).toEqual(['L0', 'L0', 'L0', 'L0', 'L0']);
-    expect(tools.slice(5, 7).map((t) => t.riskLevel)).toEqual(['L1', 'L1']);
-    expect(tools[7]!.riskLevel).toBe('L2');
+    expect(tools.slice(5, 8).map((t) => t.riskLevel)).toEqual(['L1', 'L1', 'L1']);
+    expect(tools[8]!.riskLevel).toBe('L2');
   });
 
   it('delegates execution and marks read outputs as untrusted data', async () => {
@@ -80,6 +83,12 @@ describe('GitHub tools', () => {
     await expect(
       new GithubCreateIssueTool(client as never).execute({ repo: 'jarvis-homelab', title: 'New' }, ctx),
     ).resolves.toMatchObject({ number: 3 });
+    await expect(
+      new GithubUpdateIssueTool(client as never).execute(
+        { repo: 'jarvis-homelab', issueNumber: 3, title: 'Updated', state: 'closed', labels: ['done'] },
+        ctx,
+      ),
+    ).resolves.toMatchObject({ number: 3, state: 'closed' });
     await expect(
       new GithubCommentIssueTool(client as never).execute({ repo: 'jarvis-homelab', issueNumber: 3, body: 'Hi' }, ctx),
     ).resolves.toMatchObject({ id: 4 });

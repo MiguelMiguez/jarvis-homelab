@@ -510,11 +510,12 @@ def is_stop_phrase(text: str) -> bool:
     return any(normalized == phrase or normalized.endswith(f" {phrase}") for phrase in STOP_PHRASES)
 
 
-def send_turn(wav_bytes: bytes, conversation_id: str | None) -> tuple[str | None, str]:
+def send_turn(wav_bytes: bytes, conversation_id: str | None, new_session: bool = False) -> tuple[str | None, str]:
     payload: dict[str, object] = {
         "audioBase64": base64.b64encode(wav_bytes).decode("ascii"),
         "language": LANGUAGE,
         "replyMode": REPLY_MODE,
+        "newSession": new_session,
     }
     if conversation_id:
         payload["conversationId"] = conversation_id
@@ -624,15 +625,17 @@ def main() -> int:
                     blink_listening_led(0.5)
                 else:
                     play_wav(chime)
-                conversation_id, transcript = send_turn(direct_wav, conversation_id)
+                conversation_id, transcript = send_turn(direct_wav, conversation_id, new_session=True)
                 if not transcript or is_stop_phrase(transcript) or FOLLOWUP_SECONDS <= 0:
                     log("ending conversation window")
                     continue
                 in_followup = True
+                next_new_session = False
             else:
                 if REPLY_MODE != "text":
                     play_wav(chime)
                 in_followup = False
+                next_new_session = True
 
             while not stop_event.is_set():
                 wait_s = min(FOLLOWUP_SECONDS, 8.0) if in_followup else 5.0
@@ -645,7 +648,8 @@ def main() -> int:
                 if not wav:
                     log("no speech detected; returning to wake word standby")
                     break
-                conversation_id, transcript = send_turn(wav, conversation_id)
+                conversation_id, transcript = send_turn(wav, conversation_id, new_session=next_new_session)
+                next_new_session = False
                 if not transcript or is_stop_phrase(transcript):
                     log("ending conversation window")
                     break

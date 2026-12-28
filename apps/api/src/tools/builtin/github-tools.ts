@@ -330,6 +330,88 @@ export class GithubCreateIssueTool implements ToolDefinition<GithubCreateIssueAr
   }
 }
 
+const MUTABLE_ISSUE_STATES = ['open', 'closed'] as const;
+
+export class GithubUpdateIssueArgs {
+  @IsOptional()
+  @IsString()
+  @MaxLength(39)
+  owner?: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(140)
+  repo!: string;
+
+  @IsInt()
+  @Min(1)
+  issueNumber!: number;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(8_000)
+  body?: string;
+
+  @IsOptional()
+  @IsIn(MUTABLE_ISSUE_STATES)
+  state?: (typeof MUTABLE_ISSUE_STATES)[number];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  labels?: string[];
+}
+
+/** L1: edit title, body, labels or open/closed state of a GitHub issue. */
+@Injectable()
+export class GithubUpdateIssueTool implements ToolDefinition<GithubUpdateIssueArgs> {
+  readonly id = 'github.update_issue';
+  readonly description = 'Edita título, cuerpo, etiquetas o estado (open/closed) de un issue en GitHub.';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      owner: { type: 'string', maxLength: 39 },
+      repo: { type: 'string', minLength: 1, maxLength: 140 },
+      issueNumber: { type: 'integer', minimum: 1 },
+      title: { type: 'string', minLength: 1, maxLength: 200 },
+      body: { type: 'string', maxLength: 8_000 },
+      state: { type: 'string', enum: [...MUTABLE_ISSUE_STATES], description: 'open o closed.' },
+      labels: { type: 'array', maxItems: 10, items: { type: 'string' } },
+    },
+    required: ['repo', 'issueNumber'],
+    additionalProperties: false,
+  };
+  readonly argsType = GithubUpdateIssueArgs;
+  readonly timeoutMs = 15_000;
+
+  constructor(private readonly github: GithubClient) {}
+
+  isAvailable(): boolean {
+    return this.github.isConfigured;
+  }
+
+  execute(args: GithubUpdateIssueArgs, context: ToolContext) {
+    return this.github.updateIssue(
+      args.owner,
+      args.repo,
+      args.issueNumber,
+      { title: args.title, body: args.body, state: args.state, labels: args.labels },
+      context.signal,
+    );
+  }
+}
+
 export class GithubCommentIssueArgs {
   @IsOptional()
   @IsString()

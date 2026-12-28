@@ -19,6 +19,7 @@ import {
   ReminderDeleteTool,
   ReminderListArgs,
   ReminderListTool,
+  ReminderUpdateTool,
 } from './personal-tools.js';
 
 const USER: AuthenticatedUser = {
@@ -66,6 +67,7 @@ describe('Personal built-in tools', () => {
     new KnowledgeDeleteNoteTool(profileMock as never),
     new ReminderListTool(profileMock as never),
     new ReminderCreateTool(profileMock as never),
+    new ReminderUpdateTool(profileMock as never),
     new ReminderCompleteTool(profileMock as never),
     new ReminderDeleteTool(profileMock as never),
   ];
@@ -199,8 +201,9 @@ describe('Personal built-in tools', () => {
       'assistant',
     );
 
-    await new ReminderCompleteTool(profileMock as never).execute({ reminderId: 'r1' }, ctx('user'));
-    expect(profileMock.updateReminder).toHaveBeenLastCalledWith(USER, 'r1', { status: 'completed' }, 'user');
+    const validUuid = '11111111-2222-3333-4444-555555555555';
+    await new ReminderCompleteTool(profileMock as never).execute({ reminderId: validUuid }, ctx('user'));
+    expect(profileMock.updateReminder).toHaveBeenLastCalledWith(USER, validUuid, { status: 'completed' }, 'user');
 
     await new MemoryUpdateTool(profileMock as never).execute({ memoryId: 'm1', status: 'outdated' }, ctx('llm'));
     expect(profileMock.updateMemory).toHaveBeenLastCalledWith(
@@ -226,5 +229,60 @@ describe('Personal built-in tools', () => {
       },
       'user',
     );
+  });
+
+  it('reminder.create normalizes naive local datetimes using the profile timezone', async () => {
+    await new ReminderCreateTool(profileMock as never).execute(
+      { title: 'Reunión', dueAt: '2026-12-29T15:00' },
+      ctx('llm'),
+    );
+    expect(profileMock.createReminder).toHaveBeenLastCalledWith(
+      USER,
+      { title: 'Reunión', dueAt: '2026-12-29T15:00:00-03:00', notes: undefined },
+      'assistant',
+    );
+  });
+
+  it('reminder.update, complete, delete resolve fuzzy titles and reminder.list filters by query', async () => {
+    const reminders = [
+      { id: '11111111-2222-3333-4444-555555555555', title: 'Gestionar tareas del proyecto', notes: null, status: 'pending' },
+      { id: '22222222-2222-3333-4444-555555555555', title: 'Comprar leche', notes: 'descremada', status: 'pending' },
+    ];
+    profileMock.listReminders.mockResolvedValue(reminders as never);
+
+    const listed = await new ReminderListTool(profileMock as never).execute({ query: 'leche' }, ctx('llm'));
+    expect(listed.count).toBe(1);
+    expect(listed.reminders[0]!.id).toBe('22222222-2222-3333-4444-555555555555');
+
+    await new ReminderUpdateTool(profileMock as never).execute(
+      { currentTitle: 'Gestionar tareas de proyectos', title: 'Gestionar tareas del proyecto para Jarvis' },
+      ctx('llm'),
+    );
+    expect(profileMock.updateReminder).toHaveBeenLastCalledWith(
+      USER,
+      '11111111-2222-3333-4444-555555555555',
+      { title: 'Gestionar tareas del proyecto para Jarvis' },
+      'assistant',
+    );
+
+    await new ReminderDeleteTool(profileMock as never).execute({ title: 'comprar leche' }, ctx('llm'));
+    expect(profileMock.deleteReminder).toHaveBeenLastCalledWith(
+      USER,
+      '22222222-2222-3333-4444-555555555555',
+      'assistant',
+    );
+  });
+
+  it('knowledge.delete_note preserves non-note sourceType from stored documents', async () => {
+    profileMock.listKnowledgeDocuments.mockResolvedValueOnce([
+      { sourceType: 'project_doc', sourceKey: 'gdrive:abc', title: 'Arquitectura' },
+    ] as never);
+    const res = await new KnowledgeDeleteNoteTool(profileMock as never).execute({ title: 'Arquitectura' }, ctx('llm'));
+    expect(profileMock.deleteKnowledgeDocument).toHaveBeenLastCalledWith(
+      USER,
+      { sourceType: 'project_doc', sourceKey: 'gdrive:abc' },
+      'assistant',
+    );
+    expect(res).toEqual({ deleted: true, sourceType: 'project_doc', sourceKey: 'gdrive:abc' });
   });
 });

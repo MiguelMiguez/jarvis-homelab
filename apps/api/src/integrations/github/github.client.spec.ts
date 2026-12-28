@@ -87,6 +87,15 @@ describe('GithubClient', () => {
       if (init?.method === 'POST' && url.endsWith('/issues')) {
         return jsonResponse({ number: 13, title: 'New issue', html_url: 'https://github.com/i/13' }, 201);
       }
+      if (init?.method === 'PATCH' && url.endsWith('/issues/13')) {
+        return jsonResponse({
+          number: 13,
+          title: 'Closed issue',
+          state: 'closed',
+          labels: [{ name: 'done' }],
+          html_url: 'https://github.com/i/13',
+        });
+      }
       if (init?.method === 'POST' && url.endsWith('/issues/13/comments')) {
         return jsonResponse({ id: 500, html_url: 'https://github.com/i/13#c' }, 201);
       }
@@ -108,6 +117,9 @@ describe('GithubClient', () => {
     expect(runs[0]).toMatchObject({ id: 99, conclusion: 'success' });
 
     await expect(client.createIssue(undefined, 'jarvis-homelab', { title: 'New issue' }, signal)).resolves.toMatchObject({ number: 13 });
+    await expect(
+      client.updateIssue(undefined, 'jarvis-homelab', 13, { title: 'Closed issue', state: 'closed', labels: ['done'] }, signal),
+    ).resolves.toMatchObject({ number: 13, state: 'closed', labels: ['done'] });
     await expect(client.commentIssue(undefined, 'jarvis-homelab', 13, 'Listo', signal)).resolves.toMatchObject({ id: 500 });
     await expect(client.mergePullRequest(undefined, 'jarvis-homelab', 12, { mergeMethod: 'squash' }, signal)).resolves.toMatchObject({
       merged: true,
