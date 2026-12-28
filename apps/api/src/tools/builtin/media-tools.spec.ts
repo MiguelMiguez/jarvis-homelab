@@ -5,6 +5,7 @@ import type { AuthenticatedUser } from '../../auth/auth.constants.js';
 import { MEDIA_MAX_RESPONSE_BYTES, MediaClient } from '../../integrations/media/media.client.js';
 import { assertValidTool } from '../tool-registry.js';
 import {
+  MediaCancelDownloadTool,
   MediaPlayOnTvTool,
   MediaRequestArgs,
   MediaRequestTool,
@@ -37,6 +38,7 @@ describe('Media tools & MediaClient', () => {
       new MediaSearchTool(media),
       new MediaRequestTool(media),
       new MediaStatusTool(media),
+      new MediaCancelDownloadTool(media),
       new MediaPlayOnTvTool(ha as never, fakeConfig as never),
     ];
 
@@ -522,9 +524,84 @@ describe('Media tools & MediaClient', () => {
     const res = await tool.execute({}, { user: USER, invocationId: 'inv-2', signal: new AbortController().signal });
     expect(res.activeCount).toBe(1);
     expect(res.queue).toEqual([
-      { source: 'sonarr', title: 'Dark S01E01', status: 'downloading', progressPercent: 50, timeleft: null },
+      { source: 'sonarr', queueId: null, title: 'Dark S01E01', status: 'downloading', progressPercent: 50, timeleft: null },
     ]);
     expect(res.unavailable).toEqual([{ source: 'radarr', reason: expect.stringContaining('No se pudo conectar') }]);
+  });
+
+  it('media.status exposes numeric queueId from Radarr and Sonarr records', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.startsWith('http://127.0.0.1:7878')) {
+        return jsonResponse({ records: [{ id: 10, title: 'Inception', status: 'downloading', size: 100, sizeleft: 25, timeleft: '00:10:00' }] });
+      }
+      return jsonResponse({ records: [{ id: 42, title: 'The Simpsons S01E01', status: 'queued', size: 200, sizeleft: 200 }] });
+    });
+    const tool = new MediaStatusTool(new MediaClient(fakeConfig as never, fetchMock as never));
+
+    const res = await tool.execute({}, { user: USER, invocationId: 'inv-status', signal: new AbortController().signal });
+    expect(res.activeCount).toBe(2);
+    expect(res.queue).toEqual([
+      { source: 'radarr', queueId: 10, title: 'Inception', status: 'downloading', progressPercent: 75, timeleft: '00:10:00' },
+      { source: 'sonarr', queueId: 42, title: 'The Simpsons S01E01', status: 'queued', progressPercent: 0, timeleft: null },
+    ]);
+  });
+
+  it('media.cancel_download is L1 admin-only and cancels via DELETE with redirect:error', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/api/v3/queue/42')) return new Response('', { status: 200 });
+      return new Response(null, { status: 204 });
+    });
+    const tool = new MediaCancelDownloadTool(new MediaClient(fakeConfig as never, fetchMock as never));
+    expect(tool.riskLevel).toBe('L1');
+    expect(tool.requiredRoles).toEqual(['admin']);
+    expect(tool.personal).toBe(true);
+
+    const res = await tool.execute(
+      { service: 'sonarr', queueIds: [42, 42, 43] },
+      { user: USER, invocationId: 'inv-cancel', signal: new AbortController().signal },
+    );
+    expect(res).toEqual({
+      service: 'sonarr',
+      cancelledIds: [42, 43],
+      failed: [],
+      removeFromClient: true,
+      blocklist: false,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      'http://127.0.0.1:8989/api/v3/queue/42?removeFromClient=true&blocklist=false',
+      expect.objectContaining({
+        method: 'DELETE',
+        redirect: 'error',
+        headers: expect.objectContaining({ 'X-Api-Key': 'sonarr-key' }),
+      }),
+    );
+  });
+
+  it('media.cancel_download reports partial failures and throws when all fail', async () => {
+    const partialFetch = vi.fn(async (url: string) => {
+      if (url.includes('/queue/1?')) return new Response(null, { status: 204 });
+      return new Response('not found', { status: 404 });
+    });
+    const partialTool = new MediaCancelDownloadTool(new MediaClient(fakeConfig as never, partialFetch as never));
+    const partialRes = await partialTool.execute(
+      { service: 'radarr', queueIds: [1, 2], removeFromClient: false, blocklist: true },
+      { user: USER, invocationId: 'inv-p', signal: new AbortController().signal },
+    );
+    expect(partialRes.cancelledIds).toEqual([1]);
+    expect(partialRes.failed).toEqual([{ queueId: 2, reason: expect.stringContaining('404') }]);
+    expect(partialRes.removeFromClient).toBe(false);
+    expect(partialRes.blocklist).toBe(true);
+
+    const allFailFetch = vi.fn(async () => new Response('boom', { status: 500 }));
+    const allFailTool = new MediaCancelDownloadTool(new MediaClient(fakeConfig as never, allFailFetch as never));
+    await expect(
+      allFailTool.execute(
+        { service: 'sonarr', queueIds: [9] },
+        { user: USER, invocationId: 'inv-f', signal: new AbortController().signal },
+      ),
+    ).rejects.toMatchObject({ code: 'execution_failed' });
   });
 
   it('media.play_on_tv turns on the Samsung TV and selects Jellyfin by default', async () => {

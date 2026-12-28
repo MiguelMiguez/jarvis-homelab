@@ -234,4 +234,21 @@ describe('validateEnv', () => {
       ).not.toThrow();
     });
   });
+
+  describe('external personal integrations (ADR-0029)', () => {
+    it('validates NOTION_DEFAULT_PARENT_PAGE_ID and GITHUB_DEFAULT_OWNER', () => {
+      expect(() =>
+        validateEnv({ ...REQUIRED, NOTION_DEFAULT_PARENT_PAGE_ID: 'not-a-uuid' }),
+      ).toThrow(/NOTION_DEFAULT_PARENT_PAGE_ID/);
+      expect(() =>
+        validateEnv({ ...REQUIRED, NOTION_DEFAULT_PARENT_PAGE_ID: '11111111-2222-3333-4444-555555555555' }),
+      ).not.toThrow();
+      expect(() =>
+        validateEnv({ ...REQUIRED, GITHUB_DEFAULT_OWNER: 'bad owner/slug' }),
+      ).toThrow(/GITHUB_DEFAULT_OWNER/);
+      expect(() =>
+        validateEnv({ ...REQUIRED, GITHUB_DEFAULT_OWNER: 'MiguelMiguez' }),
+      ).not.toThrow();
+    });
+  });
 });

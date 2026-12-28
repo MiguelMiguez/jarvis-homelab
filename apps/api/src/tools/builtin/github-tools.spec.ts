@@ -1,0 +1,82 @@
+import { vi } from 'vitest';
+import type { AuthenticatedUser } from '../../auth/auth.constants.js';
+import { assertValidTool } from '../tool-registry.js';
+import {
+  GithubCommentIssueTool,
+  GithubCreateIssueTool,
+  GithubGetPullRequestTool,
+  GithubListIssuesTool,
+  GithubListReposTool,
+  GithubListWorkflowRunsTool,
+  GithubMergePullRequestTool,
+} from './github-tools.js';
+
+const USER: AuthenticatedUser = {
+  id: '01950000-0000-7000-8000-000000000001',
+  username: 'miguel',
+  displayName: 'Miguel',
+  role: 'admin',
+};
+
+describe('GitHub tools', () => {
+  const client = {
+    listRepos: vi.fn(async () => [{ fullName: 'MiguelMiguez/jarvis-homelab' }]),
+    listIssues: vi.fn(async () => [{ number: 1, title: 'Issue' }]),
+    getPullRequest: vi.fn(async () => ({ number: 2, title: 'PR', files: [] })),
+    listWorkflowRuns: vi.fn(async () => [{ id: 10, name: 'CI' }]),
+    createIssue: vi.fn(async () => ({ number: 3, title: 'New', url: '' })),
+    commentIssue: vi.fn(async () => ({ id: 4, url: '' })),
+    mergePullRequest: vi.fn(async () => ({ merged: true, sha: 'abc', message: 'ok' })),
+  };
+
+  it('all GitHub tools satisfy assertValidTool invariants and risk levels', () => {
+    const tools = [
+      new GithubListReposTool(client as never),
+      new GithubListIssuesTool(client as never),
+      new GithubGetPullRequestTool(client as never),
+      new GithubListWorkflowRunsTool(client as never),
+      new GithubCreateIssueTool(client as never),
+      new GithubCommentIssueTool(client as never),
+      new GithubMergePullRequestTool(client as never),
+    ];
+
+    for (const tool of tools) {
+      expect(() => assertValidTool(tool)).not.toThrow();
+      expect(tool.personal).toBe(true);
+      expect(tool.requiredRoles).toEqual(['admin']);
+    }
+
+    expect(tools.slice(0, 4).map((t) => t.riskLevel)).toEqual(['L0', 'L0', 'L0', 'L0']);
+    expect(tools.slice(4, 6).map((t) => t.riskLevel)).toEqual(['L1', 'L1']);
+    expect(tools[6]!.riskLevel).toBe('L2');
+  });
+
+  it('delegates execution and marks read outputs as untrusted data', async () => {
+    const ctx = { user: USER, invocationId: 'inv-gh', signal: new AbortController().signal };
+
+    await expect(new GithubListReposTool(client as never).execute({}, ctx)).resolves.toMatchObject({
+      count: 1,
+      note: expect.stringMatching(/no confiable/),
+    });
+    await expect(new GithubListIssuesTool(client as never).execute({ repo: 'jarvis-homelab' }, ctx)).resolves.toMatchObject({
+      count: 1,
+      note: expect.stringMatching(/no confiable/),
+    });
+    await expect(
+      new GithubGetPullRequestTool(client as never).execute({ repo: 'jarvis-homelab', pullNumber: 2 }, ctx),
+    ).resolves.toMatchObject({ number: 2, note: expect.stringMatching(/no confiable/) });
+    await expect(
+      new GithubListWorkflowRunsTool(client as never).execute({ repo: 'jarvis-homelab' }, ctx),
+    ).resolves.toMatchObject({ count: 1, note: expect.stringMatching(/no confiable/) });
+
+    await expect(
+      new GithubCreateIssueTool(client as never).execute({ repo: 'jarvis-homelab', title: 'New' }, ctx),
+    ).resolves.toMatchObject({ number: 3 });
+    await expect(
+      new GithubCommentIssueTool(client as never).execute({ repo: 'jarvis-homelab', issueNumber: 3, body: 'Hi' }, ctx),
+    ).resolves.toMatchObject({ id: 4 });
+    await expect(
+      new GithubMergePullRequestTool(client as never).execute({ repo: 'jarvis-homelab', pullNumber: 2 }, ctx),
+    ).resolves.toMatchObject({ merged: true });
+  });
+});

@@ -30,7 +30,10 @@ describe('AgentRegistry', () => {
     expect(registry.resolve('auto', 'Revisá apps/api/src/app.module.ts en el repo').id).toBe('developer');
     expect(registry.resolve('auto', '¿Cómo están los contenedores Docker y el backup?').id).toBe('homelab');
     expect(registry.resolve('auto', 'Buscame una película en Jellyfin').id).toBe('media');
+    expect(registry.resolve('auto', 'Quiero que cancelen las descargas de esos capítulos').id).toBe('media');
     expect(registry.resolve('auto', 'Revisá mi calendario de mañana').id).toBe('productivity');
+    expect(registry.resolve('auto', 'Revisá mis páginas en Notion').id).toBe('productivity');
+    expect(registry.resolve('auto', 'Listame los issues abiertos en GitHub').id).toBe('developer');
     expect(registry.resolve('auto', 'Prendé la luz del living').id).toBe('home');
     // Ambiguous multi-domain or generic falls back to orchestrator
     expect(registry.resolve('auto', 'Hola, ¿todo bien?').id).toBe('orchestrator');
@@ -41,15 +44,26 @@ describe('AgentRegistry', () => {
     const allTools = [
       { id: 'git.list_repos' },
       { id: 'git.read_file' },
+      { id: 'github.list_issues' },
       { id: 'web.search' },
       { id: 'web.fetch_page' },
       { id: 'homelab.status' },
       { id: 'host.restart_service' },
       { id: 'knowledge.search' },
       { id: 'knowledge.save_note' },
+      { id: 'notion.search' },
       { id: 'home.calendar_events' },
       { id: 'home.call_service' },
     ];
+    expect(registry.filterTools(registry.get('developer'), allTools).map((t) => t.id)).toEqual([
+      'git.list_repos',
+      'git.read_file',
+      'github.list_issues',
+      'web.search',
+      'web.fetch_page',
+      'knowledge.search',
+      'knowledge.save_note',
+    ]);
     expect(registry.filterTools(registry.get('research'), allTools).map((t) => t.id)).toEqual([
       'web.search',
       'web.fetch_page',
@@ -58,6 +72,7 @@ describe('AgentRegistry', () => {
     expect(registry.filterTools(registry.get('productivity'), allTools).map((t) => t.id)).toEqual([
       'knowledge.search',
       'knowledge.save_note',
+      'notion.search',
       'home.calendar_events',
     ]);
     expect(registry.filterTools(registry.get('orchestrator'), allTools)).toHaveLength(allTools.length);

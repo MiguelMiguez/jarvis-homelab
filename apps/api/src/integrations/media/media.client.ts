@@ -14,6 +14,7 @@ export interface MediaSearchHit {
 
 export interface MediaQueueItem {
   source: 'radarr' | 'sonarr';
+  queueId: number | null;
   title: string;
   status: string;
   progressPercent: number;
@@ -67,6 +68,7 @@ interface RawSonarrEpisode {
 
 interface RawArrQueueResponse {
   records?: {
+    id?: number;
     title?: string;
     status?: string;
     size?: number;
@@ -132,14 +134,14 @@ function sanitizeOverview(overview: string | undefined): string {
  * Reads and parses a JSON body, aborting once it exceeds MEDIA_MAX_RESPONSE_BYTES (declared
  * Content-Length or actual streamed bytes), so a misbehaving upstream cannot exhaust memory.
  */
-async function readJsonCapped<T>(res: Response, service: MediaServiceName): Promise<T> {
+async function readTextCapped(res: Response, service: MediaServiceName): Promise<string> {
   const tooLarge = () => new ToolError('execution_failed', `Respuesta demasiado grande de ${service}.`);
   const declared = Number(res.headers.get('content-length') ?? Number.NaN);
   if (Number.isFinite(declared) && declared > MEDIA_MAX_RESPONSE_BYTES) {
     await res.body?.cancel().catch(() => undefined);
     throw tooLarge();
   }
-  if (!res.body) return JSON.parse('') as T;
+  if (!res.body) return '';
 
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -154,7 +156,12 @@ async function readJsonCapped<T>(res: Response, service: MediaServiceName): Prom
     }
     chunks.push(value);
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as T;
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readJsonCapped<T>(res: Response, service: MediaServiceName): Promise<T> {
+  const text = await readTextCapped(res, service);
+  return JSON.parse(text) as T;
 }
 
 /**
@@ -512,6 +519,35 @@ export class MediaClient {
     return { items, unavailable };
   }
 
+  /**
+   * Cancel an active download in Radarr or Sonarr by its queue ID (from `getQueueStatus`).
+   */
+  async cancelDownload(
+    service: 'radarr' | 'sonarr',
+    queueId: number,
+    options: { removeFromClient?: boolean; blocklist?: boolean },
+    signal: AbortSignal,
+  ): Promise<{
+    cancelled: true;
+    service: 'radarr' | 'sonarr';
+    queueId: number;
+    removeFromClient: boolean;
+    blocklist: boolean;
+  }> {
+    if (!Number.isInteger(queueId) || queueId <= 0) {
+      throw new ToolError('invalid_arguments', 'queueId debe ser un entero positivo.');
+    }
+    const svc = this.requireService(
+      service === 'radarr' ? this.config.media.radarr : this.config.media.sonarr,
+      service === 'radarr' ? 'Radarr' : 'Sonarr',
+    );
+    const removeFromClient = options.removeFromClient ?? true;
+    const blocklist = options.blocklist ?? false;
+    const path = `/api/v3/queue/${queueId}?removeFromClient=${String(removeFromClient)}&blocklist=${String(blocklist)}`;
+    await this.arrJson<void>(svc, path, { method: 'DELETE' }, signal);
+    return { cancelled: true, service, queueId, removeFromClient, blocklist };
+  }
+
   private requireService(svc: { baseUrl: string; apiKey: string } | null, name: ArrServiceName): ArrService {
     if (!svc) {
       throw new ToolError('execution_failed', `${name} no está configurado todavía.`);
@@ -556,6 +592,17 @@ export class MediaClient {
     if (res.status === 204 || res.headers.get('content-length') === '0') {
       return undefined as T;
     }
+    if (init.method === 'DELETE') {
+      const text = await readTextCapped(res, svc.name);
+      if (!text.trim()) {
+        return undefined as T;
+      }
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        throw new ToolError('execution_failed', `Respuesta inválida de ${svc.name}.`);
+      }
+    }
     return readJsonCapped<T>(res, svc.name);
   }
 }
@@ -567,6 +614,7 @@ function mapQueue(source: 'radarr' | 'sonarr', raw: RawArrQueueResponse): MediaQ
     const progressPercent = size > 0 ? Math.max(0, Math.min(100, Math.round(((size - left) / size) * 100))) : 0;
     return {
       source,
+      queueId: typeof r.id === 'number' && Number.isInteger(r.id) && r.id > 0 ? r.id : null,
       title: r.title ?? '(Sin título)',
       status: r.status ?? 'unknown',
       progressPercent,

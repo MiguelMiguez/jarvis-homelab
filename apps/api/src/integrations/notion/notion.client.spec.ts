@@ -1,0 +1,167 @@
+import { vi } from 'vitest';
+import { NotionClient, markdownToNotionBlocks } from './notion.client.js';
+
+const PAGE_ID = '11111111-2222-3333-4444-555555555555';
+const DB_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const SECRET = 'ntn_super_secret_token_do_not_leak';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+describe('NotionClient', () => {
+  const configured = { notion: { token: SECRET, defaultParentPageId: PAGE_ID } };
+  const unconfigured = { notion: null };
+
+  it('fails clearly when Notion is not configured', async () => {
+    const client = new NotionClient(unconfigured as never);
+    await expect(client.search('test', 'all', 10, new AbortController().signal)).rejects.toThrow(
+      /NOTION_TOKEN/,
+    );
+  });
+
+  it('rejects invalid Notion identifiers before calling fetch', async () => {
+    const fetchMock = vi.fn();
+    const client = new NotionClient(configured as never, fetchMock as never);
+    await expect(client.readPage('../etc/passwd', 10, new AbortController().signal)).rejects.toThrow(
+      /identificador válido/,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('searches pages and databases with redirect:error and Notion-Version header', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        results: [
+          {
+            id: PAGE_ID,
+            object: 'page',
+            url: 'https://notion.so/page',
+            last_edited_time: '2026-12-27T00:00:00.000Z',
+            properties: { Name: { type: 'title', title: [{ plain_text: 'Roadmap Homelab' }] } },
+          },
+          {
+            id: DB_ID,
+            object: 'database',
+            url: 'https://notion.so/db',
+            title: [{ plain_text: 'Tareas' }],
+          },
+        ],
+      }),
+    );
+    const client = new NotionClient(configured as never, fetchMock as never);
+
+    const hits = await client.search('Roadmap', 'all', 10, new AbortController().signal);
+    expect(hits).toHaveLength(2);
+    expect(hits[0]).toMatchObject({ id: PAGE_ID, object: 'page', title: 'Roadmap Homelab' });
+    expect(hits[1]).toMatchObject({ id: DB_ID, object: 'database', title: 'Tareas' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.notion.com/v1/search',
+      expect.objectContaining({
+        method: 'POST',
+        redirect: 'error',
+        headers: expect.objectContaining({
+          Authorization: `Bearer ${SECRET}`,
+          'Notion-Version': '2022-06-28',
+        }),
+      }),
+    );
+  });
+
+  it('reads page blocks and truncates oversized content', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith(`/pages/${PAGE_ID}`)) {
+        return jsonResponse({
+          id: PAGE_ID,
+          properties: { title: { type: 'title', title: [{ plain_text: 'Notas' }] } },
+        });
+      }
+      return jsonResponse({
+        has_more: false,
+        results: [
+          { type: 'heading_2', heading_2: { rich_text: [{ plain_text: 'Plan' }] } },
+          { type: 'to_do', to_do: { checked: true, rich_text: [{ plain_text: 'Configurar DNS' }] } },
+          { type: 'paragraph', paragraph: { rich_text: [{ plain_text: 'A'.repeat(13_000) }] } },
+        ],
+      });
+    });
+    const client = new NotionClient(configured as never, fetchMock as never);
+
+    const page = await client.readPage(PAGE_ID, 50, new AbortController().signal);
+    expect(page.title).toBe('Notas');
+    expect(page.truncated).toBe(true);
+    expect(page.content).toContain('## Plan');
+    expect(page.content).toContain('- [x] Configurar DNS');
+    expect(page.content).toContain('[...truncado...]');
+  });
+
+  it('queries a database and filters rows client-side when query is provided', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        results: [
+          {
+            id: PAGE_ID,
+            properties: {
+              Task: { type: 'title', title: [{ plain_text: 'Deploy API' }] },
+              Status: { type: 'status', status: { name: 'In progress' } },
+            },
+          },
+          {
+            id: DB_ID,
+            properties: {
+              Task: { type: 'title', title: [{ plain_text: 'Comprar cable' }] },
+              Done: { type: 'checkbox', checkbox: false },
+            },
+          },
+        ],
+      }),
+    );
+    const client = new NotionClient(configured as never, fetchMock as never);
+
+    const rows = await client.queryDatabase(DB_ID, 'deploy', 10, new AbortController().signal);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.properties).toEqual({ Task: 'Deploy API', Status: 'In progress' });
+  });
+
+  it('creates a page under default parent with markdown blocks and appends blocks', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.endsWith('/pages')) {
+        return jsonResponse({ id: PAGE_ID, url: 'https://notion.so/new' });
+      }
+      return jsonResponse({});
+    });
+    const client = new NotionClient(configured as never, fetchMock as never);
+
+    const created = await client.createPage(
+      { title: 'Resumen diario', content: '# Hoy\n- [ ] Revisar PR\n- Item' },
+      new AbortController().signal,
+    );
+    expect(created).toEqual({ id: PAGE_ID, title: 'Resumen diario', url: 'https://notion.so/new' });
+    const createCall = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const createBody = JSON.parse(String(createCall[1].body));
+    expect(createBody.parent).toEqual({ page_id: PAGE_ID });
+    expect(createBody.children).toHaveLength(3);
+
+    const appended = await client.appendBlocks(PAGE_ID, 'Nuevo párrafo', new AbortController().signal);
+    expect(appended).toEqual({ pageId: PAGE_ID, appendedBlocks: 1 });
+  });
+
+  it('never leaks the token on HTTP auth errors', async () => {
+    const fetchMock = vi.fn(async () => new Response(`bad token ${SECRET}`, { status: 401 }));
+    const client = new NotionClient(configured as never, fetchMock as never);
+
+    const err = await client.search('x', 'all', 5, new AbortController().signal).catch((e: unknown) => e);
+    expect((err as Error).message).not.toContain(SECRET);
+    expect((err as Error).message).toMatch(/inválido/);
+  });
+
+  it('chunks long markdown lines into <=1800 char rich_text segments', () => {
+    const blocks = markdownToNotionBlocks('x'.repeat(3_700));
+    expect(blocks).toHaveLength(1);
+    const richText = (blocks[0] as { paragraph: { rich_text: { text: { content: string } }[] } }).paragraph.rich_text;
+    expect(richText.map((c) => c.text.content.length)).toEqual([1_800, 1_800, 100]);
+  });
+});

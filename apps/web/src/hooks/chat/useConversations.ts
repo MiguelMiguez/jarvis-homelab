@@ -11,6 +11,36 @@ import { getErrorMessage } from '../../utils/errors';
 
 const PAGE_SIZE = 30;
 const SEARCH_DEBOUNCE_MS = 250;
+const LIVE_POLL_MS = 4_000;
+
+function isSameActiveGeneration(
+  a: ConversationListEntry['activeGeneration'],
+  b: ConversationListEntry['activeGeneration'],
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.messageId === b.messageId && a.status === b.status;
+}
+
+function isSameListEntry(a: ConversationListEntry, b: ConversationListEntry): boolean {
+  return (
+    a.id === b.id &&
+    a.title === b.title &&
+    a.updatedAt === b.updatedAt &&
+    a.sensitivity === b.sensitivity &&
+    isSameActiveGeneration(a.activeGeneration, b.activeGeneration) &&
+    a.lastAssistantStatus === b.lastAssistantStatus
+  );
+}
+
+function mergeFirstPage(current: ConversationListEntry[], fresh: ConversationListEntry[]): ConversationListEntry[] {
+  const freshIds = new Set(fresh.map((item) => item.id));
+  const merged = [...fresh, ...current.filter((item) => !freshIds.has(item.id))];
+  if (merged.length === current.length && merged.every((item, idx) => isSameListEntry(item, current[idx]!))) {
+    return current;
+  }
+  return merged;
+}
 
 /** Create/update answer a ConversationDto: keep the list-only field of the row it replaces. */
 function toListEntry(conversation: Conversation, previous?: ConversationListEntry): ConversationListEntry {
@@ -28,6 +58,7 @@ export function useConversations() {
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const moreController = useRef<AbortController | null>(null);
+  const silentController = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(searchQuery.trim()), SEARCH_DEBOUNCE_MS);
@@ -109,6 +140,37 @@ export function useConversations() {
 
   const reload = useCallback(() => setNonce((value) => value + 1), []);
 
+  const silentRefresh = useCallback(() => {
+    if (debouncedQuery !== '' || document.visibilityState !== 'visible') return;
+    silentController.current?.abort();
+    const controller = new AbortController();
+    silentController.current = controller;
+    listConversations({ limit: PAGE_SIZE }, { signal: controller.signal })
+      .then((page) => {
+        if (controller.signal.aborted) return;
+        setItems((current) => mergeFirstPage(current, page.items));
+      })
+      .catch(() => {
+        // Silent background poll: ignore transient failures to avoid UI flicker.
+      });
+  }, [debouncedQuery]);
+
+  useEffect(() => {
+    if (debouncedQuery !== '' || loading) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') silentRefresh();
+    };
+    const timer = window.setInterval(silentRefresh, LIVE_POLL_MS);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+      silentController.current?.abort();
+    };
+  }, [debouncedQuery, loading, silentRefresh]);
+
   return {
     items,
     searchQuery,
@@ -122,5 +184,6 @@ export function useConversations() {
     update,
     upsert,
     reload,
+    silentRefresh,
   };
 }

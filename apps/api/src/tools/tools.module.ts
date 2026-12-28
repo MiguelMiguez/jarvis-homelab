@@ -33,6 +33,16 @@ import {
   GitRepoOverviewTool,
 } from './builtin/git-tools.js';
 import {
+  GITHUB_TOOLS,
+  GithubCommentIssueTool,
+  GithubCreateIssueTool,
+  GithubGetPullRequestTool,
+  GithubListIssuesTool,
+  GithubListReposTool,
+  GithubListWorkflowRunsTool,
+  GithubMergePullRequestTool,
+} from './builtin/github-tools.js';
+import {
   HOMELAB_TOOLS,
   HomelabAdguardStatsTool,
   HomelabContainerLogsTool,
@@ -50,11 +60,20 @@ import {
 } from './builtin/home-tools.js';
 import {
   MEDIA_TOOLS,
+  MediaCancelDownloadTool,
   MediaPlayOnTvTool,
   MediaRequestTool,
   MediaSearchTool,
   MediaStatusTool,
 } from './builtin/media-tools.js';
+import {
+  NOTION_TOOLS,
+  NotionAppendBlocksTool,
+  NotionCreatePageTool,
+  NotionQueryDatabaseTool,
+  NotionReadPageTool,
+  NotionSearchTool,
+} from './builtin/notion-tools.js';
 import { NotifySendTool } from './builtin/notify-tools.js';
 import {
   CurrentTimeTool,
@@ -113,6 +132,8 @@ import { ToolsService } from './tools.service.js';
     ...HOME_TOOLS,
     ...MEDIA_TOOLS,
     ...GIT_TOOLS,
+    ...GITHUB_TOOLS,
+    ...NOTION_TOOLS,
     ...ADMIN_TOOLS,
     ...VISION_TOOLS,
     ...WEB_TOOLS,
@@ -168,12 +189,25 @@ import { ToolsService } from './tools.service.js';
         MediaSearchTool,
         MediaRequestTool,
         MediaStatusTool,
+        MediaCancelDownloadTool,
         MediaPlayOnTvTool,
+        NotionSearchTool,
+        NotionReadPageTool,
+        NotionQueryDatabaseTool,
+        NotionCreatePageTool,
+        NotionAppendBlocksTool,
         GitListReposTool,
         GitRepoOverviewTool,
         GitReadFileTool,
         GitRecentCommitsTool,
         GitDiffSummaryTool,
+        GithubListReposTool,
+        GithubListIssuesTool,
+        GithubGetPullRequestTool,
+        GithubListWorkflowRunsTool,
+        GithubCreateIssueTool,
+        GithubCommentIssueTool,
+        GithubMergePullRequestTool,
         HostRestartServiceTool,
         HostBackupRunTool,
         HostBackupCheckTool,

@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -15,6 +16,7 @@ import {
 import { AppConfigService } from '../../config/app-config.service.js';
 import { HomeAssistantClient } from '../../integrations/home-assistant/ha.client.js';
 import { MediaClient } from '../../integrations/media/media.client.js';
+import { ToolError } from '../tool-error.js';
 import {
   NO_PARAMETERS,
   NoArguments,
@@ -162,7 +164,7 @@ export class MediaRequestTool implements ToolDefinition<MediaRequestArgs> {
 export class MediaStatusTool implements ToolDefinition<NoArguments> {
   readonly id = 'media.status';
   readonly description =
-    'Muestra el estado y progreso de las descargas activas en Radarr y Sonarr (si uno no responde, devuelve el resto e indica cuál falló en "unavailable").';
+    'Muestra el estado y progreso real de las descargas activas en Radarr y Sonarr, incluyendo source ("radarr"/"sonarr") y queueId para poder cancelar descargas con media.cancel_download. Si uno no responde, devuelve el resto e indica cuál falló en "unavailable".';
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -175,6 +177,110 @@ export class MediaStatusTool implements ToolDefinition<NoArguments> {
   async execute(_args: NoArguments, context: ToolContext) {
     const { items, unavailable } = await this.media.getQueueStatus(context.signal);
     return { activeCount: items.length, queue: items, unavailable };
+  }
+}
+
+const ARR_SERVICES = ['radarr', 'sonarr'] as const;
+type ArrServiceId = (typeof ARR_SERVICES)[number];
+
+export class MediaCancelDownloadArgs {
+  @IsIn(ARR_SERVICES)
+  service!: ArrServiceId;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(20)
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  queueIds!: number[];
+
+  @IsOptional()
+  @IsBoolean()
+  removeFromClient?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  blocklist?: boolean;
+}
+
+/** L1: cancel active downloads in Radarr or Sonarr using queueIds obtained from media.status. */
+@Injectable()
+export class MediaCancelDownloadTool implements ToolDefinition<MediaCancelDownloadArgs> {
+  readonly id = 'media.cancel_download';
+  readonly description =
+    'Cancela descargas activas en Radarr o Sonarr usando los queueId obtenidos con media.status. Por defecto las quita del cliente de descargas (removeFromClient=true) y no bloquea el release (blocklist=false).';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      service: {
+        type: 'string',
+        enum: [...ARR_SERVICES],
+        description: 'Servicio donde está la descarga: radarr o sonarr (campo source de media.status).',
+      },
+      queueIds: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 20,
+        items: { type: 'integer', minimum: 1 },
+        description: 'Lista de queueId obtenidos previamente con media.status.',
+      },
+      removeFromClient: {
+        type: 'boolean',
+        description: 'Si se elimina también la descarga del cliente torrent/usenet (por defecto true).',
+      },
+      blocklist: {
+        type: 'boolean',
+        description: 'Si se agrega el release a la lista de bloqueo para no volver a bajarlo (por defecto false).',
+      },
+    },
+    required: ['service', 'queueIds'],
+    additionalProperties: false,
+  };
+  readonly argsType = MediaCancelDownloadArgs;
+  readonly timeoutMs = 20_000;
+
+  constructor(private readonly media: MediaClient) {}
+
+  async execute(args: MediaCancelDownloadArgs, context: ToolContext) {
+    const uniqueIds = [...new Set(args.queueIds)];
+    const removeFromClient = args.removeFromClient ?? true;
+    const blocklist = args.blocklist ?? false;
+    const cancelledIds: number[] = [];
+    const failed: { queueId: number; reason: string }[] = [];
+
+    for (const queueId of uniqueIds) {
+      try {
+        await this.media.cancelDownload(
+          args.service,
+          queueId,
+          { removeFromClient, blocklist },
+          context.signal,
+        );
+        cancelledIds.push(queueId);
+      } catch (err) {
+        const reason = err instanceof ToolError ? err.message : 'Error al cancelar descarga';
+        failed.push({ queueId, reason });
+      }
+    }
+
+    if (cancelledIds.length === 0 && failed.length > 0) {
+      throw new ToolError(
+        'execution_failed',
+        `No se pudo cancelar ninguna descarga en ${args.service}: ${failed.map((f) => `#${f.queueId} (${f.reason})`).join(', ')}`,
+      );
+    }
+
+    return {
+      service: args.service,
+      cancelledIds,
+      failed,
+      removeFromClient,
+      blocklist,
+    };
   }
 }
 
@@ -224,4 +330,10 @@ export class MediaPlayOnTvTool implements ToolDefinition<MediaPlayOnTvArgs> {
   }
 }
 
-export const MEDIA_TOOLS = [MediaSearchTool, MediaRequestTool, MediaStatusTool, MediaPlayOnTvTool];
+export const MEDIA_TOOLS = [
+  MediaSearchTool,
+  MediaRequestTool,
+  MediaStatusTool,
+  MediaCancelDownloadTool,
+  MediaPlayOnTvTool,
+];

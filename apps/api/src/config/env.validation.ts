@@ -398,6 +398,27 @@ export class EnvironmentVariables {
   @MaxLength(256)
   ADGUARD_PASSWORD?: string;
 
+  // --- External personal integrations (ADR-0029, Fase B) ---
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  NOTION_TOKEN?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[0-9a-fA-F-]{32,36}$/)
+  NOTION_DEFAULT_PARENT_PAGE_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  GITHUB_TOKEN?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/)
+  GITHUB_DEFAULT_OWNER?: string;
+
   // --- Host agent & Gaming Mode (Phase 8 & 9, ADR-0010, ADR-0017) ---
   @IsOptional()
   @Matches(/^(\/(?!\.\.?(\/|$))[^/]+)+$/, {

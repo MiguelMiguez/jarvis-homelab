@@ -222,6 +222,24 @@ export class AppConfigService {
     };
   }
 
+  get notion(): NotionConfig | null {
+    const token = this.config.get('NOTION_TOKEN', { infer: true });
+    if (!token) return null;
+    return {
+      token,
+      defaultParentPageId: this.config.get('NOTION_DEFAULT_PARENT_PAGE_ID', { infer: true }) ?? null,
+    };
+  }
+
+  get github(): GithubConfig | null {
+    const token = this.config.get('GITHUB_TOKEN', { infer: true });
+    if (!token) return null;
+    return {
+      token,
+      defaultOwner: this.config.get('GITHUB_DEFAULT_OWNER', { infer: true }) ?? null,
+    };
+  }
+
   get hostAgentSocketPath(): string | null {
     return this.config.get('HOST_AGENT_SOCKET_PATH', { infer: true }) ?? null;
   }
@@ -288,6 +306,16 @@ export interface AdguardConfig {
   baseUrl: string;
   username: string | null;
   password: string | null;
+}
+
+export interface NotionConfig {
+  token: string;
+  defaultParentPageId: string | null;
+}
+
+export interface GithubConfig {
+  token: string;
+  defaultOwner: string | null;
 }
 
 export interface VisionConfig {

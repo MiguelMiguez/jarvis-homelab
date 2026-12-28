@@ -42,7 +42,7 @@ export function useChatController(routeId: string | undefined) {
   const agents = useChatAgents();
 
   const { create, update, upsert, reload: reloadList, items } = conversations;
-  const { send, setConversation, adopt, isStreaming } = thread;
+  const { send, setConversation, adopt, isStreaming, silentRefresh: silentRefreshThread } = thread;
   const { provider, model } = models;
   const { agentId } = agents;
   const { state: generationState, setDraft: setStoredDraft, resume } = generationStore;
@@ -72,6 +72,21 @@ export function useChatController(routeId: string | undefined) {
       if (item.activeGeneration && !generationsRef.current[item.id]) resume(item.id);
     }
   }, [items, resume]);
+
+  // If the sidebar poll sees the open conversation updated elsewhere (voice turn, approval run),
+  // refresh the open thread immediately instead of waiting for the next thread poll tick.
+  const listedUpdatedAt = listed?.updatedAt ?? null;
+  const lastListedRef = useRef<{ id: string | undefined; updatedAt: string | null }>({
+    id: routeId,
+    updatedAt: listedUpdatedAt,
+  });
+  useEffect(() => {
+    const prev = lastListedRef.current;
+    lastListedRef.current = { id: routeId, updatedAt: listedUpdatedAt };
+    if (prev.id !== routeId) return;
+    if (!listedUpdatedAt || prev.updatedAt === null || prev.updatedAt === listedUpdatedAt) return;
+    if (!isStreaming) silentRefreshThread();
+  }, [routeId, listedUpdatedAt, isStreaming, silentRefreshThread]);
 
   const unread = generationState.unread;
   const activityOf = useCallback(
