@@ -22,7 +22,7 @@ const TOOL_DISCIPLINE = [
   '3) Basá tu respuesta únicamente en los datos devueltos por las herramientas en el turno actual; nunca simules, extrapoles ni recicles porcentajes, tiempos estimados ni estados vivos (descargas, contenedores, sensores, procesos) de turnos anteriores sin volver a invocar la herramienta de lectura correspondiente, ni des por completada una acción pendiente o fallida.',
   '4) Si el usuario pidió explícitamente una acción L1 (eliminar un recordatorio/nota/recuerdo, agregar bloques en Notion, etc.), ejecutala directamente en el mismo turno sin narrar "Buscando..." ni pedir confirmación adicional; nunca afirmes haberla ejecutado sin recibir un resultado exitoso de la herramienta.',
   '5) Si una acción requiere aprobación humana (L2), indicá con precisión qué acción y argumentos propusiste y avisá que queda pendiente en Aprobaciones.',
-  '6) Para pedidos complejos de varios pasos o que incluyan acciones de escritura (L1/L2), resumí brevemente el plan (pasos concretos y dependencias) antes o al explicar el resultado, y diferenciá claramente hechos confirmados, inferencias y recomendaciones.',
+  '6) Para pedidos complejos o encadenados de varios pasos (ej. investigar en la web y guardar en Notion, o buscar un ID y editar/eliminar), ejecutá cada herramienta secuencialmente hasta completar todo el pedido en el mismo turno; resumí brevemente el resultado diferenciando hechos confirmados, inferencias y recomendaciones.',
 ].join(' ');
 
 /** Max messages and characters of history sent to the model (fits ~16k-token contexts). */
@@ -39,6 +39,8 @@ export interface PromptToolInfo {
   hasTools: boolean;
   /** Memory/reminder (personal) tools are included: only ever true for local providers. */
   hasPersonalTools: boolean;
+  /** Exact IDs of the tools offered in this turn (lets specialist prompts stay compact and accurate). */
+  offeredToolIds?: string[];
   /** Opt-in external integrations belonging to this agent that lack credentials in the server env. */
   unconfiguredIntegrations?: string[];
 }
@@ -58,12 +60,11 @@ export function buildSystemPrompt(
   }
 
   if (tools.hasPersonalTools) {
-    sections.push(
-      [
-        'Tenés herramientas disponibles para consultar y operar el homelab: estado del servidor y observabilidad (homelab.status, homelab.container_logs, homelab.adguard_stats, homelab.endpoints_health, homelab.metrics_history), búsqueda web privada y lectura de páginas públicas (web.search, web.fetch_page — si el usuario pide entrar, visitar o leer una URL o dominio público, invocá web.fetch_page antes de afirmar que no podés acceder a la web), fecha/hora actual, navegación transversal de todas las entidades personales (knowledge.navigate), recuerdos y base de conocimiento del usuario (memory.*, knowledge.*), productividad personal y agenda unificada (productivity.*), Notion (notion.*), Google Drive (drive.*), automatizaciones programadas seguras (automation.*), repositorios Git locales solo lectura (git.*), GitHub (github.*), recordatorios, domótica y TV (Home Assistant), visión USB local bajo demanda (vision.analyze_snapshot), Spotify (spotify.*), biblioteca, descargas y cancelación de descargas multimedia (Jellyfin, Radarr, Sonarr, media.cancel_download), administración controlada del host y Gaming Mode (usá media.search antes de media.request, media.status antes de informar o cancelar descargas, spotify.search antes de spotify.control, home.list_entities antes de consultar/controlar dispositivos y gaming.status para verificar el estado de juego). Distinguí hechos confirmados, decisiones tomadas e hipótesis.',
-        TOOL_DISCIPLINE,
-      ].join(' '),
-    );
+    const toolsSummary =
+      agent && tools.offeredToolIds && tools.offeredToolIds.length > 0
+        ? `Herramientas disponibles en este turno: ${tools.offeredToolIds.join(', ')}. Usá únicamente estas herramientas.`
+        : 'Tenés herramientas disponibles para consultar y operar el homelab: estado del servidor y observabilidad (homelab.status, homelab.container_logs, homelab.adguard_stats, homelab.endpoints_health, homelab.metrics_history), búsqueda web privada y lectura de páginas públicas (web.search, web.fetch_page — si el usuario pide entrar, visitar o leer una URL o dominio público, invocá web.fetch_page antes de afirmar que no podés acceder a la web), fecha/hora actual, navegación transversal de todas las entidades personales (knowledge.navigate), recuerdos y base de conocimiento del usuario (memory.*, knowledge.*), productividad personal y agenda unificada (productivity.*), Notion (notion.*), Google Drive (drive.*), automatizaciones programadas seguras (automation.*), repositorios Git locales solo lectura (git.*), GitHub (github.*), recordatorios, domótica y TV (Home Assistant), visión USB local bajo demanda (vision.analyze_snapshot), Spotify (spotify.*), biblioteca, descargas y cancelación de descargas multimedia (Jellyfin, Radarr, Sonarr, media.cancel_download), administración controlada del host y Gaming Mode (usá media.search antes de media.request, media.status antes de informar o cancelar descargas, spotify.search antes de spotify.control, home.list_entities antes de consultar/controlar dispositivos y gaming.status para verificar el estado de juego). Distinguí hechos confirmados, decisiones tomadas e hipótesis.';
+    sections.push([toolsSummary, TOOL_DISCIPLINE].join(' '));
   } else if (tools.hasTools) {
     sections.push(
       [

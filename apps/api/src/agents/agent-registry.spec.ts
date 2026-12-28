@@ -1,4 +1,9 @@
-import { AGENT_PROFILES, AgentRegistry, assertValidAgents } from './agent-registry.js';
+import {
+  AGENT_PROFILES,
+  AgentRegistry,
+  ORCHESTRATOR_AUTO_TOOL_PREFIXES,
+  assertValidAgents,
+} from './agent-registry.js';
 
 describe('AgentRegistry', () => {
   const registry = new AgentRegistry();
@@ -54,9 +59,44 @@ describe('AgentRegistry', () => {
       registry.resolve('auto', 'Revisá https://github.com/MiguelMiguez/jarvis-homelab/pull/12').id,
     ).toBe('developer');
     expect(registry.resolve('auto', 'Prendé la luz del living').id).toBe('home');
-    // Ambiguous multi-domain or generic falls back to orchestrator
-    expect(registry.resolve('auto', 'Hola, ¿todo bien?').id).toBe('orchestrator');
-    expect(registry.resolve('auto', 'Revisá Docker y buscame una película').id).toBe('orchestrator');
+    // Generic greeting gets lean core toolset (not all 75+ tools), while explicit orchestrator keeps ['*']
+    const greeting = registry.resolve('auto', 'Hola, ¿todo bien?');
+    expect(greeting.id).toBe('orchestrator');
+    expect(greeting.allowedToolPrefixes).toEqual(ORCHESTRATOR_AUTO_TOOL_PREFIXES);
+    expect(registry.resolve('orchestrator', 'Hola').allowedToolPrefixes).toEqual(['*']);
+    // Multi-domain chained requests compose only the matched specialists with maxSteps=8
+    const chainedDockerMedia = registry.resolve('auto', 'Revisá Docker y buscame una película');
+    expect(chainedDockerMedia.id).toBe('orchestrator');
+    expect(chainedDockerMedia.maxSteps).toBe(8);
+    expect(chainedDockerMedia.allowedToolPrefixes).toContain('homelab.');
+    expect(chainedDockerMedia.allowedToolPrefixes).toContain('media.');
+    expect(chainedDockerMedia.allowedToolPrefixes).not.toContain('*');
+    expect(chainedDockerMedia.allowedToolPrefixes).not.toContain('notion.');
+
+    const chainedNotionNews = registry.resolve(
+      'auto',
+      'conectate al notion y generame un resumen de lo que paso en argentina la semana pasada',
+    );
+    expect(chainedNotionNews.id).toBe('orchestrator');
+    expect(chainedNotionNews.maxSteps).toBe(8);
+    expect(chainedNotionNews.allowedToolPrefixes).toContain('notion.');
+    expect(chainedNotionNews.allowedToolPrefixes).toContain('web.');
+    expect(chainedNotionNews.allowedToolPrefixes).not.toContain('host.');
+
+    const chainedMemoryNotion = registry.resolve(
+      'auto',
+      'Recordá que esta página con id Jarvis-4445cca88dc180b08e00f7c2340ca608 es tu punto de entrada a Notion, cambiá el titulo',
+    );
+    expect(chainedMemoryNotion.allowedToolPrefixes).toContain('memory.');
+    expect(chainedMemoryNotion.allowedToolPrefixes).toContain('notion.');
+    expect(chainedMemoryNotion.allowedToolPrefixes).not.toContain('*');
+
+    // Follow-up continuity inherits the most recent matching user turn
+    expect(
+      registry.resolve('auto', 'Primero quiero que crees una nueva página dentro de ella', [
+        'https://app.notion.com/p/Jarvis-4445cca88dc180b08e00f7c2340ca608',
+      ]).id,
+    ).toBe('workspace');
   });
 
   it('filters tools according to least-privilege prefixes', () => {

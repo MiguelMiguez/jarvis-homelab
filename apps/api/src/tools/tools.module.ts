@@ -79,6 +79,7 @@ import {
   NotionQueryDatabaseTool,
   NotionReadPageTool,
   NotionSearchTool,
+  NotionUpdatePageTool,
 } from './builtin/notion-tools.js';
 import { NotifySendTool } from './builtin/notify-tools.js';
 import {
@@ -214,6 +215,7 @@ import { ToolsService } from './tools.service.js';
         NotionReadPageTool,
         NotionQueryDatabaseTool,
         NotionCreatePageTool,
+        NotionUpdatePageTool,
         NotionAppendBlocksTool,
         GdriveSearchTool,
         GdriveReadFileTool,

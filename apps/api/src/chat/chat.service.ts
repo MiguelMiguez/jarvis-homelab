@@ -430,8 +430,12 @@ export class ChatService {
         isLocal ? this.profile.getPromptContext(user, dto.content) : Promise.resolve(undefined),
       ]);
 
-      // Resolve logical specialist agent (sequential, least-privilege tool scope).
-      const activeAgent = this.agents?.resolve(dto.agentId, dto.content);
+      // Resolve logical specialist agent (sequential, least-privilege tool scope + follow-up continuity).
+      const recentUserMessages = history
+        .filter((m) => m.role === 'user')
+        .slice(0, 3)
+        .map((m) => m.content);
+      const activeAgent = this.agents?.resolve(dto.agentId, dto.content, recentUserMessages);
 
       // Personal tools (explicit `personal` flag) are local-only, like the personal context.
       const allRoleAndLocalityTools = selectedProvider?.capabilities.tools
@@ -456,6 +460,7 @@ export class ChatService {
         {
           hasTools: offeredTools.length > 0,
           hasPersonalTools: offeredTools.some((t) => t.personal === true),
+          offeredToolIds: offeredTools.map((t) => t.id),
           ...(unconfiguredIntegrations.length > 0 && { unconfiguredIntegrations }),
         },
         conversation.summary,
@@ -642,7 +647,7 @@ export class ChatService {
         }
         ctx.streamRef.current = undefined;
 
-        if (stepCalls.length === 0 || step === MAX_AGENT_STEPS - 1) return lastFinishReason;
+        if (stepCalls.length === 0 || step === ctx.maxSteps - 1) return lastFinishReason;
 
         // Record the model's tool calls and execute each through ToolsService (validated + audited).
         ctx.workingMessages.push({ role: 'assistant', content: stepText, toolCalls: stepCalls });

@@ -223,22 +223,28 @@ export function markdownToNotionBlocks(text: string): Record<string, unknown>[] 
 export function extractNotionId(raw: string): string | null {
   const trimmed = raw.trim();
   if (NOTION_ID_RE.test(trimmed)) return trimmed;
-  try {
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+  let candidate = trimmed;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    try {
       const parsed = new URL(trimmed);
-      const match = NOTION_URL_ID_RE.exec(parsed.pathname);
-      if (match?.[1]) return match[1];
+      candidate = parsed.pathname;
+    } catch {
+      return null;
     }
-  } catch {
-    return null;
+  } else {
+    candidate = trimmed.split(/[?#]/)[0] ?? trimmed;
   }
-  return null;
+  const match = NOTION_URL_ID_RE.exec(candidate);
+  return match?.[1] ?? null;
 }
 
 function assertNotionId(id: string, label: string): string {
   const extracted = extractNotionId(id);
   if (!extracted) {
-    throw new ToolError('invalid_arguments', `${label} no es un identificador válido de Notion.`);
+    throw new ToolError(
+      'invalid_arguments',
+      `${label} no es un ID o URL válido de Notion. Invocá notion.search para obtener el ID real de la página.`,
+    );
   }
   return extracted;
 }
@@ -391,14 +397,24 @@ export class NotionClient {
     let properties: Record<string, unknown>;
     if (input.databaseId) {
       const dbId = assertNotionId(input.databaseId, 'databaseId');
-      const dbMeta = await this.request<{ properties?: Record<string, { type?: string }> }>(
-        `/databases/${dbId}`,
-        { method: 'GET' },
-        signal,
-      );
-      const titleProp = Object.entries(dbMeta.properties ?? {}).find(([, meta]) => meta?.type === 'title')?.[0] ?? 'Name';
-      parent = { database_id: dbId };
-      properties = { [titleProp]: { title: [{ type: 'text', text: { content: title } }] } };
+      try {
+        const dbMeta = await this.request<{ properties?: Record<string, { type?: string }> }>(
+          `/databases/${dbId}`,
+          { method: 'GET' },
+          signal,
+        );
+        const titleProp = Object.entries(dbMeta.properties ?? {}).find(([, meta]) => meta?.type === 'title')?.[0] ?? 'Name';
+        parent = { database_id: dbId };
+        properties = { [titleProp]: { title: [{ type: 'text', text: { content: title } }] } };
+      } catch (err) {
+        // If the model mistakenly passed a regular page ID in databaseId, Notion returns 404 on /databases/:id.
+        if (err instanceof ToolError && /no encontrado/i.test(err.message)) {
+          parent = { page_id: dbId };
+          properties = { title: { title: [{ type: 'text', text: { content: title } }] } };
+        } else {
+          throw err;
+        }
+      }
     } else {
       const targetParent = input.parentPageId ?? cfg.defaultParentPageId;
       if (!targetParent) {
@@ -425,6 +441,34 @@ export class NotionClient {
       id: created.id ?? '',
       title,
       url: created.url ?? null,
+    };
+  }
+
+  async updatePageTitle(pageId: string, title: string, signal: AbortSignal): Promise<NotionCreatedPage> {
+    const safeId = assertNotionId(pageId, 'pageId');
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      throw new ToolError('invalid_arguments', 'El nuevo título de la página no puede estar vacío.');
+    }
+    const existing = await this.request<RawNotionObject>(`/pages/${safeId}`, { method: 'GET' }, signal);
+    const titleProp =
+      Object.entries(existing.properties ?? {}).find(([, prop]) => prop?.type === 'title')?.[0] ?? 'title';
+    const updated = await this.request<RawNotionObject>(
+      `/pages/${safeId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          properties: {
+            [titleProp]: { title: [{ type: 'text', text: { content: trimmedTitle } }] },
+          },
+        }),
+      },
+      signal,
+    );
+    return {
+      id: updated.id ?? safeId,
+      title: trimmedTitle,
+      url: updated.url ?? null,
     };
   }
 

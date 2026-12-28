@@ -139,6 +139,21 @@ describe('buildSystemPrompt', () => {
     expect(prompt).toContain('Decidimos usar pgvector y conservar FTS como respaldo.');
     expect(prompt).toContain('hechos confirmados, inferencias y recomendaciones');
   });
+
+  it('uses compact exact tool list when specialist agent and offeredToolIds are provided', () => {
+    const prompt = buildSystemPrompt(
+      personal,
+      {
+        hasTools: true,
+        hasPersonalTools: true,
+        offeredToolIds: ['notion.search', 'notion.update_page'],
+      },
+      null,
+      { id: 'workspace', name: 'Notion y Google Drive', systemInstructions: 'Operá solo Notion.' },
+    );
+    expect(prompt).toContain('Herramientas disponibles en este turno: notion.search, notion.update_page.');
+    expect(prompt).not.toContain('Gaming Mode');
+  });
 });
 
 describe('titleFrom', () => {

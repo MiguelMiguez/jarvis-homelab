@@ -207,8 +207,18 @@ export class NotionCreatePageTool implements ToolDefinition<NotionCreatePageArgs
     properties: {
       title: { type: 'string', minLength: 1, maxLength: 200, description: 'Título de la nueva página.' },
       content: { type: 'string', maxLength: 10_000, description: 'Contenido en Markdown simple (opcional).' },
-      parentPageId: { type: 'string', minLength: 32, maxLength: 300, description: 'ID o URL de página padre (opcional).' },
-      databaseId: { type: 'string', minLength: 32, maxLength: 300, description: 'ID o URL de base de datos destino (opcional).' },
+      parentPageId: {
+        type: 'string',
+        minLength: 32,
+        maxLength: 300,
+        description: 'ID o URL de página padre (usá este campo para crear una subpágina dentro de una página normal).',
+      },
+      databaseId: {
+        type: 'string',
+        minLength: 32,
+        maxLength: 300,
+        description: 'Solo si el destino es una base de datos/tabla de Notion (no una página normal).',
+      },
     },
     required: ['title'],
     additionalProperties: false,
@@ -224,6 +234,50 @@ export class NotionCreatePageTool implements ToolDefinition<NotionCreatePageArgs
 
   execute(args: NotionCreatePageArgs, context: ToolContext) {
     return this.notion.createPage(args, context.signal);
+  }
+}
+
+export class NotionUpdatePageArgs {
+  @IsString()
+  @MinLength(32)
+  @MaxLength(300)
+  pageId!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  title!: string;
+}
+
+/** L1: rename / update the title of an existing Notion page. */
+@Injectable()
+export class NotionUpdatePageTool implements ToolDefinition<NotionUpdatePageArgs> {
+  readonly id = 'notion.update_page';
+  readonly description = 'Cambia el título de una página existente de Notion (acepta ID, slug o URL completa).';
+  readonly category = 'write' as const;
+  readonly riskLevel = 'L1' as const;
+  readonly requiredRoles = ['admin'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      pageId: { type: 'string', minLength: 32, maxLength: 300, description: 'ID, slug o URL completa de la página de Notion.' },
+      title: { type: 'string', minLength: 1, maxLength: 200, description: 'Nuevo título de la página.' },
+    },
+    required: ['pageId', 'title'],
+    additionalProperties: false,
+  };
+  readonly argsType = NotionUpdatePageArgs;
+  readonly timeoutMs = 15_000;
+
+  constructor(private readonly notion: NotionClient) {}
+
+  isAvailable(): boolean {
+    return this.notion.isConfigured;
+  }
+
+  execute(args: NotionUpdatePageArgs, context: ToolContext) {
+    return this.notion.updatePageTitle(args.pageId, args.title, context.signal);
   }
 }
 
@@ -276,5 +330,6 @@ export const NOTION_TOOLS = [
   NotionReadPageTool,
   NotionQueryDatabaseTool,
   NotionCreatePageTool,
+  NotionUpdatePageTool,
   NotionAppendBlocksTool,
 ];

@@ -58,7 +58,7 @@ export const AGENT_PROFILES: readonly AgentProfile[] = [
     name: 'Notion y Google Drive',
     description: 'Páginas y bases de datos de Notion, búsqueda/lectura de Google Drive e importación al RAG local.',
     systemInstructions:
-      'Especialista en Notion y Google Drive. Usá directamente las herramientas notion.* o drive.* (si el usuario pega una URL de Notion, podés pasarla directamente como pageId o databaseId). En Google Drive: para ver qué hay dentro de una carpeta, buscá su id con drive.search y listá su contenido con drive.search({ parentFolderId }) o drive.read_file({ fileId }); si una búsqueda devuelve 0 resultados, reintentá con una palabra clave más corta o drive.search({}) (sin query) para listar archivos recientes antes de decir que no existe. PROHIBIDO narrar "Buscando...", decir que accediste a una página/carpeta sin recibir un resultado real exitoso de la herramienta, o repetir notas internas sobre datos externos no confiables. Si no tenés herramientas notion.* o drive.* disponibles, decile explícitamente al usuario que falta configurar sus credenciales en el servidor.',
+      'Especialista en Notion y Google Drive. Usá directamente notion.* o drive.* (podés pasar una URL o slug de Notion como pageId/parentPageId). En Notion: notion.search para encontrar IDs; notion.read_page para leer una página; notion.update_page para cambiar el título de una página existente; notion.create_page usando parentPageId para crear una subpágina dentro de una página normal (databaseId solo para bases de datos); notion.append_blocks para agregar contenido Markdown. En Google Drive: para ver qué hay dentro de una carpeta, buscá su id con drive.search y listá su contenido con drive.search({ parentFolderId }) o drive.read_file({ fileId }); si da 0 resultados, reintentá con una palabra clave más corta o drive.search({}). PROHIBIDO narrar "Buscando...", afirmar que modificaste algo sin resultado real exitoso de la herramienta, o repetir notas internas sobre datos externos. Si faltan credenciales, decilo explícitamente.',
     allowedToolPrefixes: ['notion.', 'drive.', 'knowledge.search'],
     maxSteps: 6,
     taskModelKey: 'general',
@@ -148,6 +148,12 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
       'articulo',
       'noticias',
       'novedades',
+      'que paso en',
+      'semana pasada',
+      'ultimas noticias',
+      'resumen de noticias',
+      'actualidad',
+      'eventos recientes',
     ],
   },
   {
@@ -216,6 +222,7 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
       'recordatorio',
       'recordatorios',
       'recordame',
+      'recorda',
       'recuerdo',
       'recuerdos',
       'memoria',
@@ -232,6 +239,8 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
       'notion.so',
       'notion.com',
       'notion.site',
+      'subpagina',
+      'subpaginas',
       'drive',
       'google drive',
       'gdrive',
@@ -277,7 +286,12 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
       'enchufe',
       'camara',
       'webcam',
-      'que ves',
+      'mira la camara',
+      'mira la webcam',
+      'que ves en la camara',
+      'que ves en la webcam',
+      'que hay en la camara',
+      'que ves ahi',
     ],
   },
 ];
@@ -296,6 +310,10 @@ function matchesKeyword(normalizedPadded: string, keyword: string): boolean {
     return normalizedPadded.includes(keyword);
   }
   const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Avoid matching "homelab" inside the repository name "jarvis-homelab".
+  if (keyword === 'homelab') {
+    return new RegExp(`(?<![a-z0-9-])${escaped}(?![a-z0-9-])`).test(normalizedPadded);
+  }
   return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(normalizedPadded);
 }
 
@@ -335,6 +353,19 @@ export function toolMatchesPrefixes(toolId: string, prefixes: readonly string[])
   return false;
 }
 
+export const ORCHESTRATOR_AUTO_TOOL_PREFIXES: readonly string[] = [
+  'system.current_time',
+  'knowledge.navigate',
+  'memory.recall',
+  'memory.remember',
+  'web.search',
+  'homelab.status',
+  'productivity.agenda',
+];
+
+const CHAINED_STEPS_DIRECTIVE =
+  'Modo encadenado multipaso: ejecutá cada paso en orden dentro de este mismo turno (primero recolectá datos con herramientas de lectura y luego ejecutá las acciones de escritura/guardado). Nunca pidas datos que puedas obtener con una herramienta ya disponible.';
+
 /**
  * Registry of sequential logical specialist agents (no extra VRAM/models).
  * Enforces least-privilege tool scoping per specialist while keeping role/locality guards intact.
@@ -356,19 +387,49 @@ export class AgentRegistry {
     return this.byId.get(id) ?? this.byId.get('orchestrator')!;
   }
 
-  /** Resolves an explicit agent id or classifies the user prompt deterministically (zero extra LLM calls). */
-  resolve(requested: AgentSelector | undefined, userMessage: string): AgentProfile {
+  /**
+   * Resolves an explicit agent id or classifies the user prompt deterministically (zero extra LLM calls).
+   * Supports multi-domain chained composition (max 3 specialists, maxSteps=8) and follow-up continuity
+   * using recent user turns, avoiding falling back to all 75+ tools on auto mode.
+   */
+  resolve(
+    requested: AgentSelector | undefined,
+    userMessage: string,
+    recentUserMessages: readonly string[] = [],
+  ): AgentProfile {
     if (requested && requested !== 'auto') {
       const explicit = this.byId.get(requested);
       if (explicit) return explicit;
     }
 
-    const normalized = ` ${normalizeText(userMessage)} `;
+    const matched = this.scoreMessage(userMessage);
+    if (matched.length > 0) {
+      return this.profileForMatches(matched);
+    }
+
+    // Follow-up continuity: inherit the most recent matching user turn (up to 3 back).
+    for (const prevMessage of recentUserMessages.slice(0, 3)) {
+      const prevMatched = this.scoreMessage(prevMessage);
+      if (prevMatched.length > 0) {
+        return this.profileForMatches(prevMatched);
+      }
+    }
+
+    // Generic greeting / zero-match turn: expose a compact core toolset instead of all 75+ tools.
+    const base = this.get('orchestrator');
+    return {
+      ...base,
+      allowedToolPrefixes: ORCHESTRATOR_AUTO_TOOL_PREFIXES,
+      maxSteps: 5,
+    };
+  }
+
+  private scoreMessage(text: string): { agentId: AgentId; score: number }[] {
+    const normalized = ` ${normalizeText(text)} `;
     const forResearchUrls = normalized
       .replace(INTEGRATED_SERVICE_URL_RE, ' ')
       .replace(INTEGRATED_SERVICE_HOST_RE, ' ');
-    let bestScore = 0;
-    let bestAgents: AgentId[] = [];
+    const scored: { agentId: AgentId; score: number }[] = [];
     for (const rule of HEURISTIC_RULES) {
       const target = rule.agentId === 'research' ? forResearchUrls : normalized;
       let score = 0;
@@ -378,17 +439,31 @@ export class AgentRegistry {
       if (rule.agentId === 'research' && BARE_DOMAIN_RE.test(forResearchUrls)) {
         score += 2;
       }
-      if (score > bestScore) {
-        bestScore = score;
-        bestAgents = [rule.agentId];
-      } else if (score > 0 && score === bestScore) {
-        bestAgents.push(rule.agentId);
+      if (score > 0) {
+        scored.push({ agentId: rule.agentId, score });
       }
     }
-    if (bestAgents.length === 1) {
-      return this.get(bestAgents[0]!);
+    scored.sort((a, b) => b.score - a.score);
+    return scored;
+  }
+
+  private profileForMatches(matched: readonly { agentId: AgentId; score: number }[]): AgentProfile {
+    if (matched.length === 1) {
+      return this.get(matched[0]!.agentId);
     }
-    return this.get('orchestrator');
+    const chosen = matched.slice(0, 3).map((m) => this.get(m.agentId));
+    return {
+      id: 'orchestrator',
+      name: chosen.map((a) => a.name).join(' + '),
+      description: chosen.map((a) => a.description).join(' | '),
+      systemInstructions: [
+        ...chosen.map((a) => `[${a.name}] ${a.systemInstructions}`),
+        CHAINED_STEPS_DIRECTIVE,
+      ].join('\n'),
+      allowedToolPrefixes: [...new Set(chosen.flatMap((a) => a.allowedToolPrefixes))],
+      maxSteps: 8,
+      taskModelKey: chosen[0]?.taskModelKey ?? 'general',
+    };
   }
 
   filterTools<T extends Pick<ToolDefinition, 'id'>>(agent: AgentProfile, available: readonly T[]): T[] {

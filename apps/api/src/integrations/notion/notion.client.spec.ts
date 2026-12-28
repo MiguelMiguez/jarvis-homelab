@@ -27,17 +27,57 @@ describe('NotionClient', () => {
     const fetchMock = vi.fn();
     const client = new NotionClient(configured as never, fetchMock as never);
     await expect(client.readPage('../etc/passwd', 10, new AbortController().signal)).rejects.toThrow(
-      /identificador válido/,
+      /ID o URL válido/,
     );
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('extracts Notion IDs directly from full pasted Notion URLs', () => {
+  it('extracts Notion IDs directly from full pasted Notion URLs and slugs', () => {
     expect(
       extractNotionId('https://app.notion.com/p/Jarvis-4445cca88dc180b08e00f7c2340ca608?showMoveTo=true'),
     ).toBe('4445cca88dc180b08e00f7c2340ca608');
+    expect(extractNotionId('Jarvis-4445cca88dc180b08e00f7c2340ca608')).toBe('4445cca88dc180b08e00f7c2340ca608');
     expect(extractNotionId(PAGE_ID)).toBe(PAGE_ID);
     expect(extractNotionId('not-an-id')).toBeNull();
+  });
+
+  it('renames an existing Notion page using its real title property key', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'GET' && url.endsWith(`/pages/${PAGE_ID}`)) {
+        return jsonResponse({ id: PAGE_ID, properties: { Nombre: { type: 'title', title: [] } } });
+      }
+      if (init?.method === 'PATCH' && url.endsWith(`/pages/${PAGE_ID}`)) {
+        return jsonResponse({ id: PAGE_ID, url: 'https://notion.so/renamed' });
+      }
+      return jsonResponse({});
+    });
+    const client = new NotionClient(configured as never, fetchMock as never);
+    const updated = await client.updatePageTitle(PAGE_ID, 'Jarvis activo', new AbortController().signal);
+    expect(updated).toEqual({ id: PAGE_ID, title: 'Jarvis activo', url: 'https://notion.so/renamed' });
+    const patchCall = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(patchCall[1].body))).toEqual({
+      properties: { Nombre: { title: [{ type: 'text', text: { content: 'Jarvis activo' } }] } },
+    });
+  });
+
+  it('falls back to page_id when databaseId actually points to a regular page', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'GET' && url.endsWith(`/databases/${PAGE_ID}`)) {
+        return new Response('not a database', { status: 404 });
+      }
+      if (init?.method === 'POST' && url.endsWith('/pages')) {
+        return jsonResponse({ id: DB_ID, url: 'https://notion.so/child' });
+      }
+      return jsonResponse({});
+    });
+    const client = new NotionClient(configured as never, fetchMock as never);
+    const created = await client.createPage(
+      { title: 'Verificación', databaseId: PAGE_ID },
+      new AbortController().signal,
+    );
+    expect(created).toEqual({ id: DB_ID, title: 'Verificación', url: 'https://notion.so/child' });
+    const createCall = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(createCall[1].body)).parent).toEqual({ page_id: PAGE_ID });
   });
 
   it('searches pages and databases with redirect:error and Notion-Version header', async () => {
