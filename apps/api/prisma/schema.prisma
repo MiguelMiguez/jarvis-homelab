@@ -606,6 +606,7 @@ enum AutomationActionType {
   homelab_health_report
   endpoints_health_report
   productivity_agenda
+  assistant_prompt
 
   @@map("automation_action_type")
 }

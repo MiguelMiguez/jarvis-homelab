@@ -17,6 +17,7 @@ import type { AutomationActionType, AutomationItem, AutomationRunItem } from '..
 import { formatDateTime } from '../../utils/format';
 
 const ACTION_OPTIONS: readonly { value: AutomationActionType; label: string }[] = [
+  { value: 'assistant_prompt', label: 'Flujo IA encadenado (web, Notion, Drive…)' },
   { value: 'notify_digest', label: 'Resumen diario (agenda + servidor)' },
   { value: 'notify_message', label: 'Mensaje personalizado por ntfy' },
   { value: 'productivity_agenda', label: 'Agenda de productividad' },
@@ -25,12 +26,18 @@ const ACTION_OPTIONS: readonly { value: AutomationActionType; label: string }[] 
 ];
 
 const ACTION_LABELS: Record<AutomationActionType, string> = {
+  assistant_prompt: 'Flujo IA (L0/L1)',
   notify_digest: 'Resumen diario',
   notify_message: 'Mensaje ntfy',
   productivity_agenda: 'Agenda',
   homelab_health_report: 'Salud homelab',
   endpoints_health_report: 'Servicios internos',
 };
+
+const YES_NO_OPTIONS = [
+  { value: 'true', label: 'Sí' },
+  { value: 'false', label: 'No' },
+];
 
 const HOUR_OPTIONS = Array.from({ length: 24 }, (_, h) => ({
   value: String(h),
@@ -78,6 +85,9 @@ export const AutomationsPage = () => {
   const [hour, setHour] = useState('8');
   const [minute, setMinute] = useState('0');
   const [message, setMessage] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [notifyOnComplete, setNotifyOnComplete] = useState<'true' | 'false'>('true');
+  const [respectQuietHours, setRespectQuietHours] = useState<'true' | 'false'>('true');
   const [confirmDelete, setConfirmDelete] = useState<AutomationItem | null>(null);
 
   const fields: DynamicFormField[] = [
@@ -106,21 +116,65 @@ export const AutomationsPage = () => {
           },
         ]
       : []),
+    ...(actionType === 'assistant_prompt'
+      ? [
+          {
+            kind: 'textarea' as const,
+            id: 'auto-prompt',
+            label: 'Instrucción encadenada (L0/L1 local)',
+            value: prompt,
+            onChange: setPrompt,
+            required: true,
+            rows: 3,
+            maxLength: 1500,
+            placeholder:
+              'Ej.: Buscá las noticias políticas y económicas más importantes de ayer en Argentina y el mundo, creá una página en Notion con la fecha de hoy y resumí los titulares.',
+            width: 'full' as const,
+          },
+          {
+            kind: 'select' as const,
+            id: 'auto-notify-complete',
+            label: 'Notificar por ntfy al terminar',
+            value: notifyOnComplete,
+            onChange: (v: string) => setNotifyOnComplete(v === 'false' ? 'false' : 'true'),
+            options: YES_NO_OPTIONS,
+            width: 'sm' as const,
+          },
+          {
+            kind: 'select' as const,
+            id: 'auto-quiet-hours',
+            label: 'Respetar horario silencioso',
+            value: respectQuietHours,
+            onChange: (v: string) => setRespectQuietHours(v === 'false' ? 'false' : 'true'),
+            options: YES_NO_OPTIONS,
+            width: 'sm' as const,
+          },
+        ]
+      : []),
   ];
 
+  const promptTooShort = actionType === 'assistant_prompt' && prompt.trim().length < 5;
+
   const handleSubmit = async () => {
-    if (!name.trim()) return;
+    if (!name.trim() || promptTooShort) return;
+    const actionConfig =
+      actionType === 'assistant_prompt'
+        ? { prompt: prompt.trim(), notifyOnComplete: notifyOnComplete === 'true' }
+        : actionType === 'notify_message' && message.trim()
+          ? { message: message.trim() }
+          : {};
     const ok = await a.create({
       name: name.trim(),
       actionType,
       scheduleHour: Number(hour),
       scheduleMinute: Number(minute),
-      actionConfig: actionType === 'notify_message' && message.trim() ? { message: message.trim() } : {},
-      respectQuietHours: true,
+      actionConfig,
+      respectQuietHours: respectQuietHours === 'true',
     });
     if (ok) {
       setName('');
       setMessage('');
+      setPrompt('');
     }
   };
 
@@ -184,14 +238,14 @@ export const AutomationsPage = () => {
       />
 
       <Banner variant="info" icon={ShieldCheck} title="Catálogo seguro (L0/L1)">
-        Las automatizaciones solo envían notificaciones, resúmenes y reportes de estado respetando tu horario silencioso. Nunca ejecutan acciones L2/L3 ni comandos del host.
+        Las automatizaciones envían notificaciones, reportes de estado y flujos IA locales encadenados (L0/L1, como buscar noticias y crear páginas en Notion), respetando tu configuración de horario silencioso y el Modo Juego. Nunca ejecutan acciones L2/L3 ni comandos del host.
       </Banner>
 
       <Card title="Nueva automatización" headingLevel={2}>
         <DynamicForm
           ariaLabel="Crear automatización"
           fields={fields}
-          submit={{ label: 'Crear automatización', icon: Plus, loading: a.saving, disabled: !name.trim() }}
+          submit={{ label: 'Crear automatización', icon: Plus, loading: a.saving, disabled: !name.trim() || promptTooShort }}
           onSubmit={() => void handleSubmit()}
         />
       </Card>

@@ -503,13 +503,28 @@ export class NotionClient {
       }
     } else {
       const targetParent = input.parentPageId ?? cfg.defaultParentPageId;
-      if (!targetParent) {
-        throw new ToolError(
-          'invalid_arguments',
-          'Indicá parentPageId o databaseId, o configurá NOTION_DEFAULT_PARENT_PAGE_ID.',
-        );
+      if (targetParent) {
+        parent = { page_id: await this.resolvePageId(targetParent, signal) };
+      } else {
+        const accessible = await this.search('', 'page', 10, signal);
+        const jarvisPage = accessible.filter((p) => normalizeNotionTitle(p.title) === 'jarvis');
+        if (accessible.length === 1) {
+          parent = { page_id: accessible[0]!.id };
+        } else if (jarvisPage.length === 1) {
+          parent = { page_id: jarvisPage[0]!.id };
+        } else {
+          const list = accessible
+            .slice(0, 8)
+            .map((p) => `"${p.title}" (${p.id})`)
+            .join(', ');
+          throw new ToolError(
+            'invalid_arguments',
+            list
+              ? `Indicá parentPageId o databaseId (o configurá NOTION_DEFAULT_PARENT_PAGE_ID). Páginas accesibles: ${list}.`
+              : 'Indicá parentPageId o databaseId, o configurá NOTION_DEFAULT_PARENT_PAGE_ID (no hay páginas accesibles).',
+          );
+        }
       }
-      parent = { page_id: await this.resolvePageId(targetParent, signal) };
       properties = { title: { title: [{ type: 'text', text: { content: title } }] } };
     }
 

@@ -1,0 +1,201 @@
+import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
+import { AgentRegistry } from '../agents/agent-registry.js';
+import { AiService, GAMING_HOLD_PROVIDER } from '../ai/ai.service.js';
+import type { ChatMessage, LlmToolSpec, ToolCall } from '../ai/llm.types.js';
+import type { AuthenticatedUser } from '../auth/auth.constants.js';
+import { buildSystemPrompt } from '../chat/chat-context.js';
+import { GamingModeStateService } from '../gaming/gaming-mode.state.js';
+import { ProfileService } from '../profile/profile.service.js';
+import { ToolError } from '../tools/tool-error.js';
+import { ToolRegistry } from '../tools/tool-registry.js';
+import { ToolsService } from '../tools/tools.service.js';
+
+const MAX_TOOL_MESSAGE_CHARS = 5_000;
+const WORKFLOW_TIMEOUT_MS = 180_000;
+const WORKFLOW_MAX_OUTPUT_TOKENS = 1_200;
+const WORKFLOW_TEMPERATURE = 0.2;
+
+const HEADLESS_SUFFIX =
+  'Ejecución automática programada (sin usuario interactivo): ejecutá todos los pasos solicitados con las herramientas disponibles en orden sin hacer preguntas. No inventes datos ni resultados. Si creás o editás una página, incluí su título y URL real en el resumen final.';
+
+function capToolContent(text: string): string {
+  return text.length > MAX_TOOL_MESSAGE_CHARS
+    ? `${text.slice(0, MAX_TOOL_MESSAGE_CHARS - 16)}\n[...truncado...]`
+    : text;
+}
+
+export interface AutomationWorkflowResult {
+  summary: string;
+  toolsExecuted: string[];
+}
+
+/**
+ * Headless bounded L0/L1 workflow runner for `assistant_prompt` scheduled automations.
+ * Invariants:
+ * - Local LLM only (`sensitivity: 'sensitive'`, `pinnedRoute: true`).
+ * - Skips cleanly when Gaming Mode is active (GPU reserved).
+ * - Strictly L0/L1 tools only (never L2/L3, never recursive `automation.*`).
+ * - Every tool call flows through `ToolsService.invoke` (validated + audited).
+ */
+@Injectable()
+export class AutomationWorkflowService {
+  private readonly logger = new Logger(AutomationWorkflowService.name);
+
+  constructor(
+    private readonly ai: AiService,
+    private readonly profile: ProfileService,
+    private readonly gaming: GamingModeStateService,
+    @Inject(forwardRef(() => ToolRegistry)) private readonly registry: ToolRegistry,
+    @Inject(forwardRef(() => ToolsService)) private readonly tools: ToolsService,
+    @Inject(forwardRef(() => AgentRegistry)) private readonly agents: AgentRegistry,
+  ) {}
+
+  async run(user: AuthenticatedUser, prompt: string, _now = new Date()): Promise<AutomationWorkflowResult> {
+    if (await this.gaming.isActive()) {
+      throw new Error('Omitida: Modo Juego activo (GPU reservada).');
+    }
+
+    const route = await this.ai.resolveRoute({ sensitivity: 'sensitive' });
+    if (route.kind === 'hold' || route.provider.locality !== 'local') {
+      throw new Error('Omitida: proveedor local no disponible.');
+    }
+
+    const safeTools = this.registry
+      .availableTo(user.role)
+      .filter((t) => t.riskLevel !== 'L2' && !t.id.startsWith('automation.') && t.isAvailable?.() !== false);
+    const activeAgent = this.agents.resolve('auto', prompt);
+    const offeredTools = this.agents.filterTools(activeAgent, safeTools);
+    const toolSpecs: LlmToolSpec[] = offeredTools.map((t) => ({
+      name: t.id,
+      description: t.description,
+      parameters: t.parameters,
+    }));
+
+    const personalContext = await this.profile.getPromptContext(user, prompt);
+    const systemPrompt = [
+      buildSystemPrompt(
+        personalContext,
+        {
+          hasTools: offeredTools.length > 0,
+          hasPersonalTools: offeredTools.some((t) => t.personal === true),
+          offeredToolIds: offeredTools.map((t) => t.id),
+        },
+        null,
+        activeAgent,
+      ),
+      HEADLESS_SUFFIX,
+    ].join('\n\n');
+
+    const workingMessages: ChatMessage[] = [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: prompt },
+    ];
+
+    const maxSteps = Math.max(activeAgent.maxSteps, 8);
+    const signal = AbortSignal.timeout(WORKFLOW_TIMEOUT_MS);
+    const toolsExecuted: string[] = [];
+    let finalText = '';
+
+    for (let step = 0; step < maxSteps; step++) {
+      const allowTools = step < maxSteps - 1 && toolSpecs.length > 0;
+      const stream = this.ai.streamChat({
+        userId: user.id,
+        providerId: route.provider.id,
+        temperature: WORKFLOW_TEMPERATURE,
+        maxOutputTokens: WORKFLOW_MAX_OUTPUT_TOKENS,
+        messages: workingMessages,
+        tools: allowTools ? toolSpecs : undefined,
+        sensitivity: 'sensitive',
+        signal,
+        continuation: step > 0,
+        pinnedRoute: true,
+      });
+
+      let stepText = '';
+      const stepCalls: ToolCall[] = [];
+      let heldByGaming = false;
+
+      for await (const event of stream) {
+        if (event.type === 'start') {
+          if (event.provider === GAMING_HOLD_PROVIDER) heldByGaming = true;
+        } else if (event.type === 'delta') {
+          stepText += event.text;
+        } else if (event.type === 'tool_calls') {
+          stepCalls.push(...event.calls);
+        }
+      }
+
+      if (heldByGaming) {
+        throw new Error('Omitida: Modo Juego activo (GPU reservada).');
+      }
+
+      if (stepText.trim()) {
+        finalText = stepText.trim();
+      }
+
+      if (stepCalls.length === 0 || step === maxSteps - 1) {
+        break;
+      }
+
+      workingMessages.push({ role: 'assistant', content: stepText, toolCalls: stepCalls });
+
+      for (const call of stepCalls) {
+        if (call.name.startsWith('automation.')) {
+          workingMessages.push({
+            role: 'tool',
+            toolCallId: call.id,
+            name: call.name,
+            content: JSON.stringify({ error: true, code: 'forbidden', message: 'Las automatizaciones no pueden invocar automation.*.' }),
+          });
+          continue;
+        }
+        try {
+          const outcome = await this.tools.invoke({
+            toolId: call.name,
+            rawArguments: call.arguments,
+            user,
+            source: 'llm',
+            providerLocality: 'local',
+          });
+          if (outcome.status === 'succeeded') {
+            toolsExecuted.push(call.name);
+            workingMessages.push({
+              role: 'tool',
+              toolCallId: call.id,
+              name: call.name,
+              content: capToolContent(JSON.stringify(outcome.result ?? null)),
+            });
+          } else {
+            workingMessages.push({
+              role: 'tool',
+              toolCallId: call.id,
+              name: call.name,
+              content: JSON.stringify({
+                status: 'pending_approval',
+                note: 'Las acciones L2 no se ejecutan automáticamente.',
+              }),
+            });
+          }
+        } catch (error) {
+          const code = error instanceof ToolError ? error.code : 'execution_failed';
+          const message = error instanceof ToolError ? error.message : 'Tool execution failed';
+          this.logger.warn(`Workflow tool ${call.name} failed (${code}): ${message}`);
+          workingMessages.push({
+            role: 'tool',
+            toolCallId: call.id,
+            name: call.name,
+            content: JSON.stringify({ error: true, code, message }),
+          });
+        }
+      }
+    }
+
+    const summary =
+      finalText ||
+      (toolsExecuted.length > 0
+        ? `Flujo completado. Herramientas ejecutadas: ${[...new Set(toolsExecuted)].join(', ')}.`
+        : 'Flujo ejecutado sin texto de salida.');
+
+    return { summary, toolsExecuted };
+  }
+}

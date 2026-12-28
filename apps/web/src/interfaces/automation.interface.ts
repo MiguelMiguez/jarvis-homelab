@@ -3,7 +3,8 @@ export type AutomationActionType =
   | 'notify_message'
   | 'homelab_health_report'
   | 'endpoints_health_report'
-  | 'productivity_agenda';
+  | 'productivity_agenda'
+  | 'assistant_prompt';
 
 export type AutomationRunStatus = 'succeeded' | 'failed' | 'skipped_quiet_hours';
 

@@ -42,6 +42,7 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
   private metricsTimer: NodeJS.Timeout | undefined;
   private initialTimer: NodeJS.Timeout | undefined;
   private reminderCheckRunning = false;
+  private userAutomationsRunning = false;
   private metricsRecordingRunning = false;
 
   /** In-memory deduplication (reset on restart). Reminders are deduplicated in the database. */
@@ -65,12 +66,16 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
 
     this.initialTimer = setTimeout(() => {
       this.runReminderCheck();
+      this.runUserAutomationsTick();
       this.runHealthAndBriefing();
       this.runMetricsSample();
     }, INITIAL_CHECK_DELAY_MS);
     this.initialTimer.unref();
 
-    this.reminderTimer = setInterval(() => this.runReminderCheck(), REMINDER_POLL_MS);
+    this.reminderTimer = setInterval(() => {
+      this.runReminderCheck();
+      this.runUserAutomationsTick();
+    }, REMINDER_POLL_MS);
     this.reminderTimer.unref();
 
     this.healthTimer = setInterval(() => this.runHealthAndBriefing(), HEALTH_POLL_MS);
@@ -110,12 +115,22 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
       .catch((err: unknown) =>
         this.logger.warn(`Reminder check failed: ${err instanceof Error ? err.message : 'unknown'}`),
       )
-      .then(() => this.userAutomations?.tickScheduledAutomations())
+      .finally(() => {
+        this.reminderCheckRunning = false;
+      });
+  }
+
+  private runUserAutomationsTick(): void {
+    // Separate guard so a long-running assistant_prompt workflow never delays due reminders.
+    if (!this.userAutomations || this.userAutomationsRunning) return;
+    this.userAutomationsRunning = true;
+    this.userAutomations
+      .tickScheduledAutomations()
       .catch((err: unknown) =>
         this.logger.warn(`Scheduled automations tick failed: ${err instanceof Error ? err.message : 'unknown'}`),
       )
       .finally(() => {
-        this.reminderCheckRunning = false;
+        this.userAutomationsRunning = false;
       });
   }
 

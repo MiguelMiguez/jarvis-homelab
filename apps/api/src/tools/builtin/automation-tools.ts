@@ -74,13 +74,27 @@ export class AutomationCreateArgs {
   @IsString()
   @MaxLength(1000)
   message?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(5)
+  @MaxLength(1500)
+  prompt?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyOnComplete?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  respectQuietHours?: boolean;
 }
 
 @Injectable()
 export class AutomationCreateTool implements ToolDefinition<AutomationCreateArgs> {
   readonly id = 'automation.create';
   readonly description =
-    'Crea una automatización programada segura (notificación, resumen diario, salud del homelab, endpoints o agenda).';
+    'Crea una automatización programada segura L0/L1. Usá actionType="assistant_prompt" con un prompt detallado cuando la rutina deba buscar en la web, resumir noticias, leer/escribir Notion, Google Drive o GitHub, o encadenar herramientas; usá notify_message SOLO para textos fijos sin IA. Si debe correr en horario silencioso sin avisar todavía, pasá notifyOnComplete=false y respectQuietHours=false.';
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ROLES;
@@ -93,7 +107,21 @@ export class AutomationCreateTool implements ToolDefinition<AutomationCreateArgs
       scheduleMinute: { type: 'integer', minimum: 0, maximum: 59 },
       daysOfWeek: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 6 }, minItems: 1, maxItems: 7 },
       actionType: { type: 'string', enum: [...AUTOMATION_ACTION_TYPES] },
-      message: { type: 'string', maxLength: 1000 },
+      message: { type: 'string', maxLength: 1000, description: 'Texto fijo para notify_message.' },
+      prompt: {
+        type: 'string',
+        minLength: 5,
+        maxLength: 1500,
+        description: 'Instrucción encadenada para actionType="assistant_prompt" (ej. buscar noticias, crear página en Notion con fecha).',
+      },
+      notifyOnComplete: {
+        type: 'boolean',
+        description: 'Solo para assistant_prompt: si true (por defecto), envía el resumen por ntfy al terminar.',
+      },
+      respectQuietHours: {
+        type: 'boolean',
+        description: 'Si false, se ejecuta incluso durante el horario silencioso configurado.',
+      },
     },
     required: ['name', 'scheduleHour', 'actionType'],
     additionalProperties: false,
@@ -103,6 +131,11 @@ export class AutomationCreateTool implements ToolDefinition<AutomationCreateArgs
   constructor(private readonly automations: UserAutomationsService) {}
 
   execute(args: AutomationCreateArgs, ctx: ToolContext): Promise<unknown> {
+    const actionConfig: Record<string, unknown> = {};
+    if (args.message !== undefined) actionConfig.message = args.message;
+    if (args.prompt !== undefined) actionConfig.prompt = args.prompt;
+    if (args.notifyOnComplete !== undefined) actionConfig.notifyOnComplete = args.notifyOnComplete;
+
     return this.automations.create(
       ctx.user,
       {
@@ -111,7 +144,8 @@ export class AutomationCreateTool implements ToolDefinition<AutomationCreateArgs
         scheduleMinute: args.scheduleMinute,
         daysOfWeek: args.daysOfWeek,
         actionType: args.actionType,
-        actionConfig: args.message ? { message: args.message } : undefined,
+        actionConfig: Object.keys(actionConfig).length > 0 ? actionConfig : undefined,
+        ...(args.respectQuietHours !== undefined && { respectQuietHours: args.respectQuietHours }),
       },
       'assistant',
     );

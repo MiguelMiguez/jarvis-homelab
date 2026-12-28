@@ -23,6 +23,7 @@ export const AUTOMATION_ACTION_TYPES = [
   'homelab_health_report',
   'endpoints_health_report',
   'productivity_agenda',
+  'assistant_prompt',
 ] as const;
 export type AutomationActionTypeValue = (typeof AUTOMATION_ACTION_TYPES)[number];
 
@@ -82,7 +83,9 @@ export class CreateAutomationDto {
   @IsIn(AUTOMATION_ACTION_TYPES)
   actionType!: AutomationActionTypeValue;
 
-  @ApiPropertyOptional({ description: 'Safe action parameters: { title?, message?, days? }' })
+  @ApiPropertyOptional({
+    description: 'Safe action parameters: { title?, message?, days?, prompt?, notifyOnComplete? }',
+  })
   @IsOptional()
   @IsObject()
   actionConfig?: Record<string, unknown>;

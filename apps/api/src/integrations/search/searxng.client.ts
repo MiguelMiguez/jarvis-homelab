@@ -33,7 +33,13 @@ export class SearxngClient {
 
   async search(
     query: string,
-    options: { limit?: number; language?: string; signal: AbortSignal },
+    options: {
+      limit?: number;
+      language?: string;
+      timeRange?: 'day' | 'week' | 'month' | 'year';
+      categories?: 'general' | 'news';
+      signal: AbortSignal;
+    },
   ): Promise<WebSearchResultItem[]> {
     const baseUrl = this.config.searxngBaseUrl;
     if (!baseUrl) {
@@ -45,6 +51,8 @@ export class SearxngClient {
     url.searchParams.set('q', query);
     url.searchParams.set('format', 'json');
     if (options.language) url.searchParams.set('language', options.language);
+    if (options.timeRange) url.searchParams.set('time_range', options.timeRange);
+    if (options.categories) url.searchParams.set('categories', options.categories);
 
     let res: Response;
     try {

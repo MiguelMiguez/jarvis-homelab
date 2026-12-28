@@ -98,6 +98,36 @@ describe('AgentRegistry', () => {
         'https://app.notion.com/p/Jarvis-4445cca88dc180b08e00f7c2340ca608',
       ]).id,
     ).toBe('workspace');
+
+    // News summary + Notion works both standalone (workspace bridges web.*) and with prior turn
+    const yesterdaySummaryNotion = registry.resolve(
+      'auto',
+      'Ahora generame un resumen del día de ayer y cargalo al notion en una nueva página',
+    );
+    expect(yesterdaySummaryNotion.allowedToolPrefixes).toContain('notion.');
+    expect(yesterdaySummaryNotion.allowedToolPrefixes).toContain('web.search');
+    expect(yesterdaySummaryNotion.maxSteps).toBe(8);
+
+    const continuationMerged = registry.resolve(
+      'auto',
+      'Cargalo en Notion',
+      ['Buscame las últimas noticias políticas de Argentina'],
+    );
+    expect(continuationMerged.id).toBe('orchestrator');
+    expect(continuationMerged.allowedToolPrefixes).toContain('notion.');
+    expect(continuationMerged.allowedToolPrefixes).toContain('web.');
+    expect(continuationMerged.maxSteps).toBe(8);
+
+    // Scheduled multi-domain automation includes automation.*, notion.*, web.*, notify.send
+    const scheduledNews = registry.resolve(
+      'auto',
+      'Quiero una nueva automatización que todos los días a las 06:00 am me hagas un resumen de las noticias más importantes a nivel político y económico de la Argentina y del mundo del día anterior. Ese resumen lo debes cargar en notion en una nueva página y enviarme una notificación a las 8:30am.',
+    );
+    expect(scheduledNews.allowedToolPrefixes).toContain('automation.');
+    expect(scheduledNews.allowedToolPrefixes).toContain('notion.');
+    expect(scheduledNews.allowedToolPrefixes).toContain('web.');
+    expect(scheduledNews.allowedToolPrefixes).toContain('notify.send');
+    expect(scheduledNews.maxSteps).toBe(8);
   });
 
   it('filters tools according to least-privilege prefixes', () => {
@@ -140,6 +170,8 @@ describe('AgentRegistry', () => {
       'memory.recall',
     ]);
     expect(registry.filterTools(registry.get('workspace'), allTools).map((t) => t.id)).toEqual([
+      'web.search',
+      'web.fetch_page',
       'knowledge.search',
       'notion.search',
       'drive.search',

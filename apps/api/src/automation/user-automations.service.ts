@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.constants.js';
 import { PrismaService } from '../database/prisma.service.js';
@@ -8,7 +8,9 @@ import { ProductivityService } from '../productivity/productivity.service.js';
 import type { ChangeOrigin } from '../profile/profile.service.js';
 import { EndpointsHealthService } from '../system/endpoints-health.service.js';
 import { SystemStatusService } from '../system/system-status.service.js';
+import { AutomationWorkflowService } from './automation-workflow.service.js';
 import type {
+  AutomationActionTypeValue,
   AutomationDto,
   AutomationRunDto,
   AutomationRunStatusValue,
@@ -20,19 +22,35 @@ import { getLocalClock, isWithinQuietHours } from './quiet-hours.js';
 export const MAX_AUTOMATIONS_PER_USER = 30;
 export const MAX_RUNS_RETURNED = 50;
 
-function sanitizeActionConfig(raw?: Record<string, unknown>): Record<string, string | number> {
+type SanitizedActionConfig = Record<string, string | number | boolean>;
+
+function sanitizeActionConfig(raw?: Record<string, unknown>): SanitizedActionConfig {
   if (!raw || typeof raw !== 'object') return {};
-  const clean: Record<string, string | number> = {};
+  const clean: SanitizedActionConfig = {};
   if (typeof raw.title === 'string' && raw.title.trim()) {
     clean.title = raw.title.trim().slice(0, 120);
   }
   if (typeof raw.message === 'string' && raw.message.trim()) {
     clean.message = raw.message.trim().slice(0, 1000);
   }
+  if (typeof raw.prompt === 'string' && raw.prompt.trim()) {
+    clean.prompt = raw.prompt.trim().slice(0, 1500);
+  }
+  if (typeof raw.notifyOnComplete === 'boolean') {
+    clean.notifyOnComplete = raw.notifyOnComplete;
+  }
   if (typeof raw.days === 'number' && Number.isFinite(raw.days)) {
     clean.days = Math.min(30, Math.max(1, Math.trunc(raw.days)));
   }
   return clean;
+}
+
+function assertValidActionConfig(actionType: AutomationActionTypeValue, config: SanitizedActionConfig): void {
+  if (actionType === 'assistant_prompt') {
+    if (typeof config.prompt !== 'string' || config.prompt.length < 5) {
+      throw new BadRequestException('assistant_prompt requires actionConfig.prompt (at least 5 characters)');
+    }
+  }
 }
 
 function normalizeDays(days?: readonly number[]): number[] {
@@ -86,6 +104,7 @@ export class UserAutomationsService {
     private readonly systemStatus: SystemStatusService,
     private readonly endpointsHealth: EndpointsHealthService,
     private readonly productivity: ProductivityService,
+    @Optional() private readonly workflow?: AutomationWorkflowService,
   ) {}
 
   async list(user: AuthenticatedUser): Promise<AutomationDto[]> {
@@ -112,6 +131,9 @@ export class UserAutomationsService {
     const daysOfWeek = normalizeDays(dto.daysOfWeek);
     if (daysOfWeek.length === 0) throw new BadRequestException('At least one day of week is required');
 
+    const actionConfig = sanitizeActionConfig(dto.actionConfig);
+    assertValidActionConfig(dto.actionType, actionConfig);
+
     const created = await this.prisma.automation.create({
       data: {
         userId: user.id,
@@ -122,7 +144,7 @@ export class UserAutomationsService {
         scheduleMinute: dto.scheduleMinute ?? 0,
         daysOfWeek,
         actionType: dto.actionType,
-        actionConfig: sanitizeActionConfig(dto.actionConfig) as Prisma.InputJsonObject,
+        actionConfig: actionConfig as Prisma.InputJsonObject,
         respectQuietHours: dto.respectQuietHours ?? true,
       },
     });
@@ -153,6 +175,17 @@ export class UserAutomationsService {
       throw new BadRequestException('At least one day of week is required');
     }
 
+    const effectiveActionType = dto.actionType ?? existing.actionType;
+    const effectiveConfig =
+      dto.actionConfig !== undefined
+        ? sanitizeActionConfig(dto.actionConfig)
+        : sanitizeActionConfig(
+            (existing.actionConfig && typeof existing.actionConfig === 'object'
+              ? existing.actionConfig
+              : {}) as Record<string, unknown>,
+          );
+    assertValidActionConfig(effectiveActionType, effectiveConfig);
+
     const updated = await this.prisma.automation.update({
       where: { id },
       data: {
@@ -164,7 +197,7 @@ export class UserAutomationsService {
         ...(daysOfWeek !== undefined && { daysOfWeek }),
         ...(dto.actionType !== undefined && { actionType: dto.actionType }),
         ...(dto.actionConfig !== undefined && {
-          actionConfig: sanitizeActionConfig(dto.actionConfig) as Prisma.InputJsonObject,
+          actionConfig: effectiveConfig as Prisma.InputJsonObject,
         }),
         ...(dto.respectQuietHours !== undefined && { respectQuietHours: dto.respectQuietHours }),
       },
@@ -227,8 +260,15 @@ export class UserAutomationsService {
       return this.recordRun(automation, user.id, 'skipped_quiet_hours', trigger, 'Omitida por horario silencioso.', now);
     }
 
+    const config = sanitizeActionConfig(
+      (automation.actionConfig && typeof automation.actionConfig === 'object'
+        ? automation.actionConfig
+        : {}) as Record<string, unknown>,
+    );
+
+    const needsNtfyTopic = automation.actionType !== 'assistant_prompt' || config.notifyOnComplete !== false;
     const targetTopic = profile?.ntfyTopic ?? (user.role === 'admin' ? undefined : null);
-    if (targetTopic === null) {
+    if (needsNtfyTopic && targetTopic === null) {
       return this.recordRun(
         automation,
         user.id,
@@ -238,12 +278,6 @@ export class UserAutomationsService {
         now,
       );
     }
-
-    const config = sanitizeActionConfig(
-      (automation.actionConfig && typeof automation.actionConfig === 'object'
-        ? automation.actionConfig
-        : {}) as Record<string, unknown>,
-    );
 
     try {
       const summary = await this.executeAction(user, automation, config, targetTopic, now);
@@ -304,16 +338,17 @@ export class UserAutomationsService {
   private async executeAction(
     user: AuthenticatedUser,
     automation: Automation,
-    config: Record<string, string | number>,
-    topic: string | undefined,
+    config: SanitizedActionConfig,
+    topic: string | null | undefined,
     now: Date,
   ): Promise<string> {
     const title = typeof config.title === 'string' ? config.title : automation.name;
+    const ntfyTopic = topic ?? undefined;
 
     switch (automation.actionType) {
       case 'notify_message': {
         const message = typeof config.message === 'string' ? config.message : automation.description || automation.name;
-        const sent = await this.ntfy.sendBestEffort({ title, message, topic, priority: 3, tags: ['zap'] });
+        const sent = await this.ntfy.sendBestEffort({ title, message, topic: ntfyTopic, priority: 3, tags: ['zap'] });
         if (!sent) throw new Error('ntfy no disponible o no configurado');
         return `Notificación enviada: ${message.slice(0, 120)}`;
       }
@@ -323,7 +358,13 @@ export class UserAutomationsService {
           status.warnings.length > 0
             ? `Estado: degradado (${status.warnings.length} avisos)\n${status.warnings.slice(0, 8).map((w) => `• ${w}`).join('\n')}`
             : 'Estado del homelab: todos los sistemas operativos.';
-        await this.ntfy.sendBestEffort({ title, message, topic, priority: status.warnings.length > 0 ? 4 : 3, tags: ['server'] });
+        await this.ntfy.sendBestEffort({
+          title,
+          message,
+          topic: ntfyTopic,
+          priority: status.warnings.length > 0 ? 4 : 3,
+          tags: ['server'],
+        });
         return `Reporte enviado (${status.warnings.length} avisos)`;
       }
       case 'endpoints_health_report': {
@@ -333,7 +374,13 @@ export class UserAutomationsService {
           down.length > 0
             ? `${report.healthyCount}/${report.totalConfigured} operativos. Caídos: ${down.join(', ')}`
             : `Todos los servicios configurados operativos (${report.healthyCount}/${report.totalConfigured}).`;
-        await this.ntfy.sendBestEffort({ title, message, topic, priority: down.length > 0 ? 4 : 3, tags: ['pulse'] });
+        await this.ntfy.sendBestEffort({
+          title,
+          message,
+          topic: ntfyTopic,
+          priority: down.length > 0 ? 4 : 3,
+          tags: ['pulse'],
+        });
         return message;
       }
       case 'productivity_agenda':
@@ -351,8 +398,27 @@ export class UserAutomationsService {
           lines.push(`Servidor: ${status.warnings.length === 0 ? 'saludable' : `${status.warnings.length} aviso(s)`}`);
         }
         const message = lines.join('\n');
-        await this.ntfy.sendBestEffort({ title, message, topic, priority: 3, tags: ['clipboard'] });
+        await this.ntfy.sendBestEffort({ title, message, topic: ntfyTopic, priority: 3, tags: ['clipboard'] });
         return lines.join(' · ');
+      }
+      case 'assistant_prompt': {
+        if (!this.workflow) {
+          throw new Error('Ejecutor de flujos IA no disponible en esta instancia.');
+        }
+        if (typeof config.prompt !== 'string' || config.prompt.length < 5) {
+          throw new Error('Falta actionConfig.prompt para el flujo IA.');
+        }
+        const result = await this.workflow.run(user, config.prompt, now);
+        if (config.notifyOnComplete !== false && topic !== null && !result.toolsExecuted.includes('notify.send')) {
+          await this.ntfy.sendBestEffort({
+            title,
+            message: result.summary.slice(0, 900),
+            topic: ntfyTopic,
+            priority: 3,
+            tags: ['robot'],
+          });
+        }
+        return result.summary.slice(0, 950);
       }
     }
   }

@@ -1,9 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { Transform } from 'class-transformer';
-import { IsInt, IsOptional, IsString, IsUrl, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUrl, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { SearxngClient } from '../../integrations/search/searxng.client.js';
 import { WEB_FETCH_MAX_CHARS, WebFetchClient } from '../../integrations/search/web-fetch.client.js';
 import type { ToolContext, ToolDefinition, ToolParametersSchema } from '../tool.types.js';
+
+const WEB_TIME_RANGES = ['day', 'week', 'month', 'year'] as const;
+const WEB_CATEGORIES = ['general', 'news'] as const;
 
 export class WebSearchArgs {
   @IsString()
@@ -21,6 +24,14 @@ export class WebSearchArgs {
   @IsString()
   @MaxLength(10)
   language?: string;
+
+  @IsOptional()
+  @IsIn(WEB_TIME_RANGES)
+  timeRange?: (typeof WEB_TIME_RANGES)[number];
+
+  @IsOptional()
+  @IsIn(WEB_CATEGORIES)
+  categories?: (typeof WEB_CATEGORIES)[number];
 }
 
 /** L0: private local web search via SearXNG (ADR-0024). Results are untrusted external data. */
@@ -38,6 +49,8 @@ export class WebSearchTool implements ToolDefinition<WebSearchArgs> {
       query: { type: 'string', minLength: 1, maxLength: 300, description: 'Consulta de búsqueda.' },
       limit: { type: 'integer', minimum: 1, maximum: 5, description: 'Máximo de resultados (1–5, por defecto 5).' },
       language: { type: 'string', maxLength: 10, description: 'Idioma opcional (ej. es, en).' },
+      timeRange: { type: 'string', enum: [...WEB_TIME_RANGES], description: 'Filtro temporal opcional (day, week, month, year).' },
+      categories: { type: 'string', enum: [...WEB_CATEGORIES], description: 'Categoría opcional (general o news para noticias recientes).' },
     },
     required: ['query'],
     additionalProperties: false,
@@ -55,6 +68,8 @@ export class WebSearchTool implements ToolDefinition<WebSearchArgs> {
     const results = await this.searxng.search(args.query, {
       limit: args.limit,
       language: args.language,
+      timeRange: args.timeRange,
+      categories: args.categories,
       signal: context.signal,
     });
     return { query: args.query, count: results.length, results };

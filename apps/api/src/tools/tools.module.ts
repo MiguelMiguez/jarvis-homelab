@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { AIProviderModule } from '../ai/ai.module.js';
 import { AutomationModule } from '../automation/automation.module.js';
 import { GamingModule } from '../gaming/gaming.module.js';
@@ -136,7 +136,15 @@ import { ToolsService } from './tools.service.js';
  * catalog, never through a shell or the Docker socket.
  */
 @Module({
-  imports: [AIProviderModule, AutomationModule, SystemModule, ProfileModule, ProductivityModule, IntegrationModule, GamingModule],
+  imports: [
+    AIProviderModule,
+    forwardRef(() => AutomationModule),
+    SystemModule,
+    ProfileModule,
+    ProductivityModule,
+    IntegrationModule,
+    GamingModule,
+  ],
   controllers: [ToolsController],
   providers: [
     ...BUILTIN_TOOLS,

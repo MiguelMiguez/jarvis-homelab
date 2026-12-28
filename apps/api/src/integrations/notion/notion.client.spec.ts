@@ -246,4 +246,59 @@ describe('NotionClient', () => {
     const richText = (blocks[0] as { paragraph: { rich_text: { text: { content: string } }[] } }).paragraph.rich_text;
     expect(richText.map((c) => c.text.content.length)).toEqual([1_800, 1_800, 100]);
   });
+
+  it('auto-selects a unique or "Jarvis" parent page when parentPageId and defaultParentPageId are omitted', async () => {
+    const noDefault = { notion: { token: SECRET, defaultParentPageId: null } };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/search')) {
+        return jsonResponse({
+          results: [
+            {
+              id: PAGE_ID,
+              object: 'page',
+              properties: { title: { type: 'title', title: [{ plain_text: 'Jarvis' }] } },
+            },
+            {
+              id: DB_ID,
+              object: 'page',
+              properties: { title: { type: 'title', title: [{ plain_text: 'Otras notas' }] } },
+            },
+          ],
+        });
+      }
+      if (init?.method === 'POST' && url.endsWith('/pages')) {
+        return jsonResponse({ id: 'new-page-id', url: 'https://notion.so/new-page' });
+      }
+      return jsonResponse({});
+    });
+    const client = new NotionClient(noDefault as never, fetchMock as never);
+    const created = await client.createPage({ title: 'Noticias hoy' }, new AbortController().signal);
+    expect(created).toEqual({ id: 'new-page-id', title: 'Noticias hoy', url: 'https://notion.so/new-page' });
+    const createCall = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/pages')) as [string, RequestInit];
+    expect(JSON.parse(String(createCall[1].body)).parent).toEqual({ page_id: PAGE_ID });
+  });
+
+  it('throws a helpful accessible-pages error when parent page is omitted and ambiguous', async () => {
+    const noDefault = { notion: { token: SECRET, defaultParentPageId: null } };
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        results: [
+          {
+            id: PAGE_ID,
+            object: 'page',
+            properties: { title: { type: 'title', title: [{ plain_text: 'Trabajo' }] } },
+          },
+          {
+            id: DB_ID,
+            object: 'page',
+            properties: { title: { type: 'title', title: [{ plain_text: 'Personal' }] } },
+          },
+        ],
+      }),
+    );
+    const client = new NotionClient(noDefault as never, fetchMock as never);
+    await expect(client.createPage({ title: 'Sin padre' }, new AbortController().signal)).rejects.toThrow(
+      /Trabajo.*Personal/,
+    );
+  });
 });

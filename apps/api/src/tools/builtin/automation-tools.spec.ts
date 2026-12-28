@@ -49,6 +49,31 @@ describe('AUTOMATION_TOOLS (Stage 6)', () => {
       expect.objectContaining({ name: 'Test', scheduleHour: 9, actionConfig: { message: 'Hola' } }),
       'assistant',
     );
+    await tools[1]!.execute(
+      {
+        name: 'Noticias Notion',
+        scheduleHour: 6,
+        actionType: 'assistant_prompt',
+        prompt: 'Buscá noticias de ayer y cargalas en Notion',
+        notifyOnComplete: false,
+        respectQuietHours: false,
+      } as never,
+      ctx,
+    );
+    expect(service.create).toHaveBeenCalledWith(
+      USER,
+      expect.objectContaining({
+        name: 'Noticias Notion',
+        scheduleHour: 6,
+        actionType: 'assistant_prompt',
+        actionConfig: {
+          prompt: 'Buscá noticias de ayer y cargalas en Notion',
+          notifyOnComplete: false,
+        },
+        respectQuietHours: false,
+      }),
+      'assistant',
+    );
     await tools[4]!.execute({ id: 'a-1' } as never, ctx);
     expect(service.remove).toHaveBeenCalledWith(USER, 'a-1', 'assistant');
   });
