@@ -541,6 +541,7 @@ export const GITHUB_TOOLS = [
   GithubGetPullRequestTool,
   GithubListWorkflowRunsTool,
   GithubCreateIssueTool,
+  GithubUpdateIssueTool,
   GithubCommentIssueTool,
   GithubMergePullRequestTool,
 ];
