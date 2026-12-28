@@ -964,4 +964,44 @@ describe('ChatService.list search (q) and summarize', () => {
       }),
     );
   });
+
+  it('defers write tool calls emitted in the same step as read tool calls', async () => {
+    const { service, tools, capturedInputs } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        {
+          type: 'tool_calls',
+          calls: [
+            { id: 'r1', name: 'system.current_time', arguments: {} },
+            { id: 'w1', name: 'memory.remember', arguments: { content: 'placeholder' } },
+          ],
+        },
+        { type: 'done', usage: { promptTokens: 20, completionTokens: 10 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen2.5:7b', locality: 'local' },
+        { type: 'delta', text: 'Leído primero.' },
+        { type: 'done', usage: { promptTokens: 30, completionTokens: 6 }, finishReason: 'stop' },
+      ],
+    ]);
+
+    tools.invoke.mockResolvedValueOnce({
+      invocationId: 'inv-read',
+      toolId: 'system.current_time',
+      status: 'succeeded',
+      result: { localFormatted: '12:00' },
+    });
+
+    const generation = await service.startReply(USER, CONV_ID, { content: 'Guardá la hora actual' });
+    const events = await replyEvents(generation);
+
+    expect(tools.invoke).toHaveBeenCalledTimes(1);
+    expect(tools.invoke).toHaveBeenCalledWith(expect.objectContaining({ toolId: 'system.current_time' }));
+    expect(events).toContainEqual({
+      event: 'tool_result',
+      data: expect.objectContaining({ callId: 'w1', toolId: 'memory.remember', status: 'failed', errorCode: 'deferred' }),
+    });
+    const deferredMsg = capturedInputs[1]?.messages.find((m) => m.role === 'tool' && m.toolCallId === 'w1');
+    expect(deferredMsg?.content).toContain('"deferred":true');
+  });
 });

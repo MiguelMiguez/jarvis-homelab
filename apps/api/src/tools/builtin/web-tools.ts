@@ -17,7 +17,7 @@ export class WebSearchArgs {
   @IsOptional()
   @IsInt()
   @Min(1)
-  @Max(5)
+  @Max(8)
   limit?: number;
 
   @IsOptional()
@@ -39,15 +39,20 @@ export class WebSearchArgs {
 export class WebSearchTool implements ToolDefinition<WebSearchArgs> {
   readonly id = 'web.search';
   readonly description =
-    'Busca información actualizada en Internet usando el buscador local privado (SearXNG). Devuelve títulos, URLs y resúmenes breves.';
+    'Busca información actualizada en Internet usando el buscador local privado (SearXNG). Usá consultas cortas de 3 a 6 palabras clave sin frases de fecha largas; para noticias de Argentina y del mundo hacé dos búsquedas separadas. Devuelve títulos, URLs y resúmenes breves.';
   readonly category = 'read' as const;
   readonly riskLevel = 'L0' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
-      query: { type: 'string', minLength: 1, maxLength: 300, description: 'Consulta de búsqueda.' },
-      limit: { type: 'integer', minimum: 1, maximum: 5, description: 'Máximo de resultados (1–5, por defecto 5).' },
+      query: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 300,
+        description: 'Consulta corta de búsqueda (3–6 palabras clave, sin fechas largas ni "ayer").',
+      },
+      limit: { type: 'integer', minimum: 1, maximum: 8, description: 'Máximo de resultados (1–8, por defecto 6).' },
       language: { type: 'string', maxLength: 10, description: 'Idioma opcional (ej. es, en).' },
       timeRange: { type: 'string', enum: [...WEB_TIME_RANGES], description: 'Filtro temporal opcional (day, week, month, year).' },
       categories: { type: 'string', enum: [...WEB_CATEGORIES], description: 'Categoría opcional (general o news para noticias recientes).' },

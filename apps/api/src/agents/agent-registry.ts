@@ -415,7 +415,7 @@ export const ORCHESTRATOR_AUTO_TOOL_PREFIXES: readonly string[] = [
 ];
 
 const CHAINED_STEPS_DIRECTIVE =
-  'Modo encadenado multipaso: ejecutá cada paso en orden dentro de este mismo turno (primero recolectá datos con herramientas de lectura y luego ejecutá las acciones de escritura/guardado). Nunca pidas datos que puedas obtener con una herramienta ya disponible.';
+  'Modo encadenado multipaso: ejecutá cada paso en orden dentro de este mismo turno. NUNCA invoques herramientas de escritura en el mismo paso que herramientas de lectura: primero ejecutá solo las lecturas, esperá sus resultados reales y recién en el paso siguiente ejecutá las escrituras. Prohibido usar placeholders como [Noticia 1](URL1) o pedir datos que puedas obtener con una herramienta disponible.';
 
 /**
  * Registry of sequential logical specialist agents (no extra VRAM/models).

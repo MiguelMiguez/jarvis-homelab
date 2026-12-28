@@ -477,7 +477,7 @@ describe('Wave 2 built-in tools and clients', () => {
     });
   });
 
-  it('SearxngClient truncates snippets and caps result count at 5', async () => {
+  it('SearxngClient truncates snippets and caps result count at 8', async () => {
     const longText = 'a'.repeat(500);
     const fetchMock = vi.fn(async () =>
       new Response(
@@ -496,7 +496,7 @@ describe('Wave 2 built-in tools and clients', () => {
     const client = new SearxngClient(fakeConfig as never, fetchMock as never);
     const results = await client.search('homelab', { limit: 10, signal: new AbortController().signal });
 
-    expect(results).toHaveLength(5);
+    expect(results).toHaveLength(8);
     expect(results[0]!.snippet.length).toBeLessThanOrEqual(280);
   });
 

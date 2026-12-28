@@ -141,6 +141,8 @@ interface AgentContext {
   locality: ProviderLocality;
   workingMessages: ChatMessage[];
   toolSpecs: LlmToolSpec[];
+  readToolIds: Set<string>;
+  writeToolIds: Set<string>;
   maxSteps: number;
   streamRef: { current: AsyncGenerator<AiStreamEvent> | undefined };
   signal: AbortSignal;
@@ -539,6 +541,8 @@ export class ChatService {
         locality,
         workingMessages,
         toolSpecs,
+        readToolIds: new Set(offeredTools.filter((t) => t.category === 'read').map((t) => t.id)),
+        writeToolIds: new Set(offeredTools.filter((t) => t.category === 'write').map((t) => t.id)),
         maxSteps: activeAgent?.maxSteps ?? MAX_AGENT_STEPS,
         streamRef: { current: activeStream },
         signal,
@@ -653,9 +657,25 @@ export class ChatService {
         // Record the model's tool calls and execute each through ToolsService (validated + audited).
         ctx.workingMessages.push({ role: 'assistant', content: stepText, toolCalls: stepCalls });
 
+        const hasReadCall = stepCalls.some((c) => ctx.readToolIds.has(c.name));
         for (const call of stepCalls) {
           throwIfAborted(ctx.signal);
           emit({ event: 'tool_call', data: { callId: call.id, toolId: call.name, arguments: call.arguments } });
+          if (hasReadCall && ctx.writeToolIds.has(call.name)) {
+            const message =
+              'Esperá los resultados reales de las herramientas de lectura de este paso antes de invocar esta escritura en el paso siguiente (sin placeholders).';
+            emit({
+              event: 'tool_result',
+              data: { callId: call.id, toolId: call.name, status: 'failed', errorCode: 'deferred', message },
+            });
+            ctx.workingMessages.push({
+              role: 'tool',
+              toolCallId: call.id,
+              name: call.name,
+              content: JSON.stringify({ deferred: true, message }),
+            });
+            continue;
+          }
           try {
             const outcome = await this.tools.invoke({
               toolId: call.name,

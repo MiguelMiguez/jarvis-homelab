@@ -301,4 +301,50 @@ describe('NotionClient', () => {
       /Trabajo.*Personal/,
     );
   });
+
+  it('rejects synthetic placeholder content in createPage and appendBlocks', async () => {
+    const fetchMock = vi.fn();
+    const client = new NotionClient(configured as never, fetchMock as never);
+
+    await expect(
+      client.createPage(
+        { title: 'Noticias hoy', content: '## Resumen\n- [Noticia 1](URL1)\n- [Noticia 2](URL2)' },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/placeholders/i);
+    await expect(
+      client.appendBlocks(PAGE_ID, '- [Título](URL1)', new AbortController().signal),
+    ).rejects.toThrow(/placeholders/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('converts markdown links, bold, italic, * bullets, and numbered lists into native Notion rich text', () => {
+    const blocks = markdownToNotionBlocks(
+      [
+        '- [Nota real](https://example.com/nota) — **clave** y *contexto*',
+        '* Otro punto con [inseguro](javascript:alert(1))',
+        '1. Primer ítem',
+      ].join('\n'),
+    );
+
+    expect(blocks).toHaveLength(3);
+    const firstRich = (blocks[0] as { bulleted_list_item: { rich_text: unknown[] } }).bulleted_list_item.rich_text;
+    expect(firstRich).toEqual([
+      { type: 'text', text: { content: 'Nota real', link: { url: 'https://example.com/nota' } } },
+      { type: 'text', text: { content: ' — ' } },
+      { type: 'text', text: { content: 'clave' }, annotations: { bold: true } },
+      { type: 'text', text: { content: ' y ' } },
+      { type: 'text', text: { content: 'contexto' }, annotations: { italic: true } },
+    ]);
+    const secondRich = (blocks[1] as { bulleted_list_item: { rich_text: unknown[] } }).bulleted_list_item.rich_text;
+    expect(secondRich).toEqual([
+      { type: 'text', text: { content: 'Otro punto con ' } },
+      { type: 'text', text: { content: '[inseguro](javascript:alert(1))' } },
+    ]);
+    expect(blocks[2]).toEqual({
+      object: 'block',
+      type: 'numbered_list_item',
+      numbered_list_item: { rich_text: [{ type: 'text', text: { content: 'Primer ítem' } }] },
+    });
+  });
 });

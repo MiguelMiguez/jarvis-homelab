@@ -16,7 +16,7 @@ const WORKFLOW_MAX_OUTPUT_TOKENS = 1_200;
 const WORKFLOW_TEMPERATURE = 0.2;
 
 const HEADLESS_SUFFIX =
-  'Ejecución automática programada (sin usuario interactivo): ejecutá todos los pasos solicitados con las herramientas disponibles en orden sin hacer preguntas. No inventes datos ni resultados. Si creás o editás una página, incluí su título y URL real en el resumen final.';
+  'Ejecución automática programada (sin usuario interactivo): ejecutá todos los pasos en orden sin hacer preguntas. NUNCA invoques herramientas de escritura en el mismo paso que herramientas de lectura: primero ejecutá solo las lecturas y esperá sus resultados reales. En web.search usá consultas cortas de 3–6 palabras clave sin frases de fecha largas (para noticias de Argentina y del mundo hacé 2 búsquedas separadas). Escribí titulares reales, resúmenes concisos y links reales [Título](URL). PROHIBIDO escribir placeholders como [Noticia 1](URL1) o inventar datos. Si creás o editás una página, incluí su título y URL real en el resumen final.';
 
 function capToolContent(text: string): string {
   return text.length > MAX_TOOL_MESSAGE_CHARS
@@ -65,6 +65,8 @@ export class AutomationWorkflowService {
       .filter((t) => t.riskLevel !== 'L2' && !t.id.startsWith('automation.') && t.isAvailable?.() !== false);
     const activeAgent = this.agents.resolve('auto', prompt);
     const offeredTools = this.agents.filterTools(activeAgent, safeTools);
+    const readToolIds = new Set(offeredTools.filter((t) => t.category === 'read').map((t) => t.id));
+    const writeToolIds = new Set(offeredTools.filter((t) => t.category === 'write').map((t) => t.id));
     const toolSpecs: LlmToolSpec[] = offeredTools.map((t) => ({
       name: t.id,
       description: t.description,
@@ -139,6 +141,7 @@ export class AutomationWorkflowService {
 
       workingMessages.push({ role: 'assistant', content: stepText, toolCalls: stepCalls });
 
+      const hasReadCall = stepCalls.some((c) => readToolIds.has(c.name));
       for (const call of stepCalls) {
         if (call.name.startsWith('automation.')) {
           workingMessages.push({
@@ -146,6 +149,20 @@ export class AutomationWorkflowService {
             toolCallId: call.id,
             name: call.name,
             content: JSON.stringify({ error: true, code: 'forbidden', message: 'Las automatizaciones no pueden invocar automation.*.' }),
+          });
+          continue;
+        }
+        if (hasReadCall && writeToolIds.has(call.name)) {
+          this.logger.debug(`Deferred write tool ${call.name} until read calls in the same step finish.`);
+          workingMessages.push({
+            role: 'tool',
+            toolCallId: call.id,
+            name: call.name,
+            content: JSON.stringify({
+              deferred: true,
+              message:
+                'Esperá los resultados reales de las herramientas de lectura de este paso antes de invocar esta escritura en el paso siguiente (sin placeholders).',
+            }),
           });
           continue;
         }

@@ -10,6 +10,9 @@ const NOTION_MAX_RICH_TEXT_CHUNK = 1_800;
 const NOTION_MAX_BLOCKS_PER_REQUEST = 50;
 const NOTION_ID_RE = /^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$/;
 const NOTION_URL_ID_RE = /([0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?=[?#&/]|$)/;
+const PLACEHOLDER_CONTENT_RE = /\[(?:noticia|t[ií]tulo|link|url|enlace)\s*\d*\]\(\s*url\s*\d*\s*\)|\(\s*URL\s*\d+\s*\)/i;
+const INLINE_MARKDOWN_RE = /\[([^\]\n]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
+const NUMBERED_LIST_RE = /^\d+\.\s+/;
 
 // oxlint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
@@ -173,12 +176,78 @@ function formatBlock(block: RawNotionBlock): string {
   }
 }
 
-function splitRichTextChunks(text: string): { type: 'text'; text: { content: string } }[] {
-  const chunks: { type: 'text'; text: { content: string } }[] = [];
+interface NotionRichTextObject {
+  type: 'text';
+  text: { content: string; link?: { url: string } };
+  annotations?: { bold?: boolean; italic?: boolean };
+}
+
+function splitRichTextChunks(
+  text: string,
+  extra?: { linkUrl?: string; bold?: boolean; italic?: boolean },
+): NotionRichTextObject[] {
+  const chunks: NotionRichTextObject[] = [];
+  const annotations =
+    extra?.bold || extra?.italic
+      ? { ...(extra.bold ? { bold: true } : {}), ...(extra.italic ? { italic: true } : {}) }
+      : undefined;
+  const link = extra?.linkUrl ? { url: extra.linkUrl } : undefined;
   for (let i = 0; i < text.length; i += NOTION_MAX_RICH_TEXT_CHUNK) {
-    chunks.push({ type: 'text', text: { content: text.slice(i, i + NOTION_MAX_RICH_TEXT_CHUNK) } });
+    const content = text.slice(i, i + NOTION_MAX_RICH_TEXT_CHUNK);
+    chunks.push({
+      type: 'text',
+      text: link ? { content, link } : { content },
+      ...(annotations ? { annotations } : {}),
+    });
   }
   return chunks.length > 0 ? chunks : [{ type: 'text', text: { content: '' } }];
+}
+
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function parseInlineMarkdownToRichText(text: string): NotionRichTextObject[] {
+  const out: NotionRichTextObject[] = [];
+  let lastIndex = 0;
+  INLINE_MARKDOWN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = INLINE_MARKDOWN_RE.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      out.push(...splitRichTextChunks(text.slice(lastIndex, match.index)));
+    }
+    const [full, linkLabel, linkUrl, boldText, italicText] = match;
+    if (linkLabel !== undefined && linkUrl !== undefined) {
+      if (isSafeHttpUrl(linkUrl)) {
+        out.push(...splitRichTextChunks(linkLabel, { linkUrl }));
+      } else {
+        out.push(...splitRichTextChunks(full));
+      }
+    } else if (boldText !== undefined) {
+      out.push(...splitRichTextChunks(boldText, { bold: true }));
+    } else if (italicText !== undefined) {
+      out.push(...splitRichTextChunks(italicText, { italic: true }));
+    }
+    lastIndex = match.index + full.length;
+  }
+  if (lastIndex < text.length) {
+    out.push(...splitRichTextChunks(text.slice(lastIndex)));
+  }
+  return out.length > 0 ? out : [{ type: 'text', text: { content: '' } }];
+}
+
+function assertNoPlaceholderContent(content: string | undefined): void {
+  if (content && PLACEHOLDER_CONTENT_RE.test(content)) {
+    throw new ToolError(
+      'invalid_arguments',
+      'El contenido incluye placeholders sin completar (ej. [Noticia 1](URL1)). Esperá primero los resultados reales de búsqueda antes de escribir en Notion.',
+    );
+  }
 }
 
 export function markdownToNotionBlocks(text: string): Record<string, unknown>[] {
@@ -190,31 +259,37 @@ export function markdownToNotionBlocks(text: string): Record<string, unknown>[] 
     if (blocks.length >= NOTION_MAX_BLOCKS_PER_REQUEST) break;
 
     if (line.startsWith('### ')) {
-      blocks.push({ object: 'block', type: 'heading_3', heading_3: { rich_text: splitRichTextChunks(line.slice(4)) } });
+      blocks.push({ object: 'block', type: 'heading_3', heading_3: { rich_text: parseInlineMarkdownToRichText(line.slice(4)) } });
     } else if (line.startsWith('## ')) {
-      blocks.push({ object: 'block', type: 'heading_2', heading_2: { rich_text: splitRichTextChunks(line.slice(3)) } });
+      blocks.push({ object: 'block', type: 'heading_2', heading_2: { rich_text: parseInlineMarkdownToRichText(line.slice(3)) } });
     } else if (line.startsWith('# ')) {
-      blocks.push({ object: 'block', type: 'heading_1', heading_1: { rich_text: splitRichTextChunks(line.slice(2)) } });
+      blocks.push({ object: 'block', type: 'heading_1', heading_1: { rich_text: parseInlineMarkdownToRichText(line.slice(2)) } });
     } else if (/^- \[[xX]\] /.test(line)) {
       blocks.push({
         object: 'block',
         type: 'to_do',
-        to_do: { rich_text: splitRichTextChunks(line.slice(6)), checked: true },
+        to_do: { rich_text: parseInlineMarkdownToRichText(line.slice(6)), checked: true },
       });
     } else if (line.startsWith('- [ ] ')) {
       blocks.push({
         object: 'block',
         type: 'to_do',
-        to_do: { rich_text: splitRichTextChunks(line.slice(6)), checked: false },
+        to_do: { rich_text: parseInlineMarkdownToRichText(line.slice(6)), checked: false },
       });
-    } else if (line.startsWith('- ') || line.startsWith('• ')) {
+    } else if (line.startsWith('- ') || line.startsWith('• ') || line.startsWith('* ')) {
       blocks.push({
         object: 'block',
         type: 'bulleted_list_item',
-        bulleted_list_item: { rich_text: splitRichTextChunks(line.slice(2)) },
+        bulleted_list_item: { rich_text: parseInlineMarkdownToRichText(line.slice(2)) },
+      });
+    } else if (NUMBERED_LIST_RE.test(line)) {
+      blocks.push({
+        object: 'block',
+        type: 'numbered_list_item',
+        numbered_list_item: { rich_text: parseInlineMarkdownToRichText(line.replace(NUMBERED_LIST_RE, '')) },
       });
     } else {
-      blocks.push({ object: 'block', type: 'paragraph', paragraph: { rich_text: splitRichTextChunks(line) } });
+      blocks.push({ object: 'block', type: 'paragraph', paragraph: { rich_text: parseInlineMarkdownToRichText(line) } });
     }
   }
   return blocks;
@@ -478,6 +553,7 @@ export class NotionClient {
     if (!title) {
       throw new ToolError('invalid_arguments', 'El título de la página no puede estar vacío.');
     }
+    assertNoPlaceholderContent(input.content);
 
     let parent: Record<string, string>;
     let properties: Record<string, unknown>;
@@ -574,6 +650,7 @@ export class NotionClient {
   }
 
   async appendBlocks(pageId: string, content: string, signal: AbortSignal): Promise<{ pageId: string; appendedBlocks: number }> {
+    assertNoPlaceholderContent(content);
     const safeId = await this.resolvePageId(pageId, signal);
     const children = markdownToNotionBlocks(content);
     if (children.length === 0) {

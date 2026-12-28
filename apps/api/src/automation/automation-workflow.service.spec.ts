@@ -77,10 +77,10 @@ describe('AutomationWorkflowService', () => {
     };
 
     const available = [
-      { id: 'web.search', description: 'search', riskLevel: 'L0', parameters: { type: 'object', properties: {} } },
-      { id: 'notion.create_page', description: 'create', riskLevel: 'L1', personal: true, parameters: { type: 'object', properties: {} } },
-      { id: 'automation.create', description: 'auto', riskLevel: 'L1', personal: true, parameters: { type: 'object', properties: {} } },
-      { id: 'host.restart_service', description: 'l2', riskLevel: 'L2', parameters: { type: 'object', properties: {} } },
+      { id: 'web.search', category: 'read', description: 'search', riskLevel: 'L0', parameters: { type: 'object', properties: {} } },
+      { id: 'notion.create_page', category: 'write', description: 'create', riskLevel: 'L1', personal: true, parameters: { type: 'object', properties: {} } },
+      { id: 'automation.create', category: 'write', description: 'auto', riskLevel: 'L1', personal: true, parameters: { type: 'object', properties: {} } },
+      { id: 'host.restart_service', category: 'write', description: 'l2', riskLevel: 'L2', parameters: { type: 'object', properties: {} } },
     ];
 
     const toolsService = {
@@ -127,5 +127,87 @@ describe('AutomationWorkflowService', () => {
     );
     expect(res.toolsExecuted).toEqual(['web.search', 'notion.create_page']);
     expect(res.summary).toContain('https://notion.so/resumen');
+  });
+
+  it('defers write tools emitted in the same step as read tools until real read results exist', async () => {
+    let callCount = 0;
+    const toolMsgsSeen: string[] = [];
+
+    const ai = {
+      resolveRoute: vi.fn(async () => ({
+        kind: 'provider',
+        provider: { id: 'ollama', locality: 'local' },
+        rerouted: false,
+      })),
+      streamChat: vi.fn(async function* (input: { messages: { role: string; content: string }[] }) {
+        for (const msg of input.messages) {
+          if (msg.role === 'tool' && !toolMsgsSeen.includes(msg.content)) {
+            toolMsgsSeen.push(msg.content);
+          }
+        }
+        yield { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' };
+        callCount += 1;
+        if (callCount === 1) {
+          yield {
+            type: 'tool_calls',
+            calls: [
+              { id: 'r1', name: 'web.search', arguments: { query: 'noticias argentina' } },
+              { id: 'w1', name: 'notion.create_page', arguments: { title: 'Hoy', content: '- [Noticia 1](URL1)' } },
+            ],
+          };
+        } else if (callCount === 2) {
+          yield {
+            type: 'tool_calls',
+            calls: [
+              {
+                id: 'w2',
+                name: 'notion.create_page',
+                arguments: { title: 'Hoy', content: '- [Titular real](https://example.com/n1)' },
+              },
+            ],
+          };
+        } else {
+          yield { type: 'delta', text: 'Listo: https://notion.so/real' };
+        }
+        yield { type: 'done', usage: { promptTokens: 50, completionTokens: 10 }, finishReason: 'stop' };
+      }),
+    };
+
+    const available = [
+      { id: 'web.search', category: 'read', description: 'search', riskLevel: 'L0', parameters: { type: 'object', properties: {} } },
+      { id: 'notion.create_page', category: 'write', description: 'create', riskLevel: 'L1', personal: true, parameters: { type: 'object', properties: {} } },
+    ];
+
+    const toolsService = {
+      invoke: vi.fn(async ({ toolId }: { toolId: string }) => ({
+        invocationId: `inv-${toolId}`,
+        toolId,
+        status: 'succeeded',
+        result: toolId === 'web.search' ? { results: [{ title: 'Titular real', url: 'https://example.com/n1' }] } : { url: 'https://notion.so/real' },
+      })),
+    };
+
+    const service = new AutomationWorkflowService(
+      ai as never,
+      { getPromptContext: vi.fn(async () => undefined) } as never,
+      { isActive: vi.fn(async () => false) } as never,
+      { availableTo: vi.fn(() => available) } as never,
+      toolsService as never,
+      agents,
+    );
+
+    const res = await service.run(ADMIN, 'Buscá noticias en Argentina y creá una página en Notion');
+
+    expect(toolsService.invoke).toHaveBeenCalledTimes(2);
+    expect(toolsService.invoke).toHaveBeenNthCalledWith(1, expect.objectContaining({ toolId: 'web.search' }));
+    expect(toolsService.invoke).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        toolId: 'notion.create_page',
+        rawArguments: { title: 'Hoy', content: '- [Titular real](https://example.com/n1)' },
+      }),
+    );
+    expect(toolMsgsSeen.some((m) => m.includes('"deferred":true'))).toBe(true);
+    expect(res.summary).toContain('https://notion.so/real');
   });
 });
