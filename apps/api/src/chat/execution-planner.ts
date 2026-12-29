@@ -11,7 +11,7 @@ export const BATCH_STAGE_SIZE = 2;
 export const MAX_PLAN_STAGES = 8;
 
 const ACTION_VERB_CLAUSE_RE =
-  /\b(revisa|revisame|consulta|consultame|busca|buscame|investiga|lista|listame|mostra|mostrame|crea|creame|agrega|agregame|anade|edita|editame|modifica|modificame|actualiza|actualizame|elimina|eliminame|borra|borrame|guarda|guardame|recorda|recordame|acordame|programa|programame|agenda|agendame|prende|prendeme|apaga|apagame|enciende|cancela|cancelame|reinicia|reiniciame|manda|mandame|envia|enviame|notifica|notificame|avisa|avisame|resumi|resumime|lee|leeme|compara)\b/;
+  /\b(revisa|revisame|revisar|revises|consulta|consultame|consultar|busca|buscame|buscar|busques|investiga|investigar|lista|listame|listar|mostra|mostrame|mostrar|crea|creame|crear|crees|genera|generame|generar|agrega|agregame|agregar|anade|edita|editame|editar|modifica|modificame|modificar|actualiza|actualizame|actualizar|elimina|eliminame|eliminar|borra|borrame|borrar|guarda|guardame|guardar|guardes|subi|subime|subilo|subir|carga|cargalo|cargar|publica|publicar|comparti|compartir|recorda|recordame|acordame|programa|programame|agenda|agendame|prende|prendeme|apaga|apagame|enciende|cancela|cancelame|reinicia|reiniciame|manda|mandame|envia|enviame|enviar|envies|notifica|notificame|avisa|avisame|resumi|resumime|resumir|lee|leeme|leer|compara|comparar)\b/;
 
 const SEQUENTIAL_MARKER_RE =
   /\b(?:luego|despues|después|a continuacion|a continuación|y por ultimo|y por último|por ultimo|por último|finalmente|tambien|también|ademas|además)\b/i;

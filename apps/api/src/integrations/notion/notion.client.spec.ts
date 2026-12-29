@@ -114,6 +114,39 @@ describe('NotionClient', () => {
     expect(JSON.parse(String(createCall[1].body)).parent).toEqual({ page_id: PAGE_ID });
   });
 
+  it('falls back to page_id when GET /databases/:id returns HTTP 400 saying the ID is a page', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'GET' && url.endsWith(`/databases/${PAGE_ID}`)) {
+        return jsonResponse(
+          { code: 'validation_error', message: `Provided ID ${PAGE_ID} is a page, not a database.` },
+          400,
+        );
+      }
+      if (init?.method === 'POST' && url.endsWith('/pages')) {
+        return jsonResponse({ id: DB_ID, url: 'https://notion.so/child-400' });
+      }
+      return jsonResponse({});
+    });
+    const client = new NotionClient(configured as never, fetchMock as never);
+    const created = await client.createPage(
+      { title: 'Resumen economía', databaseId: PAGE_ID },
+      new AbortController().signal,
+    );
+    expect(created).toEqual({ id: DB_ID, title: 'Resumen economía', url: 'https://notion.so/child-400' });
+    const createCall = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(createCall[1].body)).parent).toEqual({ page_id: PAGE_ID });
+  });
+
+  it('surfaces sanitized Notion HTTP 400 error details without leaking secrets', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ code: 'validation_error', message: `body failed validation with ${SECRET}` }, 400),
+    );
+    const client = new NotionClient(configured as never, fetchMock as never);
+    const err = await client.search('test', 'all', 5, new AbortController().signal).catch((e: unknown) => e);
+    expect((err as Error).message).toContain('Notion respondió HTTP 400: validation_error: body failed validation with [REDACTED]');
+    expect((err as Error).message).not.toContain(SECRET);
+  });
+
   it('searches pages and databases with redirect:error and Notion-Version header', async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({

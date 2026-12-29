@@ -569,8 +569,9 @@ export class NotionClient {
         parent = { database_id: dbId };
         properties = { [titleProp]: { title: [{ type: 'text', text: { content: title } }] } };
       } catch (err) {
-        // If the model mistakenly passed a regular page ID in databaseId, Notion returns 404 on /databases/:id.
-        if (err instanceof ToolError && /no encontrado/i.test(err.message)) {
+        // If the model mistakenly passed a regular page ID in databaseId, Notion returns 404 or 400
+        // ("Provided ID ... is a page, not a database") on GET /databases/:id.
+        if (err instanceof ToolError && /no encontrado|is a page|not a database|HTTP 400/i.test(err.message)) {
           parent = { page_id: dbId };
           properties = { title: { title: [{ type: 'text', text: { content: title } }] } };
         } else {
@@ -717,7 +718,28 @@ export class NotionClient {
       throw new ToolError('execution_failed', 'Notion limitó temporalmente las consultas (HTTP 429).');
     }
     if (!res.ok) {
-      throw new ToolError('execution_failed', `Notion respondió HTTP ${res.status}.`);
+      let detail = '';
+      try {
+        const rawText = (await res.text()).slice(0, 2_000);
+        if (rawText.trim()) {
+          const parsed = JSON.parse(rawText) as { code?: unknown; message?: unknown };
+          const code = typeof parsed.code === 'string' ? sanitize(parsed.code).trim() : '';
+          const msg = typeof parsed.message === 'string' ? sanitize(parsed.message).trim() : '';
+          const combined = [code && msg ? `${code}: ${msg}` : msg || code].filter(Boolean).join('');
+          if (combined) {
+            detail = combined
+              .replace(cfg.token, '[REDACTED]')
+              .replace(/(?:ntn|secret|Bearer)[_\s-][A-Za-z0-9._-]{8,}/gi, '[REDACTED]')
+              .slice(0, 300);
+          }
+        }
+      } catch {
+        detail = '';
+      }
+      throw new ToolError(
+        'execution_failed',
+        detail ? `Notion respondió HTTP ${res.status}: ${detail}` : `Notion respondió HTTP ${res.status}.`,
+      );
     }
     if (res.status === 204 || res.headers.get('content-length') === '0') {
       return {} as T;

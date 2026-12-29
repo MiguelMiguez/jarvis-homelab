@@ -114,4 +114,24 @@ describe('buildExecutionPlan', () => {
       buildExecutionPlan({ userMessage: prompt, primaryAgent: primary, recentUserMessages: [], hasTools: false, voiceMode: false, agents }).plan.strategy,
     ).toBe('direct');
   });
+
+  it('splits research + Notion upload prompts with infinitive/subjunctive verbs into 2 stages', () => {
+    const prompt = [
+      'Quiero busques las ultimas noticias económicas argentinas y generame un resumen elaborado por la información que extraigas, el resumen debe tener como minimo 5 parrafos, como maximo 10.',
+      'Este resumen lo vas a subir a una nueva página de notion y me vas a compartir el link',
+    ].join('\n');
+
+    const { plan } = buildExecutionPlan({
+      userMessage: prompt,
+      primaryAgent: agents.resolve('auto', prompt),
+      recentUserMessages: [],
+      hasTools: true,
+      voiceMode: false,
+      agents,
+    });
+
+    expect(plan.strategy).toBe('staged_multi_objective');
+    expect(plan.totalStages).toBe(2);
+    expect(plan.stages.map((s) => s.agentId)).toEqual(['research', 'workspace']);
+  });
 });
