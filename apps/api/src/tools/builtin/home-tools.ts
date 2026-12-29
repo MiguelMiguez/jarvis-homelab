@@ -266,9 +266,14 @@ export class HomeCalendarEventsArgs {
   entityId?: string;
 
   @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  fromDate?: string;
+
+  @IsOptional()
   @IsInt()
   @Min(1)
-  @Max(14)
+  @Max(60)
   daysAhead?: number;
 }
 
@@ -292,11 +297,16 @@ export class HomeCalendarEventsTool implements ToolDefinition<HomeCalendarEvents
         description:
           'Entidad de calendario opcional en Home Assistant (ej. calendar.personal). Si se omite, consulta todos los calendarios calendar.* disponibles.',
       },
+      fromDate: {
+        type: 'string',
+        pattern: '^\\d{4}-\\d{2}-\\d{2}$',
+        description: 'Fecha inicial opcional en formato YYYY-MM-DD (por defecto hoy).',
+      },
       daysAhead: {
         type: 'integer',
         minimum: 1,
-        maximum: 14,
-        description: 'Cantidad de días hacia adelante a consultar (1–14, por defecto 3).',
+        maximum: 60,
+        description: 'Cantidad de días hacia adelante a consultar (1–60, por defecto 3).',
       },
     },
     additionalProperties: false,
@@ -307,7 +317,7 @@ export class HomeCalendarEventsTool implements ToolDefinition<HomeCalendarEvents
 
   async execute(args: HomeCalendarEventsArgs, context: ToolContext) {
     const days = args.daysAhead ?? 3;
-    const start = new Date();
+    const start = args.fromDate ? new Date(`${args.fromDate}T00:00:00Z`) : new Date();
     const end = new Date(start.getTime() + days * 24 * 60 * 60 * 1000);
     if (args.entityId) {
       const events = await this.ha.getCalendarEvents(
@@ -316,14 +326,14 @@ export class HomeCalendarEventsTool implements ToolDefinition<HomeCalendarEvents
         end.toISOString(),
         context.signal,
       );
-      return { entityId: args.entityId, daysAhead: days, count: events.length, events };
+      return { entityId: args.entityId, from: start.toISOString(), daysAhead: days, count: events.length, events };
     }
     const { calendars, events } = await this.ha.getAllCalendarEvents(
       start.toISOString(),
       end.toISOString(),
       context.signal,
     );
-    return { calendars, daysAhead: days, count: events.length, events };
+    return { calendars, from: start.toISOString(), daysAhead: days, count: events.length, events };
   }
 }
 

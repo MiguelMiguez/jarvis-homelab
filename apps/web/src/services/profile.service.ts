@@ -2,6 +2,7 @@ import type {
   CreateMemoryRequest,
   CreateMemoryResponse,
   CreateReminderRequest,
+  KnowledgeDocumentDetail,
   KnowledgeDocumentSummary,
   KnowledgeSourceType,
   MemoryCategory,
@@ -60,6 +61,17 @@ export function listKnowledgeDocuments(
   options: SignalOption = {},
 ): Promise<KnowledgeDocumentSummary[]> {
   return api.get<KnowledgeDocumentSummary[]>('/profile/knowledge', { ...options, query });
+}
+
+export function getKnowledgeDocument(
+  sourceType: KnowledgeSourceType,
+  sourceKey: string,
+  options: SignalOption = {},
+): Promise<KnowledgeDocumentDetail> {
+  return api.get<KnowledgeDocumentDetail>('/profile/knowledge/document', {
+    ...options,
+    query: { sourceType, sourceKey },
+  });
 }
 
 export function upsertKnowledgeDocument(body: UpsertKnowledgeDocumentRequest): Promise<KnowledgeDocumentSummary> {

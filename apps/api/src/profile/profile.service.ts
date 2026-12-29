@@ -20,6 +20,8 @@ import type {
   CreateMemoryResponseDto,
   CreateReminderDto,
   DeleteKnowledgeQueryDto,
+  GetKnowledgeDocumentQueryDto,
+  KnowledgeDocumentDetailDto,
   KnowledgeDocumentSummaryDto,
   KnowledgeGraphDto,
   KnowledgeGraphEdgeDto,
@@ -632,6 +634,60 @@ export class ProfileService {
       }
     }
     return [...grouped.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async getKnowledgeDocument(
+    user: AuthenticatedUser,
+    query: GetKnowledgeDocumentQueryDto,
+  ): Promise<KnowledgeDocumentDetailDto> {
+    const chunks = await this.prisma.knowledgeChunk.findMany({
+      where: {
+        userId: user.id,
+        sourceType: query.sourceType,
+        sourceKey: query.sourceKey,
+      },
+      orderBy: { chunkIndex: 'asc' },
+    });
+    if (chunks.length === 0) throw new NotFoundException('Knowledge document not found');
+
+    // Merge overlapping chunk boundaries produced by chunkDocument().
+    let content = chunks[0]!.content;
+    const maxOverlap = KNOWLEDGE_CHUNK_OVERLAP_CHARS + 40;
+    for (let i = 1; i < chunks.length; i++) {
+      const next = chunks[i]!.content;
+      const limit = Math.min(maxOverlap, content.length, next.length);
+      let overlap = 0;
+      for (let len = limit; len >= 16; len--) {
+        if (content.endsWith(next.slice(0, len))) {
+          overlap = len;
+          break;
+        }
+      }
+      if (overlap > 0) {
+        const rest = next.slice(overlap).replace(/^\n{1,2}/, '');
+        if (rest) {
+          content = content.endsWith('\n') ? `${content}${rest}` : `${content}\n\n${rest}`;
+        }
+      } else {
+        content = `${content}\n\n${next}`;
+      }
+    }
+
+    const last = chunks.at(-1)!;
+    const latestUpdatedAt = chunks.reduce(
+      (max, row) => (row.updatedAt > max ? row.updatedAt : max),
+      chunks[0]!.updatedAt,
+    );
+
+    return {
+      sourceType: last.sourceType,
+      sourceKey: last.sourceKey,
+      title: last.title,
+      project: last.project,
+      chunkCount: chunks.length,
+      updatedAt: latestUpdatedAt.toISOString(),
+      content,
+    };
   }
 
   async upsertKnowledgeDocument(

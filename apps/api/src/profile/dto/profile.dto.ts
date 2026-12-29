@@ -353,6 +353,23 @@ export class KnowledgeDocumentSummaryDto {
   updatedAt!: string;
 }
 
+export class KnowledgeDocumentDetailDto extends KnowledgeDocumentSummaryDto {
+  @ApiProperty()
+  content!: string;
+}
+
+export class GetKnowledgeDocumentQueryDto {
+  @ApiProperty({ enum: KNOWLEDGE_SOURCE_TYPES })
+  @IsIn(KNOWLEDGE_SOURCE_TYPES)
+  sourceType!: KnowledgeSourceType;
+
+  @ApiProperty({ minLength: 1, maxLength: 200 })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  sourceKey!: string;
+}
+
 export class UpsertKnowledgeDocumentDto {
   @ApiProperty({ minLength: 1, maxLength: 200 })
   @IsString()

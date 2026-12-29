@@ -7,6 +7,8 @@ import {
   CreateMemoryResponseDto,
   CreateReminderDto,
   DeleteKnowledgeQueryDto,
+  GetKnowledgeDocumentQueryDto,
+  KnowledgeDocumentDetailDto,
   KnowledgeDocumentSummaryDto,
   KnowledgeGraphDto,
   KnowledgeHitDto,
@@ -102,6 +104,17 @@ export class ProfileController {
     @Query() query: SearchKnowledgeQueryDto,
   ): Promise<KnowledgeHitDto[]> {
     return this.profile.searchKnowledgeFromQuery(auth.user, query);
+  }
+
+  @Get('knowledge/document')
+  @ApiOperation({ summary: 'Read the full reconstructed content of an indexed personal knowledge document' })
+  @ApiOkResponse({ type: KnowledgeDocumentDetailDto })
+  @ApiNotFoundResponse()
+  getKnowledgeDocument(
+    @CurrentAuth() auth: AuthContext,
+    @Query() query: GetKnowledgeDocumentQueryDto,
+  ): Promise<KnowledgeDocumentDetailDto> {
+    return this.profile.getKnowledgeDocument(auth.user, query);
   }
 
   @Get('knowledge')

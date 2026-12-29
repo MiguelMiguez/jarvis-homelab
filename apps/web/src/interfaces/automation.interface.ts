@@ -38,9 +38,12 @@ export interface CreateAutomationRequest {
 
 export interface UpdateAutomationRequest {
   name?: string;
+  description?: string;
   enabled?: boolean;
   scheduleHour?: number;
   scheduleMinute?: number;
+  actionType?: AutomationActionType;
+  actionConfig?: Record<string, unknown>;
   respectQuietHours?: boolean;
 }
 

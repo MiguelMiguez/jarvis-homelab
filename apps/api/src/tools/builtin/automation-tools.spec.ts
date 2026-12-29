@@ -5,6 +5,7 @@ import {
   AutomationCreateTool,
   AutomationDeleteTool,
   AutomationListTool,
+  AutomationRunsTool,
   AutomationRunNowTool,
   AutomationToggleTool,
   AutomationUpdateTool,
@@ -21,6 +22,10 @@ describe('AUTOMATION_TOOLS (Stage 6)', () => {
   it('validates invariants and marks all automation tools as personal', async () => {
     const service = {
       list: vi.fn(async () => []),
+      listRuns: vi.fn(async () => [
+        { id: 'r-1', status: 'succeeded' },
+        { id: 'r-2', status: 'failed' },
+      ]),
       create: vi.fn(async () => ({ id: 'a-1' })),
       update: vi.fn(async () => ({ id: 'a-1', enabled: false })),
       runById: vi.fn(async () => ({ id: 'r-1', status: 'succeeded' })),
@@ -29,6 +34,7 @@ describe('AUTOMATION_TOOLS (Stage 6)', () => {
 
     const tools = [
       new AutomationListTool(service as never),
+      new AutomationRunsTool(service as never),
       new AutomationCreateTool(service as never),
       new AutomationUpdateTool(service as never),
       new AutomationToggleTool(service as never),
@@ -42,7 +48,7 @@ describe('AUTOMATION_TOOLS (Stage 6)', () => {
     }
 
     const ctx = { user: USER, invocationId: 'inv-1', signal: new AbortController().signal };
-    await tools[1]!.execute(
+    await tools[2]!.execute(
       { name: 'Test', scheduleHour: 9, actionType: 'notify_message', message: 'Hola' } as never,
       ctx,
     );
@@ -51,7 +57,7 @@ describe('AUTOMATION_TOOLS (Stage 6)', () => {
       expect.objectContaining({ name: 'Test', scheduleHour: 9, actionConfig: { message: 'Hola' } }),
       'assistant',
     );
-    await tools[1]!.execute(
+    await tools[2]!.execute(
       {
         name: 'Noticias Notion',
         scheduleHour: 6,
@@ -80,7 +86,7 @@ describe('AUTOMATION_TOOLS (Stage 6)', () => {
     service.list.mockResolvedValue([
       { id: autoId, name: 'Noticias Notion', actionConfig: { prompt: 'Old prompt', notifyOnComplete: false } },
     ] as never);
-    await tools[2]!.execute(
+    await tools[3]!.execute(
       { currentName: 'noticias notion', scheduleHour: 7, prompt: 'New detailed prompt' } as never,
       ctx,
     );
@@ -90,9 +96,16 @@ describe('AUTOMATION_TOOLS (Stage 6)', () => {
       { scheduleHour: 7, actionConfig: { prompt: 'New detailed prompt', notifyOnComplete: false } },
       'assistant',
     );
-    await tools[3]!.execute({ name: 'Noticias Notion', enabled: false } as never, ctx);
+    await tools[4]!.execute({ name: 'Noticias Notion', enabled: false } as never, ctx);
     expect(service.update).toHaveBeenLastCalledWith(USER, autoId, { enabled: false }, 'assistant');
-    await tools[5]!.execute({ id: autoId } as never, ctx);
+    const runsResult = (await tools[1]!.execute({ name: 'Noticias Notion', limit: 1 } as never, ctx)) as {
+      count: number;
+      runs: { id: string }[];
+    };
+    expect(service.listRuns).toHaveBeenCalledWith(USER, autoId);
+    expect(runsResult.count).toBe(1);
+    expect(runsResult.runs[0]?.id).toBe('r-1');
+    await tools[6]!.execute({ id: autoId } as never, ctx);
     expect(service.remove).toHaveBeenCalledWith(USER, autoId, 'assistant');
   });
 });

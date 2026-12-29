@@ -1,5 +1,7 @@
-import { LocateFixed, Minus, Orbit, Pause, Plus, RefreshCw, Search } from 'lucide-react';
+import { KanbanSquare, LocateFixed, Minus, Orbit, Pause, Plus, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
@@ -12,6 +14,7 @@ import { useKnowledgeGraph } from '../../hooks/graph/useKnowledgeGraph';
 import { useTheme } from '../../hooks/useTheme';
 import type { GraphNodeKind } from '../../interfaces';
 import { readCssVar, readCssVars } from '../../utils/cssTokens';
+import { buildKanbanLinkFromGraphNode } from '../kanban/kanbanMappers';
 import {
   buildAdjacency,
   buildSimNodes,
@@ -107,6 +110,10 @@ function readGraphPalette() {
 export const GraphPage = () => {
   const { graph, loading, error, reload } = useKnowledgeGraph();
   const { theme } = useTheme();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const focusParam = searchParams.get('focus');
+  const handledFocusRef = useRef<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simNodesRef = useRef<SimNode[]>([]);
@@ -180,6 +187,14 @@ export const GraphPage = () => {
     },
     [focusNodeIn3D],
   );
+
+  // Focus node requested via `/graph?focus=<nodeId>` (e.g. jumping back from `/kanban`).
+  useEffect(() => {
+    if (!graph || !focusParam || handledFocusRef.current === focusParam) return;
+    if (!nodeMap.has(focusParam)) return;
+    handledFocusRef.current = focusParam;
+    Promise.resolve().then(() => selectAndFocus(focusParam));
+  }, [graph, focusParam, nodeMap, selectAndFocus]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -554,6 +569,7 @@ export const GraphPage = () => {
   };
 
   const selectedNode = selectedId ? (nodeMap.get(selectedId) ?? null) : null;
+  const selectedKanbanLink = selectedNode ? buildKanbanLinkFromGraphNode(selectedNode) : null;
   const selectedNeighbors = selectedNode
     ? [...(adjacency.get(selectedNode.id) ?? [])]
         .map((nid) => nodeMap.get(nid))
@@ -676,6 +692,17 @@ export const GraphPage = () => {
                           <StatusBadge key={tag} label={`#${tag}`} variant="neutral" size="sm" />
                         ))}
                       </div>
+                    )}
+                    {selectedKanbanLink && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={KanbanSquare}
+                        fullWidth
+                        onClick={() => navigate(selectedKanbanLink.to)}
+                      >
+                        {selectedKanbanLink.label}
+                      </Button>
                     )}
                     {selectedNeighbors.length > 0 && (
                       <div className="graph-page__neighbors">

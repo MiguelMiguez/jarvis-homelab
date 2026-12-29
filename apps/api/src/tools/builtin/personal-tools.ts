@@ -296,9 +296,47 @@ export class MemoryRememberTool implements ToolDefinition<MemoryRememberArgs> {
   }
 }
 
+async function resolveMemoryId(
+  profile: ProfileService,
+  user: ToolContext['user'],
+  rawId?: string,
+  rawQuery?: string,
+): Promise<string> {
+  const candidate = rawId?.trim() || rawQuery?.trim();
+  if (!candidate) {
+    throw new ToolError('invalid_arguments', 'Indicá memoryId o currentContent/content del recuerdo.');
+  }
+  if (isUuid(candidate)) return candidate;
+
+  const active = await profile.listMemories(user, { status: 'active', limit: LIST_TOOL_MAX_LIMIT });
+  try {
+    return resolveUniqueEntity(active, candidate, {
+      label: 'recuerdo',
+      getId: (m) => m.id,
+      getNames: (m) => [m.content],
+    }).id;
+  } catch {
+    const all = await profile.listMemories(user, { status: 'all', limit: LIST_TOOL_MAX_LIMIT });
+    return resolveUniqueEntity(all, candidate, {
+      label: 'recuerdo',
+      getId: (m) => m.id,
+      getNames: (m) => [m.content],
+    }).id;
+  }
+}
+
 export class MemoryUpdateArgs {
-  @IsUUID()
-  memoryId!: string;
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  memoryId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  currentContent?: string;
 
   @IsOptional()
   @IsString()
@@ -329,7 +367,7 @@ export class MemoryUpdateArgs {
 export class MemoryUpdateTool implements ToolDefinition<MemoryUpdateArgs> {
   readonly id = 'memory.update';
   readonly description =
-    'Actualiza el texto, categoría, tipo, proyecto o estado (active/outdated) de un recuerdo personal por su ID.';
+    'Actualiza el texto, categoría, tipo, proyecto o estado (active/outdated) de un recuerdo personal por UUID o texto aproximado (resolución difusa).';
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -337,24 +375,35 @@ export class MemoryUpdateTool implements ToolDefinition<MemoryUpdateArgs> {
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
-      memoryId: { type: 'string', format: 'uuid', description: 'UUID del recuerdo a modificar.' },
+      memoryId: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'UUID del recuerdo a modificar (o texto aproximado si no tenés el UUID).',
+      },
+      currentContent: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'Texto aproximado del recuerdo actual si no tenés el UUID.',
+      },
       content: { type: 'string', minLength: 1, maxLength: 500, description: 'Nuevo texto del recuerdo.' },
       category: { type: 'string', enum: [...MEMORY_CATEGORIES], description: 'Nueva categoría opcional.' },
       kind: { type: 'string', enum: [...MEMORY_KINDS], description: 'Nuevo tipo opcional.' },
       status: { type: 'string', enum: [...MEMORY_STATUSES], description: 'Estado: active o outdated.' },
       project: { type: 'string', maxLength: 64, description: 'Proyecto opcional (cadena vacía para quitarlo).' },
     },
-    required: ['memoryId'],
     additionalProperties: false,
   };
   readonly argsType = MemoryUpdateArgs;
 
   constructor(private readonly profile: ProfileService) {}
 
-  execute(args: MemoryUpdateArgs, context: ToolContext) {
+  async execute(args: MemoryUpdateArgs, context: ToolContext) {
+    const id = await resolveMemoryId(this.profile, context.user, args.memoryId, args.currentContent);
     return this.profile.updateMemory(
       context.user,
-      args.memoryId,
+      id,
       {
         content: args.content,
         category: args.category,
@@ -368,15 +417,24 @@ export class MemoryUpdateTool implements ToolDefinition<MemoryUpdateArgs> {
 }
 
 export class MemoryForgetArgs {
-  @IsUUID()
-  memoryId!: string;
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  memoryId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  content?: string;
 }
 
-/** L1: delete one of the current user's personal memories by ID. */
+/** L1: delete one of the current user's personal memories by ID or fuzzy content. */
 @Injectable()
 export class MemoryForgetTool implements ToolDefinition<MemoryForgetArgs> {
   readonly id = 'memory.forget';
-  readonly description = 'Elimina un recuerdo personal guardado por su ID (solo del usuario actual).';
+  readonly description = 'Elimina un recuerdo personal guardado por UUID o texto aproximado (solo del usuario actual).';
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -384,9 +442,19 @@ export class MemoryForgetTool implements ToolDefinition<MemoryForgetArgs> {
   readonly parameters: ToolParametersSchema = {
     type: 'object',
     properties: {
-      memoryId: { type: 'string', format: 'uuid', description: 'UUID del recuerdo a eliminar.' },
+      memoryId: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'UUID del recuerdo a eliminar (o texto aproximado si no tenés el UUID).',
+      },
+      content: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'Texto aproximado del recuerdo si no tenés el UUID.',
+      },
     },
-    required: ['memoryId'],
     additionalProperties: false,
   };
   readonly argsType = MemoryForgetArgs;
@@ -394,8 +462,9 @@ export class MemoryForgetTool implements ToolDefinition<MemoryForgetArgs> {
   constructor(private readonly profile: ProfileService) {}
 
   async execute(args: MemoryForgetArgs, context: ToolContext) {
-    await this.profile.deleteMemory(context.user, args.memoryId, originOf(context));
-    return { deleted: true, memoryId: args.memoryId };
+    const id = await resolveMemoryId(this.profile, context.user, args.memoryId, args.content);
+    await this.profile.deleteMemory(context.user, id, originOf(context));
+    return { deleted: true, memoryId: id };
   }
 }
 
@@ -450,6 +519,119 @@ export class KnowledgeSearchTool implements ToolDefinition<KnowledgeSearchArgs> 
   }
 }
 
+export class KnowledgeListArgs {
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  project?: string;
+
+  @IsOptional()
+  @IsIn(KNOWLEDGE_SOURCE_TYPES)
+  sourceType?: KnowledgeSourceType;
+}
+
+/** L0: list indexed RAG documents owned by the current user. */
+@Injectable()
+export class KnowledgeListTool implements ToolDefinition<KnowledgeListArgs> {
+  readonly id = 'knowledge.list';
+  readonly description =
+    'Lista los documentos indexados en la base de conocimiento personal (RAG local), con filtro opcional por proyecto o tipo.';
+  readonly category = 'read' as const;
+  readonly riskLevel = 'L0' as const;
+  readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      project: { type: 'string', maxLength: 64, description: 'Proyecto opcional para filtrar.' },
+      sourceType: {
+        type: 'string',
+        enum: [...KNOWLEDGE_SOURCE_TYPES],
+        description: 'Tipo opcional: note, project_doc o conversation_summary.',
+      },
+    },
+    additionalProperties: false,
+  };
+  readonly argsType = KnowledgeListArgs;
+
+  constructor(private readonly profile: ProfileService) {}
+
+  async execute(args: KnowledgeListArgs, context: ToolContext) {
+    const docs = await this.profile.listKnowledgeDocuments(context.user, { project: args.project });
+    const filtered = args.sourceType ? docs.filter((d) => d.sourceType === args.sourceType) : docs;
+    return { count: filtered.length, documents: filtered };
+  }
+}
+
+export class KnowledgeReadArgs {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  sourceKey?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  title?: string;
+
+  @IsOptional()
+  @IsIn(KNOWLEDGE_SOURCE_TYPES)
+  sourceType?: KnowledgeSourceType;
+}
+
+/** L0: read full reconstructed content of a personal RAG document by sourceKey or title. */
+@Injectable()
+export class KnowledgeReadTool implements ToolDefinition<KnowledgeReadArgs> {
+  readonly id = 'knowledge.read';
+  readonly description =
+    'Lee el contenido completo reconstruido de un documento del RAG personal por sourceKey o título aproximado.';
+  readonly category = 'read' as const;
+  readonly riskLevel = 'L0' as const;
+  readonly requiredRoles = ['admin', 'member'] as const;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      sourceKey: { type: 'string', minLength: 1, maxLength: 200, description: 'Clave sourceKey del documento.' },
+      title: { type: 'string', minLength: 1, maxLength: 200, description: 'Título aproximado si no tenés sourceKey.' },
+      sourceType: {
+        type: 'string',
+        enum: [...KNOWLEDGE_SOURCE_TYPES],
+        description: 'Tipo opcional: note, project_doc o conversation_summary.',
+      },
+    },
+    additionalProperties: false,
+  };
+  readonly argsType = KnowledgeReadArgs;
+
+  constructor(private readonly profile: ProfileService) {}
+
+  async execute(args: KnowledgeReadArgs, context: ToolContext) {
+    const candidate = args.sourceKey?.trim() || args.title?.trim();
+    if (!candidate) {
+      throw new ToolError('invalid_arguments', 'Indicá sourceKey o title del documento RAG.');
+    }
+    const docs = await this.profile.listKnowledgeDocuments(context.user, {});
+    const filtered = args.sourceType ? docs.filter((d) => d.sourceType === args.sourceType) : docs;
+    const match =
+      (args.sourceKey
+        ? filtered.find((d) => d.sourceKey === args.sourceKey!.trim())
+        : undefined) ??
+      resolveUniqueEntity(filtered, candidate, {
+        label: 'documento RAG',
+        getId: (d) => d.sourceKey,
+        getNames: (d) => [d.title, d.sourceKey],
+        formatCandidate: (d) => `"${d.title}" (${d.sourceType}:${d.sourceKey})`,
+      });
+    return this.profile.getKnowledgeDocument(context.user, {
+      sourceType: args.sourceType ?? match.sourceType,
+      sourceKey: match.sourceKey,
+    });
+  }
+}
+
 export class KnowledgeSaveNoteArgs {
   @IsString()
   @MinLength(1)
@@ -465,14 +647,24 @@ export class KnowledgeSaveNoteArgs {
   @IsString()
   @MaxLength(64)
   project?: string;
+
+  @IsOptional()
+  @IsIn(['note', 'project_doc'])
+  sourceType?: 'note' | 'project_doc';
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  sourceKey?: string;
 }
 
-/** L1: save or replace a technical note inside the user's personal RAG knowledge base. */
+/** L1: save or replace a technical note/project doc inside the user's personal RAG knowledge base. */
 @Injectable()
 export class KnowledgeSaveNoteTool implements ToolDefinition<KnowledgeSaveNoteArgs> {
   readonly id = 'knowledge.save_note';
   readonly description =
-    'Guarda o actualiza una nota o documento en la base de conocimiento personal (RAG local) para consultas futuras.';
+    'Guarda o actualiza una nota o documento (note / project_doc) en la base de conocimiento personal (RAG local). Podés pasar sourceKey para actualizar uno existente.';
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ['admin', 'member'] as const;
@@ -483,6 +675,17 @@ export class KnowledgeSaveNoteTool implements ToolDefinition<KnowledgeSaveNoteAr
       title: { type: 'string', minLength: 1, maxLength: 200, description: 'Título de la nota o documento.' },
       content: { type: 'string', minLength: 1, maxLength: 32_000, description: 'Contenido completo a indexar.' },
       project: { type: 'string', maxLength: 64, description: 'Proyecto asociado opcional.' },
+      sourceType: {
+        type: 'string',
+        enum: ['note', 'project_doc'],
+        description: 'Tipo de documento (por defecto note).',
+      },
+      sourceKey: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'Clave sourceKey opcional para actualizar un documento existente.',
+      },
     },
     required: ['title', 'content'],
     additionalProperties: false,
@@ -494,7 +697,13 @@ export class KnowledgeSaveNoteTool implements ToolDefinition<KnowledgeSaveNoteAr
   execute(args: KnowledgeSaveNoteArgs, context: ToolContext) {
     return this.profile.upsertKnowledgeDocument(
       context.user,
-      { title: args.title, content: args.content, project: args.project, sourceType: 'note' },
+      {
+        title: args.title,
+        content: args.content,
+        project: args.project,
+        sourceType: args.sourceType ?? 'note',
+        ...(args.sourceKey && { sourceKey: args.sourceKey }),
+      },
       originOf(context),
     );
   }
@@ -895,27 +1104,29 @@ export class KnowledgeDeleteNoteTool implements ToolDefinition<KnowledgeDeleteNo
   constructor(private readonly profile: ProfileService) {}
 
   async execute(args: KnowledgeDeleteNoteArgs, context: ToolContext) {
-    let sourceKey = args.sourceKey?.trim();
-    let sourceType: KnowledgeSourceType | undefined = args.sourceType;
-    if (!sourceKey && args.title?.trim()) {
-      const docs = await this.profile.listKnowledgeDocuments(context.user, {});
-      const filtered = sourceType ? docs.filter((d) => d.sourceType === sourceType) : docs;
-      const target = args.title.trim().toLowerCase();
-      const match =
-        filtered.find((d) => d.title.toLowerCase() === target) ??
-        filtered.find((d) => d.title.toLowerCase().includes(target));
-      sourceKey = match?.sourceKey;
-      sourceType = sourceType ?? match?.sourceType;
-    } else if (sourceKey && !sourceType) {
-      const docs = await this.profile.listKnowledgeDocuments(context.user, {});
-      sourceType = docs.find((d) => d.sourceKey === sourceKey)?.sourceType;
+    const candidate = args.sourceKey?.trim() || args.title?.trim();
+    if (!candidate) {
+      throw new ToolError('invalid_arguments', 'Indicá sourceKey o title del documento RAG a eliminar.');
     }
-    if (!sourceKey) {
-      return { deleted: false, message: 'No se encontró el documento de conocimiento para eliminar.' };
-    }
-    const resolvedType: KnowledgeSourceType = sourceType ?? 'note';
-    await this.profile.deleteKnowledgeDocument(context.user, { sourceType: resolvedType, sourceKey }, originOf(context));
-    return { deleted: true, sourceType: resolvedType, sourceKey };
+    const docs = await this.profile.listKnowledgeDocuments(context.user, {});
+    const filtered = args.sourceType ? docs.filter((d) => d.sourceType === args.sourceType) : docs;
+    const match =
+      (args.sourceKey
+        ? filtered.find((d) => d.sourceKey === args.sourceKey!.trim())
+        : undefined) ??
+      resolveUniqueEntity(filtered, candidate, {
+        label: 'documento RAG',
+        getId: (d) => d.sourceKey,
+        getNames: (d) => [d.title, d.sourceKey],
+        formatCandidate: (d) => `"${d.title}" (${d.sourceType}:${d.sourceKey})`,
+      });
+    const resolvedType: KnowledgeSourceType = args.sourceType ?? match.sourceType;
+    await this.profile.deleteKnowledgeDocument(
+      context.user,
+      { sourceType: resolvedType, sourceKey: match.sourceKey },
+      originOf(context),
+    );
+    return { deleted: true, sourceType: resolvedType, sourceKey: match.sourceKey };
   }
 }
 
@@ -954,6 +1165,8 @@ export const PERSONAL_TOOLS = [
   MemoryUpdateTool,
   MemoryForgetTool,
   KnowledgeNavigateTool,
+  KnowledgeListTool,
+  KnowledgeReadTool,
   KnowledgeSearchTool,
   KnowledgeSaveNoteTool,
   KnowledgeDeleteNoteTool,

@@ -419,8 +419,61 @@ export class AutomationDeleteTool implements ToolDefinition<AutomationTargetArgs
   }
 }
 
+export class AutomationRunsArgs {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  id?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  name?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  limit?: number;
+}
+
+@Injectable()
+export class AutomationRunsTool implements ToolDefinition<AutomationRunsArgs> {
+  readonly id = 'automation.runs';
+  readonly description =
+    'Consulta el historial reciente de ejecuciones de una automatización (estado, resumen y horarios) por UUID o nombre.';
+  readonly category = 'read' as const;
+  readonly riskLevel = 'L0' as const;
+  readonly requiredRoles = ROLES;
+  readonly personal = true;
+  readonly parameters: ToolParametersSchema = {
+    type: 'object',
+    properties: {
+      id: { type: 'string', minLength: 1, maxLength: 120, description: 'UUID o nombre de la automatización.' },
+      name: { type: 'string', minLength: 1, maxLength: 120, description: 'Nombre si no tenés el UUID.' },
+      limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Máximo de ejecuciones (por defecto 10).' },
+    },
+    additionalProperties: false,
+  };
+  readonly argsType = AutomationRunsArgs;
+
+  constructor(private readonly automations: UserAutomationsService) {}
+
+  async execute(args: AutomationRunsArgs, ctx: ToolContext): Promise<unknown> {
+    const target = await resolveAutomation(this.automations, ctx.user, args.id, args.name);
+    const allRuns = await this.automations.listRuns(ctx.user, target.id);
+    const limit = args.limit ?? 10;
+    const runs = allRuns.slice(0, limit);
+    return { automationId: target.id, count: runs.length, runs };
+  }
+}
+
 export const AUTOMATION_TOOLS = [
   AutomationListTool,
+  AutomationRunsTool,
   AutomationCreateTool,
   AutomationUpdateTool,
   AutomationToggleTool,

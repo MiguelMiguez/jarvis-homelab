@@ -81,6 +81,10 @@ export interface KnowledgeDocumentSummary {
   updatedAt: string;
 }
 
+export interface KnowledgeDocumentDetail extends KnowledgeDocumentSummary {
+  content: string;
+}
+
 export interface UpsertKnowledgeDocumentRequest {
   title: string;
   content: string;

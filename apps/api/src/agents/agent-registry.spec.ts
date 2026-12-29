@@ -63,8 +63,17 @@ describe('AgentRegistry', () => {
     // Voice commands for TV/home must route strictly to home (including media.play_on_tv) even after memory turns
     const tvAgent = registry.resolve('auto', 'prendeme la tele', ['creame un recordatorio para mañana']);
     expect(tvAgent.id).toBe('home');
-    expect(tvAgent.allowedToolPrefixes).toContain('home.');
-    expect(tvAgent.allowedToolPrefixes).toContain('media.play_on_tv');
+    expect(tvAgent.allowedToolPrefixes).toEqual(
+      expect.arrayContaining([
+        'home.list_entities',
+        'home.get_state',
+        'home.call_service',
+        'home.run_script',
+        'media.play_on_tv',
+      ]),
+    );
+    expect(tvAgent.allowedToolPrefixes).not.toContain('home.');
+    expect(tvAgent.allowedToolPrefixes).not.toContain('home.calendar_events');
     // "pendientes" in reminder queries (including Whisper typo "recordadorios") must not drag productivity tools
     expect(
       registry.resolve('auto', 'dictame todos los recordadorios que tengo pendientes').id,
@@ -167,7 +176,9 @@ describe('AgentRegistry', () => {
       'git.read_file',
       'github.list_issues',
       'web.search',
+      'web.fetch_page',
       'knowledge.search',
+      'knowledge.save_note',
       'memory.recall',
     ]);
     expect(registry.filterTools(registry.get('research'), allTools).map((t) => t.id)).toEqual([
@@ -186,14 +197,25 @@ describe('AgentRegistry', () => {
       'web.search',
       'web.fetch_page',
       'knowledge.search',
+      'knowledge.save_note',
+      'memory.recall',
       'notion.search',
       'drive.search',
     ]);
     expect(registry.filterTools(registry.get('productivity'), allTools).map((t) => t.id)).toEqual([
+      'knowledge.search',
+      'reminder.delete',
+      'memory.recall',
       'home.calendar_events',
     ]);
     expect(registry.filterTools(registry.get('media'), allTools).map((t) => t.id)).toEqual(['spotify.control']);
+    expect(registry.filterTools(registry.get('home'), allTools).map((t) => t.id)).toEqual(['home.call_service']);
     expect(registry.filterTools(registry.get('orchestrator'), allTools)).toHaveLength(allTools.length);
+
+    // New routing keywords
+    expect(registry.resolve('auto', 'Mostrame las estadísticas de AdGuard y DNS').id).toBe('homelab');
+    expect(registry.resolve('auto', 'Revisá los logs y la latencia de endpoints').id).toBe('homelab');
+    expect(registry.resolve('auto', 'Abrí el tablero kanban de mis tareas').id).toBe('productivity');
   });
 
   it('returns explainable routing traces for explicit, auto, continuation and fallback modes', () => {

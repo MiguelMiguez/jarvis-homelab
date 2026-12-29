@@ -17,6 +17,7 @@ const VoicePage = lazy(() => import('./pages/voice/VoicePage').then((m) => ({ de
 const AiPage = lazy(() => import('./pages/ai/AiPage').then((m) => ({ default: m.AiPage })));
 const ToolsPage = lazy(() => import('./pages/tools/ToolsPage').then((m) => ({ default: m.ToolsPage })));
 const ProductivityPage = lazy(() => import('./pages/productivity/ProductivityPage').then((m) => ({ default: m.ProductivityPage })));
+const KanbanPage = lazy(() => import('./pages/kanban/KanbanPage').then((m) => ({ default: m.KanbanPage })));
 const GraphPage = lazy(() => import('./pages/graph/GraphPage').then((m) => ({ default: m.GraphPage })));
 const AutomationsPage = lazy(() => import('./pages/automations/AutomationsPage').then((m) => ({ default: m.AutomationsPage })));
 const ProfilePage = lazy(() => import('./pages/profile/ProfilePage').then((m) => ({ default: m.ProfilePage })));
@@ -41,6 +42,7 @@ function App() {
                     <Route path={ROUTES.ai} element={<AiPage />} />
                     <Route path={ROUTES.tools} element={<ToolsPage />} />
                     <Route path={ROUTES.productivity} element={<ProductivityPage />} />
+                    <Route path={ROUTES.kanban} element={<KanbanPage />} />
                     <Route path={ROUTES.graph} element={<GraphPage />} />
                     <Route path={ROUTES.automations} element={<AutomationsPage />} />
                     <Route path={ROUTES.profile} element={<ProfilePage />} />

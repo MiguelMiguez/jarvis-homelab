@@ -6,7 +6,9 @@ import { assertValidTool } from '../tool-registry.js';
 import {
   CurrentTimeTool,
   KnowledgeDeleteNoteTool,
+  KnowledgeListTool,
   KnowledgeNavigateTool,
+  KnowledgeReadTool,
   KnowledgeSaveNoteTool,
   KnowledgeSearchTool,
   MemoryForgetTool,
@@ -46,6 +48,15 @@ describe('Personal built-in tools', () => {
     deleteMemory: vi.fn(async () => undefined),
     searchKnowledge: vi.fn(async () => []),
     listKnowledgeDocuments: vi.fn(async () => [{ sourceType: 'note', sourceKey: 'note:1', title: 'Nota vieja' }]),
+    getKnowledgeDocument: vi.fn(async (_u, q) => ({
+      sourceType: q.sourceType,
+      sourceKey: q.sourceKey,
+      title: 'Arquitectura',
+      project: null,
+      chunkCount: 1,
+      content: 'Contenido completo',
+      updatedAt: '2026-12-29T00:00:00.000Z',
+    })),
     upsertKnowledgeDocument: vi.fn(async (_u, dto) => ({ sourceType: 'note', sourceKey: 'n', title: dto.title, chunkCount: 1 })),
     deleteKnowledgeDocument: vi.fn(async () => undefined),
     navigateAllEntities: vi.fn(async () => ({ query: 'nota', total: 0, items: [] })),
@@ -62,6 +73,8 @@ describe('Personal built-in tools', () => {
     new MemoryUpdateTool(profileMock as never),
     new MemoryForgetTool(profileMock as never),
     new KnowledgeNavigateTool(profileMock as never),
+    new KnowledgeListTool(profileMock as never),
+    new KnowledgeReadTool(profileMock as never),
     new KnowledgeSearchTool(profileMock as never),
     new KnowledgeSaveNoteTool(profileMock as never),
     new KnowledgeDeleteNoteTool(profileMock as never),
@@ -205,16 +218,16 @@ describe('Personal built-in tools', () => {
     await new ReminderCompleteTool(profileMock as never).execute({ reminderId: validUuid }, ctx('user'));
     expect(profileMock.updateReminder).toHaveBeenLastCalledWith(USER, validUuid, { status: 'completed' }, 'user');
 
-    await new MemoryUpdateTool(profileMock as never).execute({ memoryId: 'm1', status: 'outdated' }, ctx('llm'));
+    await new MemoryUpdateTool(profileMock as never).execute({ memoryId: validUuid, status: 'outdated' }, ctx('llm'));
     expect(profileMock.updateMemory).toHaveBeenLastCalledWith(
       USER,
-      'm1',
+      validUuid,
       { content: undefined, category: undefined, kind: undefined, status: 'outdated', project: undefined },
       'assistant',
     );
 
-    await new MemoryForgetTool(profileMock as never).execute({ memoryId: 'm1' }, ctx('llm'));
-    expect(profileMock.deleteMemory).toHaveBeenLastCalledWith(USER, 'm1', 'assistant');
+    await new MemoryForgetTool(profileMock as never).execute({ memoryId: validUuid }, ctx('llm'));
+    expect(profileMock.deleteMemory).toHaveBeenLastCalledWith(USER, validUuid, 'assistant');
 
     await new MemoryRememberTool(profileMock as never).execute({ content: 'x' }, ctx('user'));
     expect(profileMock.createMemory).toHaveBeenLastCalledWith(
@@ -284,5 +297,67 @@ describe('Personal built-in tools', () => {
       'assistant',
     );
     expect(res).toEqual({ deleted: true, sourceType: 'project_doc', sourceKey: 'gdrive:abc' });
+  });
+
+  it('memory.update and memory.forget resolve fuzzy memory content without requiring UUID', async () => {
+    const memories = [
+      { id: 'aaaa1111-2222-3333-4444-555555555555', content: 'Prefiero responder en español rioplatense' },
+      { id: 'bbbb1111-2222-3333-4444-555555555555', content: 'Servidor principal usa Ubuntu 26.04' },
+    ];
+    profileMock.listMemories.mockResolvedValue(memories as never);
+
+    await new MemoryUpdateTool(profileMock as never).execute(
+      { currentContent: 'español rioplatense', status: 'outdated' },
+      ctx('llm'),
+    );
+    expect(profileMock.updateMemory).toHaveBeenLastCalledWith(
+      USER,
+      'aaaa1111-2222-3333-4444-555555555555',
+      expect.objectContaining({ status: 'outdated' }),
+      'assistant',
+    );
+
+    await new MemoryForgetTool(profileMock as never).execute({ content: 'Ubuntu 26.04' }, ctx('llm'));
+    expect(profileMock.deleteMemory).toHaveBeenLastCalledWith(
+      USER,
+      'bbbb1111-2222-3333-4444-555555555555',
+      'assistant',
+    );
+  });
+
+  it('knowledge.list, knowledge.read and knowledge.save_note support sourceType/sourceKey', async () => {
+    profileMock.listKnowledgeDocuments.mockResolvedValueOnce([
+      { sourceType: 'note', sourceKey: 'note:1', title: 'Nota vieja' },
+      { sourceType: 'project_doc', sourceKey: 'gdrive:abc', title: 'Arquitectura' },
+    ] as never);
+    const listed = await new KnowledgeListTool(profileMock as never).execute({ sourceType: 'project_doc' }, ctx('llm'));
+    expect(listed.count).toBe(1);
+    expect(listed.documents[0]?.sourceKey).toBe('gdrive:abc');
+
+    profileMock.listKnowledgeDocuments.mockResolvedValueOnce([
+      { sourceType: 'project_doc', sourceKey: 'gdrive:abc', title: 'Arquitectura' },
+    ] as never);
+    const read = await new KnowledgeReadTool(profileMock as never).execute({ title: 'arquitectura' }, ctx('llm'));
+    expect(read.content).toBe('Contenido completo');
+    expect(profileMock.getKnowledgeDocument).toHaveBeenLastCalledWith(USER, {
+      sourceType: 'project_doc',
+      sourceKey: 'gdrive:abc',
+    });
+
+    await new KnowledgeSaveNoteTool(profileMock as never).execute(
+      { title: 'Arquitectura v2', content: 'Actualizado', sourceType: 'project_doc', sourceKey: 'gdrive:abc' },
+      ctx('llm'),
+    );
+    expect(profileMock.upsertKnowledgeDocument).toHaveBeenLastCalledWith(
+      USER,
+      {
+        title: 'Arquitectura v2',
+        content: 'Actualizado',
+        project: undefined,
+        sourceType: 'project_doc',
+        sourceKey: 'gdrive:abc',
+      },
+      'assistant',
+    );
   });
 });
