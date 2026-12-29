@@ -5,7 +5,12 @@ import { Stack } from '../../../components/Stack';
 import { StatCard } from '../../../components/StatCard';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { Table, type TableColumn } from '../../../components/Table';
-import type { AgendaCalendarEvent, AgendaReminderItem, AgendaReport, Task } from '../../../interfaces';
+import type {
+  AgendaCalendarEvent,
+  AgendaReminderItem,
+  AgendaReport,
+  Task,
+} from '../../../interfaces';
 import { formatDateTime } from '../../../utils/format';
 
 const PRIORITY_BADGE = {
@@ -53,7 +58,7 @@ const CALENDAR_COLS: TableColumn<AgendaCalendarEvent>[] = [
 ];
 
 export const AgendaSection = ({ agenda }: { agenda: AgendaReport }) => (
-  <Stack gap="lg">
+  <Stack gap="md">
     <div className="productivity-page__stats">
       <StatCard
         label="Tareas vencidas"
@@ -141,7 +146,7 @@ export const AgendaSection = ({ agenda }: { agenda: AgendaReport }) => (
             ariaLabel="Eventos de calendario"
             rows={agenda.calendarEvents}
             columns={CALENDAR_COLS}
-            getRowId={(r, ) => `${r.calendarId}:${r.start}:${r.summary}`}
+            getRowId={(r) => `${r.calendarId}:${r.start}:${r.summary}`}
             density="compact"
             pageSizeOptions={[5, 10]}
           />

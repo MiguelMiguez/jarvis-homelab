@@ -1,9 +1,10 @@
 .filter-bar {
   display: block;
   padding: var(--spacing-md);
-  border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-xl);
   background-color: var(--color-bg-surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .filter-bar__form {

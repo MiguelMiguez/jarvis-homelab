@@ -59,9 +59,10 @@
 }
 
 .ai-page__muted {
-  font-family: var(--font-family-mono);
+  font-family: var(--font-family-sans);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-regular);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-muted);
 }
 

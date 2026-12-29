@@ -21,10 +21,11 @@
   width: var(--control-height-lg);
   height: var(--control-height-lg);
   margin-bottom: var(--spacing-xs);
-  border: var(--border-width) solid var(--color-border);
+  border: var(--border-width) solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background-color: var(--color-bg-elevated);
   color: var(--color-text-muted);
+  box-shadow: var(--shadow-sm);
 }
 
 .empty-state__icon svg {

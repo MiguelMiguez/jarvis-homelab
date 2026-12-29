@@ -6,12 +6,12 @@
 }
 
 .tabs--line {
-  border-bottom: var(--border-width) solid var(--color-border);
+  border-bottom: var(--border-width) solid var(--color-border-subtle);
 }
 
 .tabs--pill {
-  padding: var(--spacing-xs);
-  border: var(--border-width) solid var(--color-border);
+  padding: 3px;
+  border: var(--border-width) solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background-color: var(--color-bg-sunken);
 }
@@ -55,10 +55,12 @@
 }
 
 .tabs--pill .tabs__tab {
+  border: var(--border-width) solid transparent;
   border-radius: var(--radius-md);
 }
 
 .tabs--pill .tabs__tab--active {
+  border-color: var(--color-border-subtle);
   background-color: var(--color-bg-elevated);
   color: var(--color-text-primary);
   box-shadow: var(--shadow-sm);

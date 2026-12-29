@@ -1,4 +1,4 @@
-import { Bot, CheckSquare, Cpu, LayoutDashboard, MessagesSquare, Network, ScrollText, ShieldCheck, User, Wrench, Zap } from 'lucide-react';
+import { AudioLines, Bot, CheckSquare, Cpu, LayoutDashboard, MessagesSquare, Network, ScrollText, ShieldCheck, User, Wrench, Zap } from 'lucide-react';
 import type { AppNavSection } from '../interfaces';
 import { ROUTES } from './routes';
 
@@ -11,6 +11,7 @@ export const NAV_SECTIONS: readonly AppNavSection[] = [
     items: [
       { id: 'dashboard', label: 'Dashboard', path: ROUTES.dashboard, icon: LayoutDashboard, end: true },
       { id: 'chat', label: 'Chat', path: ROUTES.chat, icon: MessagesSquare },
+      { id: 'voice', label: 'Charla', path: ROUTES.voice, icon: AudioLines },
       { id: 'ai', label: 'IA y modelos', path: ROUTES.ai, icon: Cpu },
       { id: 'tools', label: 'Herramientas', path: ROUTES.tools, icon: Wrench },
       { id: 'productivity', label: 'Productividad', path: ROUTES.productivity, icon: CheckSquare },

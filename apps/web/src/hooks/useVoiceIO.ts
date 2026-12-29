@@ -216,6 +216,28 @@ export function useVoiceIO(): VoiceController {
     setStatus('recording'); // also clears a previous 'error'
   }, [clearLimitTimer, releaseAudio, sttSupported]);
 
+  const unlockAudio = useCallback(() => {
+    if (!ttsSupported || playbackUrlRef.current !== null) return;
+    const audio = getPlayer();
+    if (!audio.paused && audio.src) return;
+    audio.src = getSilentUrl();
+    audio.play().catch(() => undefined);
+  }, [getPlayer, getSilentUrl, ttsSupported]);
+
+  const cancelRecording = useCallback(() => {
+    const recorder = recorderRef.current;
+    recorderRef.current = null;
+    clearLimitTimer();
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.ondataavailable = null;
+      recorder.stop();
+    }
+    releaseStream(streamRef.current);
+    streamRef.current = null;
+    chunksRef.current = [];
+    setStatus((current) => (current === 'recording' ? 'idle' : current));
+  }, [clearLimitTimer]);
+
   const stopRecording = useCallback(async (): Promise<string> => {
     const recorder = recorderRef.current;
     if (!recorder) return '';
@@ -320,9 +342,22 @@ export function useVoiceIO(): VoiceController {
       maxRecordingMs: VOICE_LIMITS.maxRecordingMs,
       startRecording,
       stopRecording,
+      cancelRecording,
+      unlockAudio,
       speak,
       stopSpeaking,
     }),
-    [status, speak, startRecording, stopRecording, stopSpeaking, sttSupported, sttUnavailableReason, ttsSupported],
+    [
+      status,
+      speak,
+      startRecording,
+      stopRecording,
+      cancelRecording,
+      unlockAudio,
+      stopSpeaking,
+      sttSupported,
+      sttUnavailableReason,
+      ttsSupported,
+    ],
   );
 }

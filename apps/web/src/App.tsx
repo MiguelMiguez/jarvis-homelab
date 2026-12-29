@@ -13,6 +13,7 @@ import { ThemeProvider } from './theme/ThemeProvider';
 // AppShell renders them inside <Suspense> so the layout stays visible while a chunk loads.
 const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })));
 const ChatPage = lazy(() => import('./pages/chat/ChatPage').then((m) => ({ default: m.ChatPage })));
+const VoicePage = lazy(() => import('./pages/voice/VoicePage').then((m) => ({ default: m.VoicePage })));
 const AiPage = lazy(() => import('./pages/ai/AiPage').then((m) => ({ default: m.AiPage })));
 const ToolsPage = lazy(() => import('./pages/tools/ToolsPage').then((m) => ({ default: m.ToolsPage })));
 const ProductivityPage = lazy(() => import('./pages/productivity/ProductivityPage').then((m) => ({ default: m.ProductivityPage })));
@@ -36,6 +37,7 @@ function App() {
                     <Route index element={<DashboardPage />} />
                     <Route path={ROUTES.chat} element={<ChatPage />} />
                     <Route path={ROUTES.chatConversation} element={<ChatPage />} />
+                    <Route path={ROUTES.voice} element={<VoicePage />} />
                     <Route path={ROUTES.ai} element={<AiPage />} />
                     <Route path={ROUTES.tools} element={<ToolsPage />} />
                     <Route path={ROUTES.productivity} element={<ProductivityPage />} />

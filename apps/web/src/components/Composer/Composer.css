@@ -8,10 +8,11 @@
   display: flex;
   align-items: flex-end;
   gap: var(--spacing-sm);
-  padding: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
   border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background-color: var(--color-bg-input);
+  box-shadow: var(--shadow-sm);
   transition:
     border-color var(--transition-fast),
     box-shadow var(--transition-fast);
@@ -19,7 +20,7 @@
 
 .composer__box:focus-within {
   border-color: var(--color-accent);
-  box-shadow: 0 0 0 var(--focus-ring-width) var(--color-accent-muted);
+  box-shadow: 0 0 0 3px var(--color-accent-muted);
 }
 
 .composer--disabled .composer__box {
@@ -109,8 +110,8 @@
   gap: var(--spacing-sm);
   align-self: flex-start;
   padding: var(--spacing-xs) var(--spacing-sm);
-  border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-md);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
   background-color: var(--color-bg-surface);
 }
 

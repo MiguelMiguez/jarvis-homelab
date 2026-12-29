@@ -33,8 +33,7 @@
   min-width: 0;
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
-  letter-spacing: var(--letter-spacing-wide);
-  text-transform: uppercase;
+  letter-spacing: var(--letter-spacing-normal);
   color: var(--color-text-muted);
   overflow-wrap: anywhere;
 }

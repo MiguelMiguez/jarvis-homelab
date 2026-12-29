@@ -7,9 +7,10 @@
      column headers and pagination footer stay visible. */
   max-height: var(--table-max-height);
   overflow: hidden;
-  border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-xl);
   background-color: var(--color-bg-surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .table__header {
@@ -44,7 +45,7 @@
   min-width: 0;
   min-height: var(--table-min-height);
   border: none;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background-color: transparent;
   color: var(--color-text-primary);
   font-family: var(--font-family-sans);
@@ -54,14 +55,13 @@
 .table .MuiDataGrid-columnHeaders,
 .table .MuiDataGrid-columnHeader,
 .table .MuiDataGrid-filler {
-  background-color: var(--color-bg-elevated);
+  background-color: var(--color-bg-sunken);
 }
 
 .table .MuiDataGrid-columnHeaderTitle {
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
-  letter-spacing: var(--letter-spacing-wide);
-  text-transform: uppercase;
+  letter-spacing: var(--letter-spacing-normal);
   color: var(--color-text-secondary);
 }
 

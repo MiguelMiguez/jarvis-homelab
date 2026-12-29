@@ -8,7 +8,7 @@
   min-height: var(--layout-viewport-height);
   padding: var(--spacing-lg) var(--spacing-md);
   background:
-    radial-gradient(circle at top, var(--color-accent-subtle), transparent 60%),
+    radial-gradient(ellipse 80% 55% at 50% -10%, var(--color-accent-subtle), transparent 65%),
     var(--color-bg-base);
 }
 
@@ -25,9 +25,11 @@
   width: 100%;
   max-width: var(--layout-auth-card-width);
   padding: var(--spacing-xl);
-  border: var(--border-width) solid var(--color-border);
+  border: var(--border-width) solid var(--color-border-subtle);
   border-radius: var(--radius-xl);
-  background-color: var(--color-bg-surface);
+  background-color: var(--color-bg-glass-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-lg);
 }
 
@@ -58,9 +60,10 @@
 }
 
 .login-page__title {
-  font-family: var(--font-family-mono);
+  font-family: var(--font-family-sans);
   font-size: var(--font-size-2xl);
-  letter-spacing: var(--letter-spacing-wide);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--letter-spacing-tight);
 }
 
 .login-page__subtitle {
@@ -79,8 +82,8 @@
   align-items: flex-start;
   gap: var(--spacing-sm);
   padding: var(--spacing-sm) var(--spacing-md);
-  border: var(--border-width) solid var(--color-danger);
-  border-radius: var(--radius-md);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
   background-color: var(--color-danger-subtle);
   color: var(--color-danger);
   font-size: var(--font-size-sm);

@@ -3,7 +3,7 @@
   align-items: center;
   gap: var(--spacing-sm);
   padding: var(--spacing-0) var(--spacing-sm);
-  border-left: var(--border-width) solid var(--color-border);
+  border-left: var(--border-width) solid var(--color-border-subtle);
 }
 
 .app-shell__user-name {

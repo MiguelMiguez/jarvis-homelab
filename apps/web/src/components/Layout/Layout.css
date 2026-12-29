@@ -32,7 +32,7 @@
   flex-shrink: 0;
   width: var(--layout-sidebar-width);
   height: var(--layout-viewport-height);
-  border-right: var(--border-width) solid var(--color-border);
+  border-right: var(--border-width) solid var(--color-border-subtle);
   /* Closed drawer is hidden from focus/AT (visibility), not only moved off-screen. */
   visibility: var(--sidebar-closed-visibility);
   transform: translateX(var(--sidebar-closed-offset));
@@ -54,6 +54,8 @@
   display: var(--sidebar-backdrop-display);
   border: none;
   background-color: var(--color-bg-overlay);
+  backdrop-filter: var(--glass-blur-subtle);
+  -webkit-backdrop-filter: var(--glass-blur-subtle);
   cursor: default;
 }
 

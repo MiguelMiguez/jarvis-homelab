@@ -1,0 +1,396 @@
+.voice-page {
+  display: flex;
+  flex-direction: column;
+  height: var(--split-view-height);
+  min-height: 28rem;
+}
+
+.voice-page__stage-card {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 0;
+  overflow: hidden;
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-xl);
+  background-color: var(--color-bg-sunken);
+  box-shadow: var(--shadow-md);
+}
+
+/* -------------------------------------------------------------------------
+   Background Agent Stage (media asset OR ambient Apple-minimalist orb)
+   ------------------------------------------------------------------------- */
+.voice-stage {
+  --agent-color: var(--color-neutral);
+  --agent-secondary: var(--color-accent);
+  --agent-speed: 7s;
+  --agent-scale: 1;
+
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 42%, var(--color-bg-elevated) 0%, var(--color-bg-base) 72%);
+  transition: background var(--transition-slow);
+}
+
+.voice-stage[data-state='idle'] {
+  --agent-color: var(--color-neutral);
+  --agent-secondary: var(--color-accent);
+  --agent-speed: 7s;
+  --agent-scale: 1;
+}
+
+.voice-stage[data-state='listening'] {
+  --agent-color: var(--color-accent);
+  --agent-secondary: var(--color-info);
+  --agent-speed: 1.9s;
+  --agent-scale: 1.1;
+}
+
+.voice-stage[data-state='transcribing'] {
+  --agent-color: var(--color-info);
+  --agent-secondary: var(--color-accent);
+  --agent-speed: 1.4s;
+  --agent-scale: 0.96;
+}
+
+.voice-stage[data-state='thinking'] {
+  --agent-color: var(--color-accent);
+  --agent-secondary: var(--color-chart-2);
+  --agent-speed: 2.8s;
+  --agent-scale: 1.04;
+}
+
+.voice-stage[data-state='searching'] {
+  --agent-color: var(--color-info);
+  --agent-secondary: var(--color-success);
+  --agent-speed: 2.1s;
+  --agent-scale: 1.06;
+}
+
+.voice-stage[data-state='working'] {
+  --agent-color: var(--color-warning);
+  --agent-secondary: var(--color-accent);
+  --agent-speed: 2.2s;
+  --agent-scale: 1.05;
+}
+
+.voice-stage[data-state='speaking'] {
+  --agent-color: var(--color-success);
+  --agent-secondary: var(--color-info);
+  --agent-speed: 1.3s;
+  --agent-scale: 1.12;
+}
+
+.voice-stage[data-state='error'] {
+  --agent-color: var(--color-danger);
+  --agent-secondary: var(--color-warning);
+  --agent-speed: 3.2s;
+  --agent-scale: 0.98;
+}
+
+.voice-stage__media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.voice-stage__vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 45%, transparent 30%, var(--color-bg-base) 100%);
+  opacity: 0.55;
+}
+
+.voice-stage__orb-scene {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(26rem, 72vw);
+  height: min(26rem, 72vw);
+  transform: scale(var(--agent-scale));
+  transition: transform var(--transition-slow);
+}
+
+.voice-stage__aura {
+  position: absolute;
+  inset: 8%;
+  border-radius: var(--radius-full);
+  background: radial-gradient(circle at 38% 35%, var(--agent-secondary), var(--agent-color) 52%, transparent 72%);
+  filter: blur(44px);
+  opacity: 0.42;
+  animation: agent-breathe var(--agent-speed) ease-in-out infinite;
+}
+
+.voice-stage__ring {
+  position: absolute;
+  border: var(--border-width) solid var(--agent-color);
+  border-radius: var(--radius-full);
+  opacity: 0.28;
+}
+
+.voice-stage__ring--outer {
+  inset: 6%;
+  border-top-color: var(--agent-secondary);
+  border-right-color: transparent;
+  animation: agent-orbit calc(var(--agent-speed) * 2.2) linear infinite;
+}
+
+.voice-stage__ring--inner {
+  inset: 18%;
+  border-bottom-color: var(--agent-secondary);
+  border-left-color: transparent;
+  opacity: 0.4;
+  animation: agent-orbit-reverse calc(var(--agent-speed) * 1.5) linear infinite;
+}
+
+.voice-stage__core {
+  width: 34%;
+  height: 34%;
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-full);
+  background: radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.72), var(--agent-color) 48%, var(--agent-secondary) 100%);
+  box-shadow: 0 0 60px var(--agent-color);
+  opacity: 0.92;
+  animation: agent-core-pulse var(--agent-speed) ease-in-out infinite;
+}
+
+.voice-stage[data-state='searching'] .voice-stage__ring--outer {
+  animation: agent-radar var(--agent-speed) ease-out infinite;
+}
+
+.voice-stage[data-state='speaking'] .voice-stage__core {
+  animation: agent-wave var(--agent-speed) ease-in-out infinite;
+}
+
+.voice-stage[data-state='listening'] .voice-stage__ring--inner {
+  animation: agent-radar var(--agent-speed) ease-out infinite;
+}
+
+/* -------------------------------------------------------------------------
+   Foreground Floating Glass UI
+   ------------------------------------------------------------------------- */
+.voice-page__topbar {
+  position: relative;
+  z-index: var(--z-raised);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) var(--spacing-lg);
+}
+
+.voice-page__status {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--spacing-2xs) var(--spacing-xs);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-full);
+  background-color: var(--color-bg-glass);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-sm);
+}
+
+.voice-page__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.voice-page__agent-select {
+  min-width: 10.5rem;
+}
+
+.voice-page__center-meta {
+  position: relative;
+  z-index: var(--z-raised);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin: auto var(--spacing-md) 0;
+  padding-bottom: var(--spacing-xl);
+  text-align: center;
+  pointer-events: none;
+}
+
+.voice-page__title {
+  font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-tight);
+  color: var(--color-text-primary);
+}
+
+.voice-page__hint {
+  max-width: 28rem;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.voice-page__bottom {
+  position: relative;
+  z-index: var(--z-raised);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-md);
+  padding: var(--spacing-md) var(--spacing-lg) var(--spacing-xl);
+}
+
+.voice-page__notice {
+  width: min(32rem, 100%);
+}
+
+.voice-page__caption {
+  max-width: min(38rem, 100%);
+  padding: var(--spacing-sm) var(--spacing-lg);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-xl);
+  background-color: var(--color-bg-glass);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  text-align: center;
+  box-shadow: var(--shadow-md);
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.voice-page__caption:hover {
+  background-color: var(--color-bg-glass-strong);
+  border-color: var(--color-border-strong);
+}
+
+.voice-page__caption:active {
+  transform: scale(0.99);
+}
+
+.voice-page__dock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-full);
+  background-color: var(--color-bg-glass-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-lg);
+}
+
+.voice-page__mic-btn {
+  min-width: 11.5rem;
+  padding-inline: var(--spacing-xl);
+  border-radius: var(--radius-full);
+  font-variant-numeric: tabular-nums;
+}
+
+.voice-page__transcript {
+  display: flex;
+  flex-direction: column;
+  height: min(60dvh, 34rem);
+  min-height: 16rem;
+}
+
+/* -------------------------------------------------------------------------
+   Ambient Orb Keyframes
+   ------------------------------------------------------------------------- */
+@keyframes agent-breathe {
+  0%,
+  100% {
+    transform: scale(0.94);
+    opacity: 0.34;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.52;
+  }
+}
+
+@keyframes agent-core-pulse {
+  0%,
+  100% {
+    transform: scale(0.97);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+
+@keyframes agent-wave {
+  0%,
+  100% {
+    transform: scale(0.94);
+  }
+  25% {
+    transform: scale(1.08);
+  }
+  50% {
+    transform: scale(0.99);
+  }
+  75% {
+    transform: scale(1.11);
+  }
+}
+
+@keyframes agent-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes agent-orbit-reverse {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes agent-radar {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-stage__aura,
+  .voice-stage__ring,
+  .voice-stage__core {
+    animation: none;
+  }
+}
+
+@media (max-width: 40rem) {
+  .voice-page__topbar {
+    padding: var(--spacing-sm) var(--spacing-md);
+  }
+
+  .voice-page__bottom {
+    padding: var(--spacing-sm) var(--spacing-md) var(--spacing-lg);
+  }
+
+  .voice-page__title {
+    font-size: var(--font-size-2xl);
+  }
+}

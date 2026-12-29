@@ -54,6 +54,10 @@ export interface VoiceController {
   startRecording: () => Promise<void>;
   /** Stops capture, releases the microphone and resolves with the transcript. */
   stopRecording: () => Promise<string>;
+  /** Cancels active recording and releases the microphone without transcribing. */
+  cancelRecording: () => void;
+  /** Unlocks the reusable audio element inside a user gesture so later TTS autoplay succeeds. */
+  unlockAudio: () => void;
   /** Resolves when playback ends or is stopped; rejects with a user-facing Error. */
   speak: (text: string) => Promise<void>;
   stopSpeaking: () => void;

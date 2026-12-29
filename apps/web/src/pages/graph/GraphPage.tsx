@@ -1,75 +1,185 @@
-import { LocateFixed, Minus, Plus, RefreshCw } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { LocateFixed, Minus, Orbit, Pause, Plus, RefreshCw, Search } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from 'react';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { IconButton } from '../../components/IconButton';
+import { Input } from '../../components/Input';
 import { Loader } from '../../components/Loader';
 import { PageHeader } from '../../components/PageHeader';
 import { StatusBadge } from '../../components/StatusBadge';
 import { useKnowledgeGraph } from '../../hooks/graph/useKnowledgeGraph';
+import { useTheme } from '../../hooks/useTheme';
 import type { GraphNodeKind } from '../../interfaces';
+import { readCssVar, readCssVars } from '../../utils/cssTokens';
 import {
   buildAdjacency,
   buildSimNodes,
-  findNodeAt,
-  screenToWorld,
+  CAMERA_MAX_DISTANCE,
+  CAMERA_MAX_PITCH,
+  CAMERA_MIN_DISTANCE,
+  CAMERA_MIN_PITCH,
+  createDefaultCamera3D,
+  findProjectedNodeAt,
+  lerpCamera3D,
+  projectNodes3D,
   stepSimulation,
-  type GraphViewport,
+  unprojectDeltaToWorld3D,
+  warmUpSimulation,
+  type GraphCamera3D,
+  type ProjectedNode3D,
   type SimNode,
 } from './graphLayout';
 import './GraphPage.css';
 
-const KIND_META: Record<GraphNodeKind, { label: string; color: string }> = {
-  hub: { label: 'Núcleos', color: '#f59e0b' },
-  project: { label: 'Proyectos', color: '#a855f7' },
-  task: { label: 'Tareas', color: '#3b82f6' },
-  note: { label: 'Notas', color: '#10b981' },
-  memory: { label: 'Recuerdos', color: '#f97316' },
-  knowledge: { label: 'RAG', color: '#06b6d4' },
-  reminder: { label: 'Recordatorios', color: '#ec4899' },
-  automation: { label: 'Automatizaciones', color: '#eab308' },
-  tag: { label: 'Etiquetas', color: '#94a3b8' },
+const KIND_LABELS: Record<GraphNodeKind, string> = {
+  hub: 'Núcleos',
+  project: 'Proyectos',
+  task: 'Tareas',
+  note: 'Notas',
+  memory: 'Recuerdos',
+  knowledge: 'RAG',
+  reminder: 'Recordatorios',
+  automation: 'Automatizaciones',
+  tag: 'Etiquetas',
 };
 
-const ALL_KINDS = Object.keys(KIND_META) as GraphNodeKind[];
+const ALL_KINDS = Object.keys(KIND_LABELS) as GraphNodeKind[];
 
-/** Interactive Obsidian-style Mind Map visualizing all user entities and their relationships (ADR-0028). */
+interface LabelBox {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
+  return !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
+}
+
+function readGraphPalette() {
+  const vars = readCssVars({
+    hub: '--color-graph-hub',
+    project: '--color-graph-project',
+    task: '--color-graph-task',
+    note: '--color-graph-note',
+    memory: '--color-graph-memory',
+    knowledge: '--color-graph-knowledge',
+    reminder: '--color-graph-reminder',
+    automation: '--color-graph-automation',
+    tag: '--color-graph-tag',
+    edge: '--color-graph-edge',
+    edgeActive: '--color-graph-edge-active',
+    textPrimary: '--color-text-primary',
+    textSecondary: '--color-text-secondary',
+    accent: '--color-accent',
+    canvasBg: '--color-graph-canvas-bg',
+    canvasCenter: '--color-graph-canvas-center',
+  });
+  const fontSans = readCssVar('--font-family-sans', 'system-ui, sans-serif');
+  return {
+    kinds: {
+      hub: vars.hub || '#ff9f0a',
+      project: vars.project || '#bf5af2',
+      task: vars.task || '#0a84ff',
+      note: vars.note || '#30d158',
+      memory: vars.memory || '#ff6b35',
+      knowledge: vars.knowledge || '#64d2ff',
+      reminder: vars.reminder || '#ff375f',
+      automation: vars.automation || '#ffd60a',
+      tag: vars.tag || '#8e8e93',
+    } satisfies Record<GraphNodeKind, string>,
+    edge: vars.edge || 'rgba(255, 255, 255, 0.14)',
+    edgeActive: vars.edgeActive || 'rgba(10, 132, 255, 0.65)',
+    textPrimary: vars.textPrimary || '#f5f5f7',
+    textSecondary: vars.textSecondary || '#a1a1a6',
+    accent: vars.accent || '#0a84ff',
+    canvasBg: vars.canvasBg || '#08080a',
+    canvasCenter: vars.canvasCenter || '#141418',
+    fontSans,
+  };
+}
+
+/**
+ * Interactive 3D Knowledge Graph rendered entirely on the client PC via Canvas 2D perspective
+ * projection (zero external 3D dependencies, zero extra homelab load, strict CSP compatible).
+ */
 export const GraphPage = () => {
   const { graph, loading, error, reload } = useKnowledgeGraph();
+  const { theme } = useTheme();
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simNodesRef = useRef<SimNode[]>([]);
-  const viewportRef = useRef<GraphViewport>({ offsetX: 0, offsetY: 0, scale: 1 });
-  const dragStateRef = useRef<{
-    mode: 'none' | 'pan' | 'node';
-    node: SimNode | null;
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-  }>({ mode: 'none', node: null, startX: 0, startY: 0, origX: 0, origY: 0 });
-  const alphaRef = useRef(1);
+  const projectedRef = useRef<ProjectedNode3D[]>([]);
+  const cameraRef = useRef<GraphCamera3D>(createDefaultCamera3D());
+  const goalCameraRef = useRef<GraphCamera3D>(createDefaultCamera3D());
+  const cameraAnimatingRef = useRef(false);
+  const alphaRef = useRef(0);
+  const autoOrbitRef = useRef(false);
   const hoveredIdRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
+  const scheduleFrameRef = useRef<() => void>(() => undefined);
+
+  const dragStateRef = useRef<{
+    mode: 'none' | 'orbit' | 'pan' | 'node';
+    node: SimNode | null;
+    nodeDepth: number;
+    moved: boolean;
+    lastX: number;
+    lastY: number;
+  }>({ mode: 'none', node: null, nodeDepth: 900, moved: false, lastX: 0, lastY: 0 });
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [hiddenKinds, setHiddenKinds] = useState<Set<GraphNodeKind>>(() => new Set());
+  const [autoOrbit, setAutoOrbit] = useState(false);
 
   const adjacency = useMemo(() => buildAdjacency(graph?.edges ?? []), [graph]);
   const nodeMap = useMemo(() => new Map((graph?.nodes ?? []).map((n) => [n.id, n])), [graph]);
+  const normalizedQuery = search.trim().toLowerCase();
 
   useEffect(() => {
     selectedIdRef.current = selectedId;
+    scheduleFrameRef.current();
   }, [selectedId]);
 
   useEffect(() => {
+    autoOrbitRef.current = autoOrbit;
+    if (autoOrbit) scheduleFrameRef.current();
+  }, [autoOrbit]);
+
+  // Build and synchronously warm up the 3D sphere layout when new graph data arrives.
+  useEffect(() => {
     if (!graph) return;
-    simNodesRef.current = buildSimNodes(graph.nodes);
-    alphaRef.current = 1;
+    const nodes = buildSimNodes(graph.nodes);
+    warmUpSimulation(nodes, graph.edges, 65);
+    simNodesRef.current = nodes;
+    alphaRef.current = 0.25;
+    scheduleFrameRef.current();
   }, [graph]);
 
-  const normalizedQuery = search.trim().toLowerCase();
+  const focusNodeIn3D = useCallback((nodeId: string) => {
+    const simNode = simNodesRef.current.find((n) => n.id === nodeId);
+    if (!simNode) return;
+    const current = cameraRef.current;
+    goalCameraRef.current = {
+      ...current,
+      targetX: simNode.x,
+      targetY: simNode.y,
+      targetZ: simNode.z,
+      distance: Math.min(current.distance, 680),
+    };
+    cameraAnimatingRef.current = true;
+    scheduleFrameRef.current();
+  }, []);
+
+  const selectAndFocus = useCallback(
+    (nodeId: string) => {
+      setSelectedId(nodeId);
+      focusNodeIn3D(nodeId);
+    },
+    [focusNodeIn3D],
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -77,6 +187,7 @@ export const GraphPage = () => {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const palette = readGraphPalette();
     let rafId = 0;
 
     const resize = () => {
@@ -88,28 +199,41 @@ export const GraphPage = () => {
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      scheduleFrame();
     };
-    resize();
-    const observer = new ResizeObserver(resize);
-    if (canvas.parentElement) observer.observe(canvas.parentElement);
 
     const draw = () => {
+      rafId = 0;
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
+      if (width <= 0 || height <= 0) return;
+
       const nodes = simNodesRef.current;
       const edges = graph.edges;
-      const vp = viewportRef.current;
+      const cam = cameraRef.current;
+      let needsNext = false;
 
-      if (alphaRef.current > 0.02) {
+      if (alphaRef.current > 0.015) {
         stepSimulation(nodes, edges, alphaRef.current);
-        alphaRef.current *= 0.985;
+        alphaRef.current *= 0.96;
+        needsNext = true;
       }
 
-      const visibleIds = new Set<string>();
-      for (const n of nodes) {
-        if (hiddenKinds.has(n.kind)) continue;
-        visibleIds.add(n.id);
+      if (cameraAnimatingRef.current) {
+        const stillMoving = lerpCamera3D(cam, goalCameraRef.current, 0.14);
+        cameraAnimatingRef.current = stillMoving;
+        if (stillMoving) needsNext = true;
+      } else if (autoOrbitRef.current && dragStateRef.current.mode === 'none') {
+        cam.yaw += 0.0028;
+        goalCameraRef.current.yaw = cam.yaw;
+        needsNext = true;
       }
+
+      const visibleNodes = nodes.filter((n) => !hiddenKinds.has(n.kind));
+      const visibleIds = new Set(visibleNodes.map((n) => n.id));
+      const projected = projectNodes3D(visibleNodes, width, height, cam);
+      projectedRef.current = projected;
+      const projectedById = new Map(projected.map((p) => [p.node.id, p]));
 
       const focusId = hoveredIdRef.current ?? selectedIdRef.current;
       const focusNeighbors = focusId ? (adjacency.get(focusId) ?? new Set<string>()) : null;
@@ -119,161 +243,305 @@ export const GraphPage = () => {
         (n.snippet?.toLowerCase().includes(normalizedQuery) ?? false) ||
         (n.tags?.some((t) => t.toLowerCase().includes(normalizedQuery)) ?? false);
 
-      ctx.clearRect(0, 0, width, height);
-      ctx.save();
-      ctx.translate(width / 2 + vp.offsetX, height / 2 + vp.offsetY);
-      ctx.scale(vp.scale, vp.scale);
+      // Clear background with subtle radial depth gradient
+      const bg = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.45,
+        10,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.72,
+      );
+      bg.addColorStop(0, palette.canvasCenter);
+      bg.addColorStop(1, palette.canvasBg);
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, width, height);
 
-      const byId = new Map(nodes.map((n) => [n.id, n]));
+      const minDepth = projected.length > 0 ? projected[projected.length - 1]!.depth : 200;
+      const maxDepth = projected.length > 0 ? projected[0]!.depth : 1400;
+      const depthSpan = Math.max(200, maxDepth - minDepth);
+      const depthFactor = (depth: number) => 1 - Math.max(0, Math.min(1, (depth - minDepth) / depthSpan));
 
-      // Edges
+      // 1. Edges (depth-faded)
+      ctx.lineCap = 'round';
       for (const edge of edges) {
         if (!visibleIds.has(edge.source) || !visibleIds.has(edge.target)) continue;
-        const a = byId.get(edge.source);
-        const b = byId.get(edge.target);
+        const a = projectedById.get(edge.source);
+        const b = projectedById.get(edge.target);
         if (!a || !b) continue;
         const active = !focusId || edge.source === focusId || edge.target === focusId;
+        const avgDf = (depthFactor(a.depth) + depthFactor(b.depth)) * 0.5;
         ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.strokeStyle = active ? 'rgba(148, 163, 184, 0.42)' : 'rgba(148, 163, 184, 0.07)';
-        ctx.lineWidth = active && focusId ? 1.5 / Math.sqrt(vp.scale) : 0.9 / Math.sqrt(vp.scale);
+        ctx.moveTo(a.sx, a.sy);
+        ctx.lineTo(b.sx, b.sy);
+        ctx.globalAlpha = active && focusId ? 0.9 : active ? 0.25 + avgDf * 0.55 : 0.06;
+        ctx.strokeStyle = active && focusId ? palette.edgeActive : palette.edge;
+        ctx.lineWidth = active && focusId ? 1.8 : 0.7 + avgDf * 0.7;
         ctx.stroke();
       }
 
-      // Nodes & labels
-      for (const n of nodes) {
-        if (!visibleIds.has(n.id)) continue;
-        const color = KIND_META[n.kind].color;
+      // 2. 3D Shaded Spheres (far-to-near)
+      for (const p of projected) {
+        const n = p.node;
+        const color = palette.kinds[n.kind];
         const inFocus = !focusId || n.id === focusId || Boolean(focusNeighbors?.has(n.id));
         const inSearch = matchesQuery(n);
-        const alpha = inFocus && inSearch ? 1 : 0.14;
+        const df = depthFactor(p.depth);
+        const depthAlpha = 0.42 + df * 0.58;
+        const baseAlpha = inFocus && inSearch ? depthAlpha : 0.11;
+        const r = p.screenRadius;
 
-        ctx.globalAlpha = alpha;
-        if (n.kind === 'hub' || n.id === focusId) {
+        ctx.globalAlpha = baseAlpha;
+
+        // Ambient halo for hubs, selected, and focused nodes
+        if (n.kind === 'hub' || n.id === focusId || n.id === selectedIdRef.current) {
+          const halo = ctx.createRadialGradient(p.sx, p.sy, r * 0.4, p.sx, p.sy, r * 2.6);
+          halo.addColorStop(0, `${color}55`);
+          halo.addColorStop(1, `${color}00`);
           ctx.beginPath();
-          ctx.arc(n.x, n.y, n.radius * 2.1, 0, Math.PI * 2);
-          ctx.fillStyle = `${color}28`;
+          ctx.arc(p.sx, p.sy, r * 2.6, 0, Math.PI * 2);
+          ctx.fillStyle = halo;
           ctx.fill();
         }
 
+        // Lit 3D sphere gradient
+        const sphere = ctx.createRadialGradient(p.sx - r * 0.32, p.sy - r * 0.32, r * 0.1, p.sx, p.sy, r);
+        sphere.addColorStop(0, '#ffffff');
+        sphere.addColorStop(0.28, color);
+        sphere.addColorStop(1, `${color}cc`);
         ctx.beginPath();
-        ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2);
-        ctx.fillStyle = color;
+        ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
+        ctx.fillStyle = sphere;
         ctx.fill();
 
-        if (n.id === selectedIdRef.current) {
-          ctx.lineWidth = 2.2 / Math.sqrt(vp.scale);
-          ctx.strokeStyle = '#ffffff';
+        // Crisp focus ring on selected or hovered node
+        if (n.id === selectedIdRef.current || n.id === hoveredIdRef.current) {
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, r + 3.5, 0, Math.PI * 2);
+          ctx.lineWidth = n.id === selectedIdRef.current ? 2 : 1.4;
+          ctx.strokeStyle = n.id === selectedIdRef.current ? palette.textPrimary : palette.accent;
           ctx.stroke();
-        }
-
-        const showLabel =
-          n.kind === 'hub' ||
-          n.id === focusId ||
-          Boolean(focusNeighbors?.has(n.id)) ||
-          (normalizedQuery.length > 0 && inSearch) ||
-          vp.scale >= 1.15;
-
-        if (showLabel) {
-          const fontSize = Math.max(9.5, Math.min(13, n.kind === 'hub' ? 12 : 10.5)) / Math.pow(vp.scale, 0.25);
-          ctx.font = `${n.kind === 'hub' ? 600 : 400} ${fontSize}px system-ui, sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'top';
-          ctx.fillStyle = n.kind === 'hub' ? '#f8fafc' : '#cbd5e1';
-          ctx.fillText(n.label, n.x, n.y + n.radius + 4);
         }
       }
 
+      // 3. De-cluttered screen-space labels (collision-checked, priority-ordered)
       ctx.globalAlpha = 1;
-      ctx.restore();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+
+      const labelCandidates = projected
+        .map((p) => {
+          const n = p.node;
+          const isSelected = n.id === selectedIdRef.current;
+          const isHovered = n.id === hoveredIdRef.current;
+          const isNeighbor = Boolean(focusNeighbors?.has(n.id));
+          const isMatch = normalizedQuery.length > 0 && matchesQuery(n);
+          const isHub = n.kind === 'hub';
+          let priority = 0;
+          if (isSelected) priority = 100;
+          else if (isHovered) priority = 90;
+          else if (isMatch) priority = 75;
+          else if (isHub) priority = 60;
+          else if (isNeighbor) priority = 50;
+          else if (p.scale >= 0.78 && !focusId) priority = 20 + depthFactor(p.depth) * 15;
+          return { p, priority, isSelected, isHovered, isHub, isMatch, isNeighbor };
+        })
+        .filter((c) => c.priority > 0)
+        .sort((a, b) => b.priority - a.priority);
+
+      const placedBoxes: LabelBox[] = [];
+      for (const item of labelCandidates) {
+        const { p, isSelected, isHovered, isHub, isMatch } = item;
+        const n = p.node;
+        const fontSize = Math.round(Math.max(10, Math.min(13, isHub || isSelected ? 12 : 11)) * Math.pow(p.scale, 0.12));
+        const fontWeight = isHub || isSelected || isHovered ? 600 : 500;
+        ctx.font = `${fontWeight} ${fontSize}px ${palette.fontSans}`;
+        const label = n.label.length > 26 ? `${n.label.slice(0, 24)}…` : n.label;
+        const textWidth = ctx.measureText(label).width;
+        const tx = p.sx;
+        const ty = p.sy + p.screenRadius + 5;
+        const padX = 5;
+        const box: LabelBox = {
+          x1: tx - textWidth / 2 - padX,
+          y1: ty - 1,
+          x2: tx + textWidth / 2 + padX,
+          y2: ty + fontSize + 3,
+        };
+        const forceShow = isSelected || isHovered;
+        if (!forceShow && placedBoxes.some((other) => boxesOverlap(box, other))) {
+          continue;
+        }
+        placedBoxes.push(box);
+
+        // Subtle pill backing for crisp legibility in both themes
+        ctx.globalAlpha = isSelected || isHovered || isMatch ? 0.92 : 0.78 * (0.55 + depthFactor(p.depth) * 0.45);
+        ctx.fillStyle = palette.canvasBg;
+        ctx.beginPath();
+        ctx.roundRect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1, 5);
+        ctx.fill();
+
+        ctx.globalAlpha = isSelected || isHovered || isMatch || isHub ? 1 : 0.72 + depthFactor(p.depth) * 0.28;
+        ctx.fillStyle = isHub || isSelected || isHovered || isMatch ? palette.textPrimary : palette.textSecondary;
+        ctx.fillText(label, tx, ty + 1);
+      }
+
+      ctx.globalAlpha = 1;
+      if (needsNext) {
+        rafId = window.requestAnimationFrame(draw);
+      }
+    };
+
+    const scheduleFrame = () => {
+      if (rafId !== 0) return;
       rafId = window.requestAnimationFrame(draw);
     };
+    scheduleFrameRef.current = scheduleFrame;
 
-    rafId = window.requestAnimationFrame(draw);
+    resize();
+    const observer = new ResizeObserver(resize);
+    if (canvas.parentElement) observer.observe(canvas.parentElement);
+
     return () => {
-      window.cancelAnimationFrame(rafId);
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [graph, adjacency, hiddenKinds, normalizedQuery]);
+  }, [graph, adjacency, hiddenKinds, normalizedQuery, theme]);
 
-  const getPointerPos = (event: React.PointerEvent<HTMLCanvasElement>) => {
+  const getPointerPos = (event: PointerEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    return { sx: event.clientX - rect.left, sy: event.clientY - rect.top, w: rect.width, h: rect.height };
+    return { sx: event.clientX - rect.left, sy: event.clientY - rect.top };
   };
 
-  const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    const { sx, sy, w, h } = getPointerPos(event);
-    const world = screenToWorld(sx, sy, w, h, viewportRef.current);
-    const hit = findNodeAt(
-      simNodesRef.current.filter((n) => !hiddenKinds.has(n.kind)),
-      world.x,
-      world.y,
-    );
+  const handlePointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
+    const { sx, sy } = getPointerPos(event);
+    const hit = findProjectedNodeAt(projectedRef.current, sx, sy);
     event.currentTarget.setPointerCapture(event.pointerId);
-    if (hit) {
-      hit.pinned = true;
-      setSelectedId(hit.id);
-      dragStateRef.current = { mode: 'node', node: hit, startX: sx, startY: sy, origX: hit.x, origY: hit.y };
-    } else {
+    cameraAnimatingRef.current = false;
+
+    if (hit && !event.shiftKey && event.button === 0) {
+      hit.node.pinned = true;
+      dragStateRef.current = {
+        mode: 'node',
+        node: hit.node,
+        nodeDepth: hit.depth,
+        moved: false,
+        lastX: sx,
+        lastY: sy,
+      };
+      setSelectedId(hit.node.id);
+    } else if (event.shiftKey || event.button === 2 || event.button === 1) {
       dragStateRef.current = {
         mode: 'pan',
         node: null,
-        startX: sx,
-        startY: sy,
-        origX: viewportRef.current.offsetX,
-        origY: viewportRef.current.offsetY,
+        nodeDepth: cameraRef.current.distance,
+        moved: false,
+        lastX: sx,
+        lastY: sy,
+      };
+    } else {
+      dragStateRef.current = {
+        mode: 'orbit',
+        node: null,
+        nodeDepth: cameraRef.current.distance,
+        moved: false,
+        lastX: sx,
+        lastY: sy,
       };
     }
+    scheduleFrameRef.current();
   };
 
-  const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    const { sx, sy, w, h } = getPointerPos(event);
+  const handlePointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
+    const { sx, sy } = getPointerPos(event);
+    const drag = dragStateRef.current;
+    const dx = sx - drag.lastX;
+    const dy = sy - drag.lastY;
+    drag.lastX = sx;
+    drag.lastY = sy;
+
+    if (drag.mode === 'orbit') {
+      if (Math.abs(dx) + Math.abs(dy) > 0) drag.moved = true;
+      cameraRef.current.yaw += dx * 0.0065;
+      cameraRef.current.pitch = Math.max(
+        CAMERA_MIN_PITCH,
+        Math.min(CAMERA_MAX_PITCH, cameraRef.current.pitch + dy * 0.0065),
+      );
+      goalCameraRef.current = { ...cameraRef.current };
+      scheduleFrameRef.current();
+      return;
+    }
+
+    if (drag.mode === 'pan') {
+      if (Math.abs(dx) + Math.abs(dy) > 0) drag.moved = true;
+      const worldDelta = unprojectDeltaToWorld3D(-dx, -dy, drag.nodeDepth, cameraRef.current);
+      cameraRef.current.targetX += worldDelta.x;
+      cameraRef.current.targetY += worldDelta.y;
+      cameraRef.current.targetZ += worldDelta.z;
+      goalCameraRef.current = { ...cameraRef.current };
+      scheduleFrameRef.current();
+      return;
+    }
+
+    if (drag.mode === 'node' && drag.node) {
+      if (Math.abs(dx) + Math.abs(dy) > 1) drag.moved = true;
+      const worldDelta = unprojectDeltaToWorld3D(dx, dy, drag.nodeDepth, cameraRef.current);
+      drag.node.x += worldDelta.x;
+      drag.node.y += worldDelta.y;
+      drag.node.z += worldDelta.z;
+      alphaRef.current = Math.max(alphaRef.current, 0.22);
+      scheduleFrameRef.current();
+      return;
+    }
+
+    const hit = findProjectedNodeAt(projectedRef.current, sx, sy);
+    const nextHover = hit?.node.id ?? null;
+    if (nextHover !== hoveredIdRef.current) {
+      hoveredIdRef.current = nextHover;
+      scheduleFrameRef.current();
+    }
+  };
+
+  const endPointer = (event: PointerEvent<HTMLCanvasElement>) => {
     const drag = dragStateRef.current;
     if (drag.mode === 'node' && drag.node) {
-      const world = screenToWorld(sx, sy, w, h, viewportRef.current);
-      drag.node.x = world.x;
-      drag.node.y = world.y;
-      alphaRef.current = Math.max(alphaRef.current, 0.25);
-      return;
+      drag.node.pinned = false;
+      if (!drag.moved) {
+        focusNodeIn3D(drag.node.id);
+      }
     }
-    if (drag.mode === 'pan') {
-      viewportRef.current.offsetX = drag.origX + (sx - drag.startX);
-      viewportRef.current.offsetY = drag.origY + (sy - drag.startY);
-      return;
+    drag.mode = 'none';
+    drag.node = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    const world = screenToWorld(sx, sy, w, h, viewportRef.current);
-    const hit = findNodeAt(
-      simNodesRef.current.filter((n) => !hiddenKinds.has(n.kind)),
-      world.x,
-      world.y,
-    );
-    hoveredIdRef.current = hit?.id ?? null;
   };
 
-  const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (dragStateRef.current.node) {
-      dragStateRef.current.node.pinned = false;
-    }
-    dragStateRef.current.mode = 'none';
-    dragStateRef.current.node = null;
-    event.currentTarget.releasePointerCapture(event.pointerId);
-  };
-
-  const handleWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
+  const handleWheel = (event: WheelEvent<HTMLCanvasElement>) => {
     event.preventDefault();
-    const factor = event.deltaY < 0 ? 1.12 : 0.89;
-    const next = Math.max(0.35, Math.min(3.5, viewportRef.current.scale * factor));
-    viewportRef.current.scale = next;
+    const factor = event.deltaY < 0 ? 0.88 : 1.14;
+    const next = Math.max(CAMERA_MIN_DISTANCE, Math.min(CAMERA_MAX_DISTANCE, cameraRef.current.distance * factor));
+    cameraRef.current.distance = next;
+    goalCameraRef.current.distance = next;
+    cameraAnimatingRef.current = false;
+    scheduleFrameRef.current();
+  };
+
+  const handleContextMenu = (event: MouseEvent<HTMLCanvasElement>) => {
+    event.preventDefault();
   };
 
   const zoomBy = (factor: number) => {
-    viewportRef.current.scale = Math.max(0.35, Math.min(3.5, viewportRef.current.scale * factor));
+    const next = Math.max(CAMERA_MIN_DISTANCE, Math.min(CAMERA_MAX_DISTANCE, cameraRef.current.distance * factor));
+    goalCameraRef.current = { ...cameraRef.current, distance: next };
+    cameraAnimatingRef.current = true;
+    scheduleFrameRef.current();
   };
 
   const resetView = () => {
-    viewportRef.current = { offsetX: 0, offsetY: 0, scale: 1 };
-    alphaRef.current = 0.85;
+    goalCameraRef.current = createDefaultCamera3D();
+    cameraAnimatingRef.current = true;
+    alphaRef.current = 0.45;
+    scheduleFrameRef.current();
   };
 
   const toggleKind = (kind: GraphNodeKind) => {
@@ -285,7 +553,7 @@ export const GraphPage = () => {
     });
   };
 
-  const selectedNode = selectedId ? nodeMap.get(selectedId) ?? null : null;
+  const selectedNode = selectedId ? (nodeMap.get(selectedId) ?? null) : null;
   const selectedNeighbors = selectedNode
     ? [...(adjacency.get(selectedNode.id) ?? [])]
         .map((nid) => nodeMap.get(nid))
@@ -296,13 +564,13 @@ export const GraphPage = () => {
     <div className="graph-page">
       <PageHeader
         title="Mapa mental"
-        description="Relaciones entre proyectos, tareas, notas, recuerdos, RAG, recordatorios y automatizaciones."
+        description="Navegación 3D local entre proyectos, tareas, notas, recuerdos, RAG, recordatorios y automatizaciones."
         actionItems={[
           { id: 'refresh', label: 'Actualizar', icon: RefreshCw, onClick: () => void reload(), disabled: loading },
         ]}
       />
 
-      {loading && !graph && <Loader label="Construyendo mapa mental…" layout="block" />}
+      {loading && !graph && <Loader label="Construyendo mapa mental 3D…" layout="block" />}
       {error && !graph && <ErrorState message={error} onRetry={() => void reload()} />}
       {graph && graph.nodes.length <= 1 && (
         <EmptyState
@@ -314,14 +582,17 @@ export const GraphPage = () => {
       {graph && graph.nodes.length > 1 && (
         <>
           <div className="graph-page__toolbar">
-            <input
-              type="search"
-              className="graph-page__search"
-              placeholder="Buscar nodo, etiqueta o texto…"
-              aria-label="Buscar en mapa mental"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
+            <div className="graph-page__search">
+              <Input
+                icon={Search}
+                type="search"
+                size="sm"
+                placeholder="Buscar nodo, etiqueta o texto…"
+                aria-label="Buscar en mapa mental"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </div>
             <div className="graph-page__filters">
               {ALL_KINDS.map((kind) => {
                 const active = !hiddenKinds.has(kind);
@@ -329,19 +600,28 @@ export const GraphPage = () => {
                   <button
                     key={kind}
                     type="button"
+                    aria-pressed={active}
                     className={`graph-page__pill ${active ? 'graph-page__pill--active' : 'graph-page__pill--off'}`}
                     onClick={() => toggleKind(kind)}
                   >
-                    <span className="graph-page__dot" style={{ backgroundColor: KIND_META[kind].color }} />
-                    {KIND_META[kind].label}
+                    <span className="graph-page__dot" data-kind={kind} />
+                    {KIND_LABELS[kind]}
                   </button>
                 );
               })}
             </div>
             <div className="graph-page__controls">
-              <IconButton icon={Plus} label="Acercar" onClick={() => zoomBy(1.2)} />
-              <IconButton icon={Minus} label="Alejar" onClick={() => zoomBy(0.82)} />
-              <IconButton icon={LocateFixed} label="Centrar vista" onClick={resetView} />
+              <IconButton
+                icon={autoOrbit ? Pause : Orbit}
+                label={autoOrbit ? 'Pausar órbita automática' : 'Activar órbita automática'}
+                variant="subtle"
+                size="sm"
+                pressed={autoOrbit}
+                onClick={() => setAutoOrbit((prev) => !prev)}
+              />
+              <IconButton icon={Plus} label="Acercar" variant="subtle" size="sm" onClick={() => zoomBy(0.8)} />
+              <IconButton icon={Minus} label="Alejar" variant="subtle" size="sm" onClick={() => zoomBy(1.25)} />
+              <IconButton icon={LocateFixed} label="Centrar vista 3D" variant="subtle" size="sm" onClick={resetView} />
             </div>
           </div>
 
@@ -350,11 +630,17 @@ export const GraphPage = () => {
               <canvas
                 ref={canvasRef}
                 className="graph-page__canvas"
+                aria-label="Mapa mental interactivo en 3D"
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
-                onPointerUp={handlePointerUp}
+                onPointerUp={endPointer}
+                onPointerCancel={endPointer}
                 onWheel={handleWheel}
+                onContextMenu={handleContextMenu}
               />
+              <div className="graph-page__hint">
+                Arrastrá para orbitar · Shift+arrastrar para mover · Rueda para zoom
+              </div>
               <div className="graph-page__stats">
                 <span>{graph.nodes.length} nodos</span>
                 <span>·</span>
@@ -374,12 +660,13 @@ export const GraphPage = () => {
               <Card title={selectedNode ? selectedNode.label : 'Inspector'}>
                 {!selectedNode ? (
                   <p className="graph-page__snippet">
-                    Hacé clic en cualquier nodo para ver su detalle y navegar sus conexiones. Arrastrá para mover nodos o usá la rueda para hacer zoom.
+                    Hacé clic en cualquier nodo para enfocarlo en 3D, ver su detalle y recorrer sus conexiones.
+                    Arrastrá el fondo para orbitar alrededor de la constelación.
                   </p>
                 ) : (
-                  <>
+                  <div className="graph-page__inspector-content">
                     <div className="graph-page__meta">
-                      <StatusBadge label={KIND_META[selectedNode.kind].label} variant="info" size="sm" />
+                      <StatusBadge label={KIND_LABELS[selectedNode.kind]} variant="info" size="sm" />
                       {selectedNode.status && <StatusBadge label={selectedNode.status} variant="neutral" size="sm" />}
                     </div>
                     {selectedNode.snippet && <p className="graph-page__snippet">{selectedNode.snippet}</p>}
@@ -392,24 +679,21 @@ export const GraphPage = () => {
                     )}
                     {selectedNeighbors.length > 0 && (
                       <div className="graph-page__neighbors">
-                        <span className="graph-page__snippet">Conexiones ({selectedNeighbors.length}):</span>
+                        <span className="graph-page__snippet">Conexiones ({selectedNeighbors.length})</span>
                         {selectedNeighbors.slice(0, 18).map((neighbor) => (
                           <button
                             key={neighbor.id}
                             type="button"
                             className="graph-page__neighbor-btn"
-                            onClick={() => setSelectedId(neighbor.id)}
+                            onClick={() => selectAndFocus(neighbor.id)}
                           >
-                            <span
-                              className="graph-page__dot"
-                              style={{ backgroundColor: KIND_META[neighbor.kind].color }}
-                            />
-                            {neighbor.label}
+                            <span className="graph-page__dot" data-kind={neighbor.kind} />
+                            <span className="graph-page__neighbor-label">{neighbor.label}</span>
                           </button>
                         ))}
                       </div>
                     )}
-                  </>
+                  </div>
                 )}
               </Card>
             </div>

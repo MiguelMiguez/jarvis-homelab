@@ -25,10 +25,11 @@
 
 /* Recharts tooltips render HTML: keep them on-theme. */
 .chart-card .recharts-default-tooltip {
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
 }
 
 .chart-card .recharts-cartesian-axis-tick-value {
-  font-family: var(--font-family-mono);
+  font-family: var(--font-family-sans);
+  font-variant-numeric: tabular-nums;
 }

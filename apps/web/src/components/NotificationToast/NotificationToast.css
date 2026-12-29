@@ -26,9 +26,10 @@
   gap: var(--spacing-sm);
   padding: var(--spacing-md);
   border: var(--border-width) solid var(--color-border);
-  border-left: var(--border-width-accent) solid var(--toast-color);
-  border-radius: var(--radius-md);
-  background-color: var(--color-bg-elevated);
+  border-radius: var(--radius-xl);
+  background-color: var(--color-bg-glass-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-lg);
   pointer-events: auto;
   animation: toast-enter var(--duration-normal) var(--easing-standard);

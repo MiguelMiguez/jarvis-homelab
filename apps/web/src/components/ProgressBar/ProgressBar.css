@@ -45,7 +45,8 @@
 }
 
 .progress-bar__value {
-  font-family: var(--font-family-mono);
+  font-family: var(--font-family-sans);
+  font-weight: var(--font-weight-medium);
   color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
 }

@@ -1,9 +1,13 @@
 /* ==========================================================================
-   JARVIS design tokens — single source of truth.
+   JARVIS design tokens — single source of truth (Apple-minimalist HIG style).
    Component CSS files only reference var(--...). Colors, typography, spacing,
    radii, shadows, z-index, motion, breakpoints and component dimensions live here.
    Dark is the default theme; light is opt-in via :root[data-theme="light"].
    The MUI theme (DataGrid) and Recharts palettes read these same variables at runtime.
+   Keep MUI-consumed colors (--color-bg-base, --color-bg-surface, --color-accent,
+   --color-accent-hover, --color-text-on-accent, --color-success, --color-warning,
+   --color-danger, --color-info, --color-text-primary, --color-text-secondary,
+   --color-text-muted) as solid #hex values for palette math compatibility.
    ========================================================================== */
 
 /* -------------------------------------------------------------------------
@@ -12,9 +16,10 @@
 :root {
   /* Typography */
   --font-family-sans:
-    'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Helvetica Neue', 'Inter',
+    system-ui, sans-serif;
   --font-family-mono:
-    'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+    'SF Mono', ui-monospace, 'JetBrains Mono', 'Cascadia Code', Menlo, Monaco, Consolas, monospace;
   --font-size-root: 100%;
   --font-size-2xs: 0.6875rem;
   --font-size-xs: 0.75rem;
@@ -30,10 +35,10 @@
   --font-weight-bold: 700;
   --line-height-tight: 1.2;
   --line-height-normal: 1.5;
-  --line-height-relaxed: 1.7;
-  --letter-spacing-tight: -0.01em;
+  --line-height-relaxed: 1.65;
+  --letter-spacing-tight: -0.022em;
   --letter-spacing-normal: 0;
-  --letter-spacing-wide: 0.06em;
+  --letter-spacing-wide: 0.04em;
 
   /* Spacing scale */
   --spacing-0: 0;
@@ -46,12 +51,12 @@
   --spacing-2xl: 3rem;
   --spacing-3xl: 4rem;
 
-  /* Radii */
-  --radius-xs: 0.125rem;
-  --radius-sm: 0.25rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
+  /* Apple squircle-inspired radii */
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.25rem;
   --radius-full: 9999px;
 
   /* Borders & focus */
@@ -62,8 +67,12 @@
   --focus-ring-offset: 2px;
 
   /* Opacity */
-  --opacity-disabled: 0.5;
+  --opacity-disabled: 0.48;
   --opacity-muted: 0.72;
+
+  /* Glassmorphism */
+  --glass-blur: blur(20px) saturate(180%);
+  --glass-blur-subtle: blur(12px) saturate(150%);
 
   /* Z-index scale */
   --z-base: 0;
@@ -76,10 +85,10 @@
   --z-toast: 1100;
 
   /* Motion */
-  --easing-standard: cubic-bezier(0.2, 0, 0, 1);
-  --duration-fast: 120ms;
-  --duration-normal: 200ms;
-  --duration-slow: 320ms;
+  --easing-standard: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --duration-fast: 140ms;
+  --duration-normal: 220ms;
+  --duration-slow: 340ms;
   --duration-spin: 800ms;
   --transition-fast: var(--duration-fast) var(--easing-standard);
   --transition-normal: var(--duration-normal) var(--easing-standard);
@@ -107,11 +116,11 @@
   --toggle-size: 2.25rem;
 
   /* Layout */
-  --layout-sidebar-width: 15.5rem;
-  --layout-header-height: 3.75rem;
+  --layout-sidebar-width: 15rem;
+  --layout-header-height: 3.5rem;
   --layout-content-max-width: 90rem;
   --layout-content-padding: var(--spacing-xl);
-  --layout-auth-card-width: 25rem;
+  --layout-auth-card-width: 24rem;
   --layout-viewport-height: 100dvh;
 
   /* Device safe areas (notch, home indicator); 0 on regular screens. Requires viewport-fit=cover. */
@@ -128,7 +137,7 @@
   --modal-max-width: calc(100vw - 2 * var(--spacing-md));
   --toast-width: 22rem;
   --progress-height-sm: 0.375rem;
-  --progress-height-md: 0.625rem;
+  --progress-height-md: 0.5rem;
   --gauge-size-sm: 6rem;
   --gauge-size-md: 8.5rem;
   --gauge-size-lg: 11rem;
@@ -145,7 +154,7 @@
   --loader-size-sm: 1rem;
   --loader-size-md: 2rem;
   --loader-size-lg: 3rem;
-  --loader-stroke: 3px;
+  --loader-stroke: 2.5px;
   --stat-grid-min-column: 14rem;
   --json-height-sm: 10rem;
   --json-height-md: 18rem;
@@ -175,7 +184,7 @@
       max(var(--layout-content-padding), var(--safe-area-bottom))
   );
   --chart-grid-min-column: 26rem;
-  --chart-area-opacity: 0.22;
+  --chart-area-opacity: 0.18;
   --dashboard-section-min-column: 20rem;
 
   /* Responsive behaviour switches (overridden in the media queries below) */
@@ -187,134 +196,178 @@
 }
 
 /* -------------------------------------------------------------------------
-   Dark theme (default)
+   Dark theme (default) — Apple macOS/iOS Dark Palette
    ------------------------------------------------------------------------- */
 :root,
 :root[data-theme='dark'] {
   color-scheme: dark;
 
   /* Surfaces */
-  --color-bg-base: #0b0f14;
-  --color-bg-surface: #111821;
-  --color-bg-elevated: #16202b;
-  --color-bg-sunken: #080b0f;
-  --color-bg-hover: #1b2733;
-  --color-bg-active: #213040;
-  --color-bg-overlay: rgba(3, 6, 10, 0.72);
-  --color-bg-input: #0d131a;
+  --color-bg-base: #0b0b0d;
+  --color-bg-surface: #161618;
+  --color-bg-elevated: #1f1f22;
+  --color-bg-sunken: #101012;
+  --color-bg-hover: rgba(255, 255, 255, 0.06);
+  --color-bg-active: rgba(255, 255, 255, 0.11);
+  --color-bg-overlay: rgba(0, 0, 0, 0.6);
+  --color-bg-input: #141416;
+  --color-bg-glass: rgba(22, 22, 24, 0.72);
+  --color-bg-glass-strong: rgba(28, 28, 30, 0.86);
 
-  /* Borders */
-  --color-border: #22303e;
-  --color-border-strong: #33475a;
-  --color-border-subtle: #18222d;
+  /* Hairline borders */
+  --color-border: rgba(255, 255, 255, 0.1);
+  --color-border-strong: rgba(255, 255, 255, 0.18);
+  --color-border-subtle: rgba(255, 255, 255, 0.06);
 
   /* Text */
-  --color-text-primary: #e6edf3;
-  --color-text-secondary: #a3b3c3;
-  --color-text-muted: #7a8b9c;
-  --color-text-inverse: #0b0f14;
-  --color-text-on-accent: #04121c;
-  --color-text-on-danger: #1a0505;
+  --color-text-primary: #f5f5f7;
+  --color-text-secondary: #a1a1a6;
+  --color-text-muted: #6e6e73;
+  --color-text-inverse: #0b0b0d;
+  --color-text-on-accent: #ffffff;
+  --color-text-on-accent-muted: rgba(255, 255, 255, 0.78);
+  --color-text-on-danger: #ffffff;
 
-  /* Accent */
-  --color-accent: #38bdf8;
-  --color-accent-hover: #7dd3fc;
-  --color-accent-active: #0ea5e9;
-  --color-accent-subtle: rgba(56, 189, 248, 0.12);
-  --color-accent-muted: rgba(56, 189, 248, 0.28);
+  /* Apple System Accent */
+  --color-accent: #0a84ff;
+  --color-accent-hover: #409cff;
+  --color-accent-active: #0071e3;
+  --color-accent-subtle: rgba(10, 132, 255, 0.15);
+  --color-accent-muted: rgba(10, 132, 255, 0.32);
 
   /* Status */
-  --color-success: #4ade80;
-  --color-success-subtle: rgba(74, 222, 128, 0.12);
-  --color-warning: #fbbf24;
-  --color-warning-subtle: rgba(251, 191, 36, 0.12);
-  --color-danger: #f87171;
-  --color-danger-hover: #fca5a5;
-  --color-danger-subtle: rgba(248, 113, 113, 0.12);
-  --color-info: #93c5fd;
-  --color-info-subtle: rgba(147, 197, 253, 0.12);
-  --color-neutral: #94a3b8;
-  --color-neutral-subtle: rgba(148, 163, 184, 0.12);
+  --color-success: #30d158;
+  --color-success-subtle: rgba(48, 209, 88, 0.14);
+  --color-warning: #ff9f0a;
+  --color-warning-subtle: rgba(255, 159, 10, 0.14);
+  --color-danger: #ff453a;
+  --color-danger-hover: #ff6961;
+  --color-danger-subtle: rgba(255, 69, 58, 0.15);
+  --color-info: #64d2ff;
+  --color-info-subtle: rgba(100, 210, 255, 0.14);
+  --color-neutral: #8e8e93;
+  --color-neutral-subtle: rgba(142, 142, 147, 0.14);
 
   /* Focus */
-  --color-focus-ring: #7dd3fc;
+  --color-focus-ring: #0a84ff;
 
   /* Data visualisation */
-  --color-chart-1: #38bdf8;
-  --color-chart-2: #a78bfa;
-  --color-chart-3: #4ade80;
-  --color-chart-4: #fbbf24;
-  --color-chart-5: #f472b6;
-  --color-chart-6: #2dd4bf;
-  --color-chart-grid: #1e2a36;
-  --color-chart-axis: #7a8b9c;
+  --color-chart-1: #0a84ff;
+  --color-chart-2: #bf5af2;
+  --color-chart-3: #30d158;
+  --color-chart-4: #ff9f0a;
+  --color-chart-5: #ff375f;
+  --color-chart-6: #64d2ff;
+  --color-chart-grid: rgba(255, 255, 255, 0.07);
+  --color-chart-axis: #8e8e93;
 
-  /* Elevation */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55);
-  --shadow-glow: 0 0 0 1px var(--color-accent-muted), 0 0 24px rgba(56, 189, 248, 0.08);
+  /* Knowledge Graph 3D palette */
+  --color-graph-hub: #ff9f0a;
+  --color-graph-project: #bf5af2;
+  --color-graph-task: #0a84ff;
+  --color-graph-note: #30d158;
+  --color-graph-memory: #ff6b35;
+  --color-graph-knowledge: #64d2ff;
+  --color-graph-reminder: #ff375f;
+  --color-graph-automation: #ffd60a;
+  --color-graph-tag: #8e8e93;
+  --color-graph-canvas-bg: #08080a;
+  --color-graph-canvas-center: #141418;
+  --color-graph-edge: rgba(255, 255, 255, 0.14);
+  --color-graph-edge-active: rgba(10, 132, 255, 0.65);
+
+  /* Soft multi-layer elevation */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.34);
+  --shadow-glow: 0 0 0 1px var(--color-accent-muted), 0 8px 30px rgba(10, 132, 255, 0.14);
 }
 
 /* -------------------------------------------------------------------------
-   Light theme
+   Light theme — Apple macOS/iOS Light Palette
    ------------------------------------------------------------------------- */
 :root[data-theme='light'] {
   color-scheme: light;
 
-  --color-bg-base: #f3f5f8;
+  /* Surfaces */
+  --color-bg-base: #f5f5f7;
   --color-bg-surface: #ffffff;
   --color-bg-elevated: #ffffff;
-  --color-bg-sunken: #e9edf2;
-  --color-bg-hover: #eef2f6;
-  --color-bg-active: #e2e8f0;
-  --color-bg-overlay: rgba(15, 23, 42, 0.45);
+  --color-bg-sunken: #ececef;
+  --color-bg-hover: rgba(0, 0, 0, 0.04);
+  --color-bg-active: rgba(0, 0, 0, 0.08);
+  --color-bg-overlay: rgba(0, 0, 0, 0.32);
   --color-bg-input: #ffffff;
+  --color-bg-glass: rgba(255, 255, 255, 0.76);
+  --color-bg-glass-strong: rgba(255, 255, 255, 0.9);
 
-  --color-border: #d5dce4;
-  --color-border-strong: #b4c0cd;
-  --color-border-subtle: #e5eaf0;
+  /* Hairline borders */
+  --color-border: rgba(0, 0, 0, 0.09);
+  --color-border-strong: rgba(0, 0, 0, 0.16);
+  --color-border-subtle: rgba(0, 0, 0, 0.05);
 
-  --color-text-primary: #0f172a;
-  --color-text-secondary: #3f4c5e;
-  --color-text-muted: #5b6878;
+  /* Text */
+  --color-text-primary: #1d1d1f;
+  --color-text-secondary: #6e6e73;
+  --color-text-muted: #86868b;
   --color-text-inverse: #ffffff;
   --color-text-on-accent: #ffffff;
+  --color-text-on-accent-muted: rgba(255, 255, 255, 0.84);
   --color-text-on-danger: #ffffff;
 
-  --color-accent: #0369a1;
-  --color-accent-hover: #075985;
-  --color-accent-active: #0c4a6e;
-  --color-accent-subtle: rgba(3, 105, 161, 0.08);
-  --color-accent-muted: rgba(3, 105, 161, 0.22);
+  /* Apple System Accent */
+  --color-accent: #007aff;
+  --color-accent-hover: #0066d6;
+  --color-accent-active: #0055b3;
+  --color-accent-subtle: rgba(0, 122, 255, 0.1);
+  --color-accent-muted: rgba(0, 122, 255, 0.24);
 
-  --color-success: #15803d;
-  --color-success-subtle: rgba(21, 128, 61, 0.1);
-  --color-warning: #a16207;
-  --color-warning-subtle: rgba(161, 98, 7, 0.1);
-  --color-danger: #b91c1c;
-  --color-danger-hover: #991b1b;
-  --color-danger-subtle: rgba(185, 28, 28, 0.08);
-  --color-info: #1d4ed8;
-  --color-info-subtle: rgba(29, 78, 216, 0.08);
-  --color-neutral: #475569;
-  --color-neutral-subtle: rgba(71, 85, 105, 0.1);
+  /* Status */
+  --color-success: #248a3d;
+  --color-success-subtle: rgba(36, 138, 61, 0.1);
+  --color-warning: #c96a00;
+  --color-warning-subtle: rgba(201, 106, 0, 0.11);
+  --color-danger: #d70015;
+  --color-danger-hover: #b80012;
+  --color-danger-subtle: rgba(215, 0, 21, 0.09);
+  --color-info: #0071e3;
+  --color-info-subtle: rgba(0, 113, 227, 0.1);
+  --color-neutral: #6e6e73;
+  --color-neutral-subtle: rgba(110, 110, 115, 0.1);
 
-  --color-focus-ring: #0369a1;
+  /* Focus */
+  --color-focus-ring: #007aff;
 
-  --color-chart-1: #0369a1;
-  --color-chart-2: #6d28d9;
-  --color-chart-3: #15803d;
-  --color-chart-4: #b45309;
-  --color-chart-5: #be185d;
-  --color-chart-6: #0f766e;
-  --color-chart-grid: #e2e8f0;
-  --color-chart-axis: #5b6878;
+  /* Data visualisation */
+  --color-chart-1: #007aff;
+  --color-chart-2: #8944ab;
+  --color-chart-3: #248a3d;
+  --color-chart-4: #c96a00;
+  --color-chart-5: #d30f45;
+  --color-chart-6: #0071e3;
+  --color-chart-grid: rgba(0, 0, 0, 0.07);
+  --color-chart-axis: #6e6e73;
 
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
-  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
-  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.14);
-  --shadow-glow: 0 0 0 1px var(--color-accent-muted), 0 0 24px rgba(3, 105, 161, 0.06);
+  /* Knowledge Graph 3D palette */
+  --color-graph-hub: #d97706;
+  --color-graph-project: #8944ab;
+  --color-graph-task: #007aff;
+  --color-graph-note: #248a3d;
+  --color-graph-memory: #d9480f;
+  --color-graph-knowledge: #0071e3;
+  --color-graph-reminder: #d30f45;
+  --color-graph-automation: #b58900;
+  --color-graph-tag: #6e6e73;
+  --color-graph-canvas-bg: #f0f0f5;
+  --color-graph-canvas-center: #ffffff;
+  --color-graph-edge: rgba(29, 29, 31, 0.14);
+  --color-graph-edge-active: rgba(0, 122, 255, 0.65);
+
+  /* Soft ambient shadows */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 1px rgba(0, 0, 0, 0.02);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.07), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.12), 0 4px 12px rgba(0, 0, 0, 0.05);
+  --shadow-glow: 0 0 0 1px var(--color-accent-muted), 0 8px 24px rgba(0, 122, 255, 0.1);
 }
 
 /* -------------------------------------------------------------------------

@@ -11,7 +11,12 @@
   transition:
     background-color var(--transition-fast),
     border-color var(--transition-fast),
-    color var(--transition-fast);
+    color var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.icon-button:active:not(:disabled):not([aria-disabled='true']) {
+  transform: scale(0.95);
 }
 
 .icon-button:disabled,
@@ -58,7 +63,8 @@
 
 .icon-button--subtle {
   background-color: var(--color-bg-elevated);
-  border-color: var(--color-border);
+  border-color: var(--color-border-subtle);
+  box-shadow: var(--shadow-sm);
 }
 
 .icon-button--subtle:hover:not(:disabled) {
@@ -69,6 +75,7 @@
 .icon-button--primary {
   background-color: var(--color-accent);
   color: var(--color-text-on-accent);
+  box-shadow: var(--shadow-sm);
 }
 
 .icon-button--primary:hover:not(:disabled) {

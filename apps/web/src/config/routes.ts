@@ -3,6 +3,7 @@ export const ROUTES = {
   dashboard: '/',
   chat: '/chat',
   chatConversation: '/chat/:id',
+  voice: '/voice',
   ai: '/ai',
   tools: '/tools',
   productivity: '/productivity',

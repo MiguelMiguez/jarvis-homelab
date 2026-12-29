@@ -71,9 +71,10 @@
 }
 
 .gauge__number {
-  font-family: var(--font-family-mono);
+  font-family: var(--font-family-sans);
   font-size: var(--gauge-font-size);
   font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-tight);
   line-height: var(--line-height-tight);
   color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;

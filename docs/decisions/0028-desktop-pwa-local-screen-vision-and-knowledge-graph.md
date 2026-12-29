@@ -24,13 +24,13 @@ El usuario necesita:
    - `TOOL_DISCIPLINE` y el agente `productivity` exigen resolver UUIDs internamente antes de pedirlos jamás al usuario.
 4. **Mapa mental interactivo (`GET /api/v1/profile/graph` + `/graph`):**
    - La API construye un grafo por usuario (`nodes`, `edges`, `stats`) enlazando proyectos, tareas, notas, recuerdos, conocimiento, recordatorios, automatizaciones, categorías y etiquetas compartidas (deduplicando notas ya indexadas en `knowledge_chunks`).
-   - La UI renderiza el grafo con `<canvas>` 2D y layout force-directed propio en `apps/web` (sin librerías pesadas extra), con zoom, pan, arrastre de nodos, búsqueda, filtros por tipo, resaltado de vecinos y panel lateral de inspección.
+   - La UI renderiza el grafo en **3D interactivo** con proyección en perspectiva propia en TypeScript puro sobre `<canvas>` (renderizado 100 % en el navegador del cliente, cero librerías 3D pesadas extra, cero carga adicional en `jarvis` y compatible con la CSP estricta). Incluye esfera de Fibonacci inicial, física force-directed 3D con resolución de colisiones anti-solapamiento, órbita/pan/zoom, arrastre de nodos en 3D, auto-órbita, enfoque animado al seleccionar, búsqueda, filtros por tipo, etiquetas sin superposición y panel lateral de inspección.
 
 ## Alternativas consideradas
 
 - **Streaming continuo de pantalla hacia el VLM:** descartado; mantendría la RTX 2060 al 100 % y bloquearía `qwen3:8b` y `whisper`.
 - **Electron/Tauri empaquetado:** descartado por ahora; la PWA ofrece ventana dedicada sin mantener un binario separado.
-- **Librería 3D pesada (Three.js/WebGL):** descartada en favor de `<canvas>` 2D liviano, compatible con la CSP estricta y rápido en cualquier navegador.
+- **Librería 3D pesada (Three.js/WebGL):** descartada en favor de proyección 3D propia liviana sobre `<canvas>` en TypeScript puro, compatible con la CSP estricta, rápida en la PC principal del usuario y con cero impacto en el homelab.
 
 ## Ventajas
 

@@ -8,8 +8,7 @@
 .json-viewer__title {
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
-  letter-spacing: var(--letter-spacing-wide);
-  text-transform: uppercase;
+  letter-spacing: var(--letter-spacing-normal);
   color: var(--color-text-muted);
 }
 
@@ -19,8 +18,8 @@
   max-height: var(--json-max-height);
   overflow: auto;
   padding: var(--spacing-sm) var(--spacing-md);
-  border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-md);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
   background-color: var(--color-bg-sunken);
   color: var(--color-text-primary);
   font-family: var(--font-family-mono);

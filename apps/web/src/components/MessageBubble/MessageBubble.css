@@ -46,14 +46,68 @@
   gap: var(--spacing-xs);
   min-width: 0;
   padding: var(--spacing-sm) var(--spacing-md);
-  border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-xl);
   background-color: var(--color-bg-surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .message-bubble--user .message-bubble__body {
-  border-color: var(--color-accent-muted);
-  background-color: var(--color-accent-subtle);
+  border-color: transparent;
+  background-color: var(--color-accent);
+  color: var(--color-text-on-accent);
+}
+
+.message-bubble--user .message-bubble__author {
+  color: var(--color-text-on-accent);
+}
+
+.message-bubble--user .message-bubble__time,
+.message-bubble--user .message-bubble__meta {
+  color: var(--color-text-on-accent-muted);
+}
+
+.message-bubble--user .message-bubble__content {
+  color: var(--color-text-on-accent);
+}
+
+.message-bubble--user .message-bubble__content a {
+  color: var(--color-text-on-accent);
+  text-decoration: underline;
+}
+
+.message-bubble--user .markdown-content {
+  color: var(--color-text-on-accent);
+}
+
+.message-bubble--user .markdown-content__heading,
+.message-bubble--user .markdown-content__strong,
+.message-bubble--user .markdown-content__link {
+  color: var(--color-text-on-accent);
+}
+
+.message-bubble--user .markdown-content__code {
+  border-color: rgba(255, 255, 255, 0.22);
+  background-color: rgba(255, 255, 255, 0.16);
+  color: var(--color-text-on-accent);
+}
+
+.message-bubble--user .markdown-content__blockquote {
+  border-left-color: rgba(255, 255, 255, 0.4);
+  color: var(--color-text-on-accent-muted);
+}
+
+.message-bubble--user .message-bubble__status--cancelled {
+  color: var(--color-text-on-accent-muted);
+}
+
+.message-bubble--user .message-bubble__actions .icon-button {
+  color: var(--color-text-on-accent-muted);
+}
+
+.message-bubble--user .message-bubble__actions .icon-button:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: var(--color-text-on-accent);
 }
 
 .message-bubble--tool .message-bubble__body,
@@ -64,6 +118,18 @@
 
 .message-bubble--error .message-bubble__body {
   border-color: var(--color-danger);
+  background-color: var(--color-danger-subtle);
+  color: var(--color-text-primary);
+}
+
+.message-bubble--user.message-bubble--error .message-bubble__author,
+.message-bubble--user.message-bubble--error .message-bubble__content {
+  color: var(--color-text-primary);
+}
+
+.message-bubble--user.message-bubble--error .message-bubble__time,
+.message-bubble--user.message-bubble--error .message-bubble__meta {
+  color: var(--color-text-muted);
 }
 
 .message-bubble__header {
