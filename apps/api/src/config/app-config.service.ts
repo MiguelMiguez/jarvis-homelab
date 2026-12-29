@@ -192,21 +192,51 @@ export class AppConfigService {
   }
 
   get media(): {
-    radarr: { baseUrl: string; apiKey: string } | null;
-    sonarr: { baseUrl: string; apiKey: string } | null;
+    radarr: {
+      baseUrl: string;
+      apiKey: string;
+      defaultQualityProfile: string | null;
+      animationQualityProfile: string | null;
+    } | null;
+    sonarr: {
+      baseUrl: string;
+      apiKey: string;
+      defaultQualityProfile: string | null;
+      animationQualityProfile: string | null;
+    } | null;
     jellyfin: { baseUrl: string; apiKey: string } | null;
     samsungTvEntityId: string;
     webhookSecret: string | null;
   } {
     const rUrl = this.config.get('RADARR_BASE_URL', { infer: true });
     const rKey = this.config.get('RADARR_API_KEY', { infer: true });
+    const rDefaultProfile = this.config.get('RADARR_QUALITY_PROFILE', { infer: true })?.trim() || null;
+    const rAnimProfile = this.config.get('RADARR_ANIMATION_QUALITY_PROFILE', { infer: true })?.trim() || null;
     const sUrl = this.config.get('SONARR_BASE_URL', { infer: true });
     const sKey = this.config.get('SONARR_API_KEY', { infer: true });
+    const sDefaultProfile = this.config.get('SONARR_QUALITY_PROFILE', { infer: true })?.trim() || null;
+    const sAnimProfile = this.config.get('SONARR_ANIMATION_QUALITY_PROFILE', { infer: true })?.trim() || null;
     const jUrl = this.config.get('JELLYFIN_BASE_URL', { infer: true });
     const jKey = this.config.get('JELLYFIN_API_KEY', { infer: true });
     return {
-      radarr: rUrl && rKey ? { baseUrl: rUrl, apiKey: rKey } : null,
-      sonarr: sUrl && sKey ? { baseUrl: sUrl, apiKey: sKey } : null,
+      radarr:
+        rUrl && rKey
+          ? {
+              baseUrl: rUrl,
+              apiKey: rKey,
+              defaultQualityProfile: rDefaultProfile,
+              animationQualityProfile: rAnimProfile,
+            }
+          : null,
+      sonarr:
+        sUrl && sKey
+          ? {
+              baseUrl: sUrl,
+              apiKey: sKey,
+              defaultQualityProfile: sDefaultProfile,
+              animationQualityProfile: sAnimProfile,
+            }
+          : null,
       jellyfin: jUrl && jKey ? { baseUrl: jUrl, apiKey: jKey } : null,
       samsungTvEntityId: this.config.get('SAMSUNG_TV_ENTITY_ID', { infer: true }),
       webhookSecret: this.config.get('MEDIA_WEBHOOK_SECRET', { infer: true }) ?? null,

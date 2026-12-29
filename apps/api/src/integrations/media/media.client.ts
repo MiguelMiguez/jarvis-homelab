@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { AppConfigService } from '../../config/app-config.service.js';
 import { ToolError } from '../../tools/tool-error.js';
 
+export type MediaAudioProfile = 'dual' | 'latino';
+
 export interface MediaSearchHit {
   kind: 'movie' | 'series';
   externalId: number;
@@ -50,6 +52,7 @@ interface RawRadarrMovie {
   overview?: string;
   hasFile?: boolean;
   id?: number;
+  genres?: string[];
 }
 
 interface RawSonarrSeries {
@@ -58,6 +61,8 @@ interface RawSonarrSeries {
   year?: number;
   overview?: string;
   id?: number;
+  genres?: string[];
+  seriesType?: string;
   seasons?: { seasonNumber: number; monitored?: boolean }[];
 }
 
@@ -79,6 +84,7 @@ interface RawArrQueueResponse {
 
 interface RawArrProfile {
   id: number;
+  name?: string;
 }
 
 interface RawArrRootFolder {
@@ -92,6 +98,40 @@ interface ArrService {
   name: ArrServiceName;
   baseUrl: string;
   apiKey: string;
+  defaultQualityProfile?: string | null;
+  animationQualityProfile?: string | null;
+}
+
+function isAnimatedContent(genres?: string[], seriesType?: string): boolean {
+  if (seriesType?.toLowerCase() === 'anime') return true;
+  if (!Array.isArray(genres)) return false;
+  return genres.some((genre) => {
+    const normalized = genre.trim().toLowerCase();
+    return normalized === 'animation' || normalized === 'anime';
+  });
+}
+
+function selectQualityProfile(
+  profiles: RawArrProfile[],
+  svc: ArrService,
+  isAnimation: boolean,
+  audioProfile?: MediaAudioProfile,
+): RawArrProfile {
+  const mode: MediaAudioProfile = audioProfile ?? (isAnimation ? 'latino' : 'dual');
+  const desired =
+    mode === 'latino'
+      ? svc.animationQualityProfile?.trim() || svc.defaultQualityProfile?.trim() || null
+      : svc.defaultQualityProfile?.trim() || null;
+
+  if (desired) {
+    const match = profiles.find((p) => p.name?.trim().toLowerCase() === desired.toLowerCase());
+    if (!match) {
+      throw new ToolError('execution_failed', `No se encontró el perfil de calidad "${desired}" en ${svc.name}.`);
+    }
+    return match;
+  }
+
+  return profiles[0]!;
 }
 
 /** Upper bound for any Radarr/Sonarr/Jellyfin response body (lookups are a few hundred KB at most). */
@@ -191,7 +231,7 @@ export class MediaClient {
     try {
       res = await this.fetchFn(`${base}/Items?${qs.toString()}`, {
         method: 'GET',
-        headers: { 'X-Emby-Token': jf.apiKey, accept: 'application/json' },
+        headers: { Authorization: `MediaBrowser Token="${jf.apiKey}"`, accept: 'application/json' },
         // Never follow redirects: the API key header must not be forwarded to another host.
         redirect: 'error',
         signal,
@@ -256,7 +296,11 @@ export class MediaClient {
     }));
   }
 
-  async requestMovie(tmdbId: number, signal: AbortSignal): Promise<{ added: true; title: string; tmdbId: number }> {
+  async requestMovie(
+    tmdbId: number,
+    signal: AbortSignal,
+    audioProfile?: MediaAudioProfile,
+  ): Promise<{ added: true; title: string; tmdbId: number; qualityProfile?: string }> {
     const radarr = this.requireService(this.config.media.radarr, 'Radarr');
     const [lookup, profiles, roots] = await Promise.all([
       this.arrJson<RawRadarrMovie>(radarr, `/api/v3/movie/lookup/tmdb?tmdbId=${tmdbId}`, { method: 'GET' }, signal),
@@ -270,6 +314,8 @@ export class MediaClient {
       throw new ToolError('execution_failed', `"${lookup.title}" ya está en la biblioteca de Radarr; no se agregó de nuevo.`);
     }
 
+    const selectedProfile = selectQualityProfile(profiles, radarr, isAnimatedContent(lookup.genres), audioProfile);
+
     await this.arrJson<unknown>(
       radarr,
       '/api/v3/movie',
@@ -278,7 +324,7 @@ export class MediaClient {
         body: JSON.stringify({
           title: lookup.title,
           tmdbId: lookup.tmdbId,
-          qualityProfileId: profiles[0].id,
+          qualityProfileId: selectedProfile.id,
           rootFolderPath: roots[0].path,
           monitored: true,
           addOptions: { searchForMovie: true },
@@ -287,7 +333,12 @@ export class MediaClient {
       signal,
       ADD_REJECTED_MESSAGE,
     );
-    return { added: true, title: lookup.title, tmdbId: lookup.tmdbId };
+    return {
+      added: true,
+      title: lookup.title,
+      tmdbId: lookup.tmdbId,
+      ...(selectedProfile.name ? { qualityProfile: selectedProfile.name } : {}),
+    };
   }
 
   async requestSeries(
@@ -295,6 +346,7 @@ export class MediaClient {
     signal: AbortSignal,
     season?: number,
     episodes?: number[],
+    audioProfile?: MediaAudioProfile,
   ): Promise<{
     added: boolean;
     title: string;
@@ -302,6 +354,7 @@ export class MediaClient {
     season: number;
     episodes?: number[];
     missingEpisodes?: number[];
+    qualityProfile?: string;
   }> {
     const requestedEpisodes =
       episodes && episodes.length > 0
@@ -344,6 +397,13 @@ export class MediaClient {
       return { added: false, title: series.title, tvdbId: series.tvdbId, season: targetSeason, ...epResult };
     }
 
+    const selectedProfile = selectQualityProfile(
+      profiles,
+      sonarr,
+      isAnimatedContent(series.genres, series.seriesType),
+      audioProfile,
+    );
+
     const targetSeason = season ?? 1;
     const useFastFirstSeasonAdd = targetSeason === 1 && !requestedEpisodes;
     const created = await this.arrJson<RawSonarrSeries>(
@@ -354,7 +414,7 @@ export class MediaClient {
         body: JSON.stringify({
           title: series.title,
           tvdbId: series.tvdbId,
-          qualityProfileId: profiles[0].id,
+          qualityProfileId: selectedProfile.id,
           rootFolderPath: roots[0].path,
           monitored: true,
           seasonFolder: true,
@@ -380,7 +440,14 @@ export class MediaClient {
         true,
       );
     }
-    return { added: true, title: series.title, tvdbId: series.tvdbId, season: targetSeason, ...epResult };
+    return {
+      added: true,
+      title: series.title,
+      tvdbId: series.tvdbId,
+      season: targetSeason,
+      ...epResult,
+      ...(selectedProfile.name ? { qualityProfile: selectedProfile.name } : {}),
+    };
   }
 
   private async fetchSeasonEpisodes(
@@ -548,7 +615,15 @@ export class MediaClient {
     return { cancelled: true, service, queueId, removeFromClient, blocklist };
   }
 
-  private requireService(svc: { baseUrl: string; apiKey: string } | null, name: ArrServiceName): ArrService {
+  private requireService(
+    svc: {
+      baseUrl: string;
+      apiKey: string;
+      defaultQualityProfile?: string | null;
+      animationQualityProfile?: string | null;
+    } | null,
+    name: ArrServiceName,
+  ): ArrService {
     if (!svc) {
       throw new ToolError('execution_failed', `${name} no está configurado todavía.`);
     }

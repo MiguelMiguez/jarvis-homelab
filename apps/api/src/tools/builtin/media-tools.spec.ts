@@ -85,6 +85,9 @@ describe('Media tools & MediaClient', () => {
     for (const [, init] of fetchMock.mock.calls) {
       expect(init).toMatchObject({ redirect: 'error' });
     }
+    const jellyfinHeaders = fetchMock.mock.calls[0]![1]?.headers as Record<string, string>;
+    expect(jellyfinHeaders.Authorization).toBe('MediaBrowser Token="jf-key"');
+    expect(jellyfinHeaders['X-Emby-Token']).toBeUndefined();
   });
 
   it('rejects oversize upstream responses (declared or streamed) and Jellyfin degrades to []', async () => {
@@ -288,6 +291,132 @@ describe('Media tools & MediaClient', () => {
     expect(await argErrors({ kind: 'series', externalId: 123, season: 2, episodes: [] })).toEqual(['episodes']);
     expect(await argErrors({ kind: 'series', externalId: 123, season: 2, episodes: [0, 2] })).toEqual(['episodes']);
     expect(await argErrors({ kind: 'series', externalId: 123, season: 2, episodes: [1.5] })).toEqual(['episodes']);
+    expect(await argErrors({ kind: 'movie', externalId: 123, audioProfile: 'dual' })).toEqual([]);
+    expect(await argErrors({ kind: 'series', externalId: 123, audioProfile: 'latino' })).toEqual([]);
+    expect(await argErrors({ kind: 'movie', externalId: 123, audioProfile: 'castellano' })).toEqual(['audioProfile']);
+  });
+
+  describe('automatic quality profile selection', () => {
+    const profileConfig = {
+      media: {
+        radarr: {
+          baseUrl: 'http://127.0.0.1:7878',
+          apiKey: 'radarr-key',
+          defaultQualityProfile: 'Peliculas - Dual (Latino + Ingles)',
+          animationQualityProfile: 'Peliculas Animadas - Espanol Latino',
+        },
+        sonarr: {
+          baseUrl: 'http://127.0.0.1:8989',
+          apiKey: 'sonarr-key',
+          defaultQualityProfile: 'Series - Dual (Latino + Ingles)',
+          animationQualityProfile: 'Dibujos Animados - Espanol Latino',
+        },
+        jellyfin: null,
+        samsungTvEntityId: 'media_player.samsung_tv',
+        webhookSecret: '0123456789abcdef',
+      },
+    };
+
+    const radarrProfiles = [
+      { id: 1, name: 'Any' },
+      { id: 10, name: 'Peliculas - Dual (Latino + Ingles)' },
+      { id: 11, name: 'Peliculas Animadas - Espanol Latino' },
+    ];
+    const sonarrProfiles = [
+      { id: 1, name: 'Any' },
+      { id: 20, name: 'Series - Dual (Latino + Ingles)' },
+      { id: 21, name: 'Dibujos Animados - Espanol Latino' },
+    ];
+
+    it('requestMovie selects dual profile for live-action and latino profile for Animation movies', async () => {
+      let movieGenre = ['Action', 'Sci-Fi'];
+      const posted: Record<string, unknown>[] = [];
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.includes('/api/v3/movie/lookup/tmdb')) {
+          return jsonResponse({ tmdbId: 603, title: 'Sample Movie', genres: movieGenre });
+        }
+        if (url.includes('/api/v3/qualityprofile')) return jsonResponse(radarrProfiles);
+        if (url.includes('/api/v3/rootfolder')) return jsonResponse([{ path: '/movies' }]);
+        if (init?.method === 'POST' && url.endsWith('/api/v3/movie')) {
+          posted.push(JSON.parse(init.body as string) as Record<string, unknown>);
+          return jsonResponse({}, 201);
+        }
+        return jsonResponse({});
+      });
+      const client = new MediaClient(profileConfig as never, fetchMock as never);
+
+      const liveRes = await client.requestMovie(603, new AbortController().signal);
+      expect(liveRes).toMatchObject({ qualityProfile: 'Peliculas - Dual (Latino + Ingles)' });
+      expect(posted[0]).toMatchObject({ qualityProfileId: 10 });
+
+      movieGenre = ['Animation', 'Family'];
+      const animRes = await client.requestMovie(603, new AbortController().signal);
+      expect(animRes).toMatchObject({ qualityProfile: 'Peliculas Animadas - Espanol Latino' });
+      expect(posted[1]).toMatchObject({ qualityProfileId: 11 });
+
+      const overrideRes = await client.requestMovie(603, new AbortController().signal, 'dual');
+      expect(overrideRes).toMatchObject({ qualityProfile: 'Peliculas - Dual (Latino + Ingles)' });
+      expect(posted[2]).toMatchObject({ qualityProfileId: 10 });
+
+      movieGenre = ['Drama'];
+      const latinoOverride = await client.requestMovie(603, new AbortController().signal, 'latino');
+      expect(latinoOverride).toMatchObject({ qualityProfile: 'Peliculas Animadas - Espanol Latino' });
+      expect(posted[3]).toMatchObject({ qualityProfileId: 11 });
+    });
+
+    it('requestSeries selects dual profile for standard series and latino for Animation or anime', async () => {
+      let lookupItem: Record<string, unknown> = {
+        tvdbId: 100,
+        title: 'Normal Show',
+        genres: ['Drama'],
+        seriesType: 'standard',
+      };
+      const posted: Record<string, unknown>[] = [];
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.includes('/api/v3/series/lookup')) return jsonResponse([lookupItem]);
+        if (url.includes('/api/v3/qualityprofile')) return jsonResponse(sonarrProfiles);
+        if (url.includes('/api/v3/rootfolder')) return jsonResponse([{ path: '/tv' }]);
+        if (init?.method === 'POST' && url.endsWith('/api/v3/series')) {
+          posted.push(JSON.parse(init.body as string) as Record<string, unknown>);
+          return jsonResponse({ id: 50, tvdbId: 100, title: String(lookupItem.title) }, 201);
+        }
+        return jsonResponse({});
+      });
+      const client = new MediaClient(profileConfig as never, fetchMock as never);
+
+      const normalRes = await client.requestSeries(100, new AbortController().signal);
+      expect(normalRes).toMatchObject({ qualityProfile: 'Series - Dual (Latino + Ingles)' });
+      expect(posted[0]).toMatchObject({ qualityProfileId: 20 });
+
+      lookupItem = { tvdbId: 101, title: 'Cartoon Show', genres: ['Animation', 'Comedy'], seriesType: 'standard' };
+      const cartoonRes = await client.requestSeries(101, new AbortController().signal);
+      expect(cartoonRes).toMatchObject({ qualityProfile: 'Dibujos Animados - Espanol Latino' });
+      expect(posted[1]).toMatchObject({ qualityProfileId: 21 });
+
+      lookupItem = { tvdbId: 102, title: 'Anime Show', genres: ['Action'], seriesType: 'anime' };
+      const animeRes = await client.requestSeries(102, new AbortController().signal);
+      expect(animeRes).toMatchObject({ qualityProfile: 'Dibujos Animados - Espanol Latino' });
+      expect(posted[2]).toMatchObject({ qualityProfileId: 21 });
+
+      const overrideRes = await client.requestSeries(102, new AbortController().signal, undefined, undefined, 'dual');
+      expect(overrideRes).toMatchObject({ qualityProfile: 'Series - Dual (Latino + Ingles)' });
+      expect(posted[3]).toMatchObject({ qualityProfileId: 20 });
+    });
+
+    it('throws a clear ToolError when a configured quality profile does not exist', async () => {
+      const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+        if (url.includes('/api/v3/movie/lookup/tmdb')) return jsonResponse({ tmdbId: 603, title: 'The Matrix' });
+        if (url.includes('/api/v3/qualityprofile')) return jsonResponse([{ id: 1, name: 'HD-1080p' }]);
+        return jsonResponse([{ path: '/movies' }]);
+      });
+      const client = new MediaClient(profileConfig as never, fetchMock as never);
+
+      await expect(client.requestMovie(603, new AbortController().signal)).rejects.toMatchObject({
+        code: 'execution_failed',
+        message: expect.stringContaining('Peliculas - Dual (Latino + Ingles)'),
+      });
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    });
   });
 
   it('requestSeries with season 2 and specific episodes adds unmonitored, monitors only those episodes, and runs EpisodeSearch', async () => {

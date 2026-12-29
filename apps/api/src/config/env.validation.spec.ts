@@ -132,6 +132,36 @@ describe('validateEnv', () => {
     });
   });
 
+  describe('media quality profiles', () => {
+    it('leaves quality profile overrides unset by default and treats empty strings as unset', () => {
+      const env = validateEnv({
+        ...REQUIRED,
+        RADARR_QUALITY_PROFILE: '',
+        RADARR_ANIMATION_QUALITY_PROFILE: '',
+        SONARR_QUALITY_PROFILE: '',
+        SONARR_ANIMATION_QUALITY_PROFILE: '',
+      });
+      expect(env.RADARR_QUALITY_PROFILE).toBeUndefined();
+      expect(env.RADARR_ANIMATION_QUALITY_PROFILE).toBeUndefined();
+      expect(env.SONARR_QUALITY_PROFILE).toBeUndefined();
+      expect(env.SONARR_ANIMATION_QUALITY_PROFILE).toBeUndefined();
+    });
+
+    it('accepts configured Radarr and Sonarr quality profile names', () => {
+      const env = validateEnv({
+        ...REQUIRED,
+        RADARR_QUALITY_PROFILE: 'Peliculas - Dual (Latino + Ingles)',
+        RADARR_ANIMATION_QUALITY_PROFILE: 'Peliculas Animadas - Espanol Latino',
+        SONARR_QUALITY_PROFILE: 'Series - Dual (Latino + Ingles)',
+        SONARR_ANIMATION_QUALITY_PROFILE: 'Dibujos Animados - Espanol Latino',
+      });
+      expect(env.RADARR_QUALITY_PROFILE).toBe('Peliculas - Dual (Latino + Ingles)');
+      expect(env.RADARR_ANIMATION_QUALITY_PROFILE).toBe('Peliculas Animadas - Espanol Latino');
+      expect(env.SONARR_QUALITY_PROFILE).toBe('Series - Dual (Latino + Ingles)');
+      expect(env.SONARR_ANIMATION_QUALITY_PROFILE).toBe('Dibujos Animados - Espanol Latino');
+    });
+  });
+
   describe('Gaming Mode (ADR-0017)', () => {
     it('keeps the cloud fallback off and the TV restore unset by default', () => {
       const env = validateEnv(REQUIRED);

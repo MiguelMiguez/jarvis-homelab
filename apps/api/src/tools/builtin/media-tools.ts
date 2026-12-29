@@ -15,7 +15,7 @@ import {
 } from 'class-validator';
 import { AppConfigService } from '../../config/app-config.service.js';
 import { HomeAssistantClient } from '../../integrations/home-assistant/ha.client.js';
-import { MediaClient } from '../../integrations/media/media.client.js';
+import { MediaClient, type MediaAudioProfile } from '../../integrations/media/media.client.js';
 import { ToolError } from '../tool-error.js';
 import {
   NO_PARAMETERS,
@@ -27,6 +27,7 @@ import {
 
 const MEDIA_KINDS = ['movie', 'series'] as const;
 type MediaKind = (typeof MEDIA_KINDS)[number];
+const MEDIA_AUDIO_PROFILES = ['dual', 'latino'] as const;
 
 export class MediaSearchArgs {
   @IsIn(MEDIA_KINDS)
@@ -102,6 +103,10 @@ export class MediaRequestArgs {
   @Min(1, { each: true })
   @Max(999, { each: true })
   episodes?: number[];
+
+  @IsOptional()
+  @IsIn(MEDIA_AUDIO_PROFILES)
+  audioProfile?: MediaAudioProfile;
 }
 
 /**
@@ -143,6 +148,12 @@ export class MediaRequestTool implements ToolDefinition<MediaRequestArgs> {
         description:
           'Solo para series (opcional): números de episodios puntuales a descargar dentro de "season" (ej. [1, 2, 3]). Si se omite, descarga la temporada completa.',
       },
+      audioProfile: {
+        type: 'string',
+        enum: [...MEDIA_AUDIO_PROFILES],
+        description:
+          'Opcional: fuerza el perfil de idioma ("dual" = Español Latino + Inglés original, "latino" = solo Español Latino). Por defecto, películas/series normales usan "dual" y contenido animado o anime usa "latino".',
+      },
     },
     required: ['kind', 'externalId'],
     additionalProperties: false,
@@ -154,8 +165,8 @@ export class MediaRequestTool implements ToolDefinition<MediaRequestArgs> {
 
   execute(args: MediaRequestArgs, context: ToolContext) {
     return args.kind === 'movie'
-      ? this.media.requestMovie(args.externalId, context.signal)
-      : this.media.requestSeries(args.externalId, context.signal, args.season, args.episodes);
+      ? this.media.requestMovie(args.externalId, context.signal, args.audioProfile)
+      : this.media.requestSeries(args.externalId, context.signal, args.season, args.episodes, args.audioProfile);
   }
 }
 

@@ -163,7 +163,9 @@ Plantilla local: [.env.example](./.env.example). En contenedores las define
 | `GAMING_TV_RESTORE_SOURCE` | — | Entrada del TV que `gaming.stop` vuelve a seleccionar (p. ej. `TV`). Sin valor: el TV queda como está |
 | `GAMING_CLOUD_FALLBACK` | `false` | Con Gaming Mode activo, envía las consultas `standard` que irían al modelo local al proveedor cloud (requiere `CLOUD_ENABLED`). `false`: mensaje de espera, nada sale a cloud |
 | `RADARR_BASE_URL` / `RADARR_API_KEY` | — | Radarr en `http://radarr:7878` por `jarvis-media` (ADR-0018). Sin ambos: películas "no configurado" |
+| `RADARR_QUALITY_PROFILE` / `RADARR_ANIMATION_QUALITY_PROFILE` | — | Nombres exactos de Quality Profile en Radarr para películas normales (`dual`) y animadas (`latino`). Sin definir: primer perfil de Radarr |
 | `SONARR_BASE_URL` / `SONARR_API_KEY` | — | Sonarr en `http://sonarr:8989` por `jarvis-media` (ADR-0018). Sin ambos: series "no configurado" |
+| `SONARR_QUALITY_PROFILE` / `SONARR_ANIMATION_QUALITY_PROFILE` | — | Nombres exactos de Quality Profile en Sonarr para series normales (`dual`) y animación/anime (`latino`). Sin definir: primer perfil de Sonarr |
 | `JELLYFIN_BASE_URL` / `JELLYFIN_API_KEY` | — | Jellyfin en `http://jellyfin:8096` por `jarvis-media`. Sin ambos: búsqueda en biblioteca local devuelve `[]` |
 | `SAMSUNG_TV_ENTITY_ID` | `media_player.samsung_tv` | Entidad `media_player.*` de Home Assistant que controla `media.play_on_tv` |
 | `MEDIA_WEBHOOK_SECRET` | — | Secreto compartido (≥ 32 chars sin espacios) para `POST /api/v1/webhooks/media` |

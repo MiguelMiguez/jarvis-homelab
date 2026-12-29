@@ -437,7 +437,10 @@ Diferencias de `compose.dev.yaml` con producción:
 - **Conectar la API (`core`):** en el `.env` de `core`, `RADARR_BASE_URL=http://radarr:7878`,
   `SONARR_BASE_URL=http://sonarr:8989`, `JELLYFIN_BASE_URL=http://jellyfin:8096` y sus API keys
   (Radarr/Sonarr: *Settings → General*; Jellyfin: *Dashboard → API Keys*). Sin URL **y** key, la tool
-  correspondiente responde "no está configurado".
+  correspondiente responde "no está configurado". Opcionalmente, fijar los perfiles de idioma con
+  `RADARR_QUALITY_PROFILE`, `RADARR_ANIMATION_QUALITY_PROFILE`, `SONARR_QUALITY_PROFILE` y
+  `SONARR_ANIMATION_QUALITY_PROFILE` (ver procedimiento
+  [media-languages.md](../ansible/docs/procedures/media-languages.md)).
 - **Webhook Radarr/Sonarr → JARVIS:** definir `MEDIA_WEBHOOK_SECRET` (mín. 32 caracteres sin
   espacios, `openssl rand -hex 32`) en el `.env` de `core`. En Radarr y Sonarr: *Settings → Connect → + →
   Webhook*:

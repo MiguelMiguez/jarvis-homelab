@@ -364,12 +364,32 @@ export class EnvironmentVariables {
   RADARR_API_KEY?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  RADARR_QUALITY_PROFILE?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  RADARR_ANIMATION_QUALITY_PROFILE?: string;
+
+  @IsOptional()
   @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true, disallow_auth: true })
   SONARR_BASE_URL?: string;
 
   @IsOptional()
   @IsString()
   SONARR_API_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  SONARR_QUALITY_PROFILE?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  SONARR_ANIMATION_QUALITY_PROFILE?: string;
 
   @IsOptional()
   @IsUrl({ require_tld: false, protocols: ['http', 'https'], require_protocol: true, disallow_auth: true })
