@@ -40,7 +40,112 @@ export interface ChatMessage {
   model: string | null;
   promptTokens: number | null;
   completionTokens: number | null;
+  /** Structured execution trace persisted for assistant messages (routing, plan, thinking, tools). */
+  trace?: MessageExecutionTrace | null;
   createdAt: string;
+}
+
+export type RoutingMode = 'explicit' | 'auto' | 'continuation' | 'fallback';
+
+export interface RoutingCandidateTrace {
+  agentId: string;
+  agentName: string;
+  score: number;
+  matchedKeywords: string[];
+}
+
+export interface RoutingDecisionTrace {
+  requested: string;
+  selectedAgentId: string;
+  selectedAgentName: string;
+  mode: RoutingMode;
+  reason: string;
+  candidates: RoutingCandidateTrace[];
+  composedAgents?: { id: string; name: string }[];
+  offeredTools: string[];
+  unconfiguredIntegrations?: string[];
+}
+
+export interface ContextThreadingTrace {
+  historyMessagesIncluded: number;
+  historyMessagesAvailable: number;
+  toolPairsReinjected: number;
+  hasSummary: boolean;
+  memoriesCount: number;
+  knowledgeChunksCount: number;
+  remindersCount: number;
+  locality: ProviderLocality;
+  sensitivity: ConversationSensitivity;
+}
+
+export type PlanStrategy = 'direct' | 'staged_batch' | 'staged_multi_objective';
+export type PlanStageStatus = 'pending' | 'running' | 'completed' | 'failed' | 'awaiting_approval' | 'skipped';
+
+export interface ExecutionPlanStage {
+  id: string;
+  index: number;
+  title: string;
+  objective: string;
+  agentId: string;
+  agentName: string;
+  expectedMutations?: number;
+  status: PlanStageStatus;
+  summary?: string;
+  error?: string;
+  durationMs?: number;
+}
+
+export interface ExecutionPlanTrace {
+  strategy: PlanStrategy;
+  reason: string;
+  totalStages: number;
+  stages: ExecutionPlanStage[];
+}
+
+export type ToolTraceStatus = 'succeeded' | 'pending_approval' | 'failed';
+
+export interface ToolExecutionTraceItem {
+  callId: string;
+  toolId: string;
+  arguments: Record<string, unknown>;
+  status: ToolTraceStatus;
+  stageId?: string;
+  step?: number;
+  durationMs?: number;
+  invocationId?: string;
+  approvalId?: string;
+  errorCode?: string;
+  message?: string;
+  resultPreview?: string;
+}
+
+export interface ThinkingBlockTrace {
+  blockId: string;
+  stageId?: string;
+  step: number;
+  text: string;
+}
+
+export type LiveStatusPhase = 'planning' | 'thinking' | 'tool_execution' | 'verifying' | 'synthesizing';
+
+export interface GenerationLiveStatus {
+  phase: LiveStatusPhase;
+  label: string;
+  stageId?: string;
+  step?: number;
+}
+
+export interface MessageExecutionTrace {
+  version: 1;
+  routing: RoutingDecisionTrace;
+  context: ContextThreadingTrace;
+  plan: ExecutionPlanTrace;
+  thinking: ThinkingBlockTrace[];
+  toolCalls: ToolExecutionTraceItem[];
+  totalSteps: number;
+  totalDurationMs?: number;
+  verifiedMutations: number;
+  guardInterventions: number;
 }
 
 /** Reply being generated server-side right now (resume with GET …/generation/stream). */
@@ -114,6 +219,7 @@ export interface SendMessageRequest {
   model?: string;
   temperature?: number;
   agentId?: string;
+  think?: boolean;
 }
 
 export interface TokenUsage {
@@ -125,17 +231,37 @@ export interface ToolCallEventData {
   callId: string;
   toolId: string;
   arguments: Record<string, unknown>;
+  stageId?: string;
+  step?: number;
 }
 
 export interface ToolResultEventData {
   callId: string;
   toolId: string;
   status: 'succeeded' | 'pending_approval' | 'failed';
+  stageId?: string;
+  durationMs?: number;
   invocationId?: string;
   approvalId?: string;
   expiresAt?: string;
   errorCode?: string;
   message?: string;
+  resultPreview?: string;
+}
+
+export interface ThinkingEventData {
+  blockId: string;
+  stageId?: string;
+  step: number;
+  text: string;
+}
+
+export interface StageUpdateEventData {
+  stageId: string;
+  status: PlanStageStatus;
+  summary?: string;
+  error?: string;
+  durationMs?: number;
 }
 
 export interface StreamStartEventData {
@@ -146,18 +272,24 @@ export interface StreamStartEventData {
   messageId?: string;
   agentId?: string;
   agentName?: string;
+  routing?: RoutingDecisionTrace;
+  context?: ContextThreadingTrace;
+  plan?: ExecutionPlanTrace;
 }
 
 /**
- * Event name -> payload, in emission order: user_message, start, (delta|tool_call|tool_result)*, done | error.
+ * Event name -> payload, in emission order: user_message, start, (thinking|status|stage_update|delta|tool_call|tool_result)*, done | error.
  * Shared by POST …/messages and GET …/generation/stream (whose replay merges consecutive deltas).
  */
 export interface ChatStreamEvents {
   user_message: ChatMessage;
   start: StreamStartEventData;
+  thinking: ThinkingEventData;
+  status: GenerationLiveStatus;
+  stage_update: StageUpdateEventData;
   delta: { text: string };
   tool_call: ToolCallEventData;
   tool_result: ToolResultEventData;
-  done: { messageId: string; usage: TokenUsage; finishReason: FinishReason };
+  done: { messageId: string; usage: TokenUsage; finishReason: FinishReason; trace?: MessageExecutionTrace };
   error: { code: string; message: string; retryable: boolean };
 }

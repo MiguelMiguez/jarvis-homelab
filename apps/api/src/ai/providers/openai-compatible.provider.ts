@@ -2,6 +2,7 @@ import type { CloudProviderConfig, StreamTimeouts } from '../../config/app-confi
 import { LlmError, excerpt } from '../llm-error.js';
 import type { ChatChunk, ChatRequest, FinishReason, ModelInfo, TokenUsage } from '../llm.types.js';
 import { guardedStream, readLines } from '../stream-utils.js';
+import { ThinkingTagParser } from '../thinking-parser.js';
 import { CloudLlmProvider } from './cloud-llm.provider.js';
 
 const LIST_MODELS_TIMEOUT_MS = 10_000;
@@ -13,7 +14,15 @@ interface DeltaToolCall {
 }
 
 interface CompletionChunk {
-  choices?: { delta?: { content?: string | null; tool_calls?: DeltaToolCall[] }; finish_reason?: string | null }[];
+  choices?: {
+    delta?: {
+      content?: string | null;
+      reasoning_content?: string | null;
+      reasoning?: string | null;
+      tool_calls?: DeltaToolCall[];
+    };
+    finish_reason?: string | null;
+  }[];
   usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
 }
 
@@ -106,6 +115,7 @@ export class OpenAiCompatibleProvider extends CloudLlmProvider {
       signal,
     );
 
+    const thinkParser = new ThinkingTagParser();
     let usage: TokenUsage = { promptTokens: 0, completionTokens: 0 };
     let finishReason: FinishReason = 'other';
     // Entries in arrival order. Deltas are matched by `index`; some OpenAI-compatible servers omit
@@ -123,6 +133,7 @@ export class OpenAiCompatibleProvider extends CloudLlmProvider {
       if (!line.startsWith('data:')) continue; // comments, event names, blank separators
       const payload = line.slice(5).trim();
       if (payload === '[DONE]') {
+        for (const piece of thinkParser.flush()) yield piece;
         if (pendingCalls.length > 0) {
           const calls = pendingCalls
             .map((c, position) => {
@@ -155,7 +166,11 @@ export class OpenAiCompatibleProvider extends CloudLlmProvider {
         throw new LlmError('provider_error', `${this.id}: malformed stream`, true);
       }
       const choice = data.choices?.[0];
-      if (choice?.delta?.content) yield { type: 'delta', text: choice.delta.content };
+      const reasoning = choice?.delta?.reasoning_content ?? choice?.delta?.reasoning;
+      if (reasoning) yield { type: 'thinking', text: reasoning };
+      if (choice?.delta?.content) {
+        for (const piece of thinkParser.push(choice.delta.content)) yield piece;
+      }
       if (choice?.delta?.tool_calls) {
         for (const tc of choice.delta.tool_calls) {
           let acc: { id: string; name: string; rawArgs: string };

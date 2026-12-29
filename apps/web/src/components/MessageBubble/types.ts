@@ -22,6 +22,8 @@ export interface MessageBubbleProps {
   dateTime?: string;
   /** Footer metadata (model, tokens...). */
   meta?: ReactNode;
+  /** Optional collapsible block rendered above message content (e.g. ExecutionInspector). */
+  beforeContent?: ReactNode;
   status?: MessageBubbleStatus;
   /** Text shown for pending/error/cancelled states. */
   statusText?: string;

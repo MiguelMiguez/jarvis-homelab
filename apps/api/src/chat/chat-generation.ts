@@ -1,5 +1,13 @@
 import type { FinishReason, ProviderLocality, TokenUsage } from '../ai/llm.types.js';
 import type { MessageStatus } from '../generated/prisma/client.js';
+import type {
+  ContextThreadingTrace,
+  ExecutionPlanTrace,
+  GenerationLiveStatus,
+  MessageExecutionTrace,
+  PlanStageStatus,
+  RoutingDecisionTrace,
+} from './chat-trace.types.js';
 import type { MessageDto } from './dto/chat.dto.js';
 
 /** Status of a generation that is still running (the terminal ones live in the message row). */
@@ -9,17 +17,37 @@ export interface ToolCallEventData {
   callId: string;
   toolId: string;
   arguments: Record<string, unknown>;
+  stageId?: string;
+  step?: number;
 }
 
 export interface ToolResultEventData {
   callId: string;
   toolId: string;
   status: 'succeeded' | 'pending_approval' | 'failed';
+  stageId?: string;
+  durationMs?: number;
   invocationId?: string;
   approvalId?: string;
   expiresAt?: string;
   errorCode?: string;
   message?: string;
+  resultPreview?: string;
+}
+
+export interface ThinkingEventData {
+  blockId: string;
+  stageId?: string;
+  step: number;
+  text: string;
+}
+
+export interface StageUpdateEventData {
+  stageId: string;
+  status: PlanStageStatus;
+  summary?: string;
+  error?: string;
+  durationMs?: number;
 }
 
 /** SSE contract of the chat reply streams (POST …/messages and GET …/generation/stream). */
@@ -33,11 +61,22 @@ export interface ChatStreamEventMap {
     messageId: string;
     agentId?: string;
     agentName?: string;
+    routing?: RoutingDecisionTrace;
+    context?: ContextThreadingTrace;
+    plan?: ExecutionPlanTrace;
   };
+  thinking: ThinkingEventData;
+  status: GenerationLiveStatus;
+  stage_update: StageUpdateEventData;
   delta: { text: string };
   tool_call: ToolCallEventData;
   tool_result: ToolResultEventData;
-  done: { messageId: string; usage: TokenUsage; finishReason: FinishReason };
+  done: {
+    messageId: string;
+    usage: TokenUsage;
+    finishReason: FinishReason;
+    trace?: MessageExecutionTrace;
+  };
   error: { code: string; message: string; retryable: boolean };
 }
 
@@ -46,7 +85,10 @@ export type ChatStreamEvent = {
 }[keyof ChatStreamEventMap];
 
 /** Events produced while the reply is generated (between `start` and the terminal event). */
-export type ReplyEvent = Extract<ChatStreamEvent, { event: 'delta' | 'tool_call' | 'tool_result' }>;
+export type ReplyEvent = Extract<
+  ChatStreamEvent,
+  { event: 'delta' | 'thinking' | 'status' | 'stage_update' | 'tool_call' | 'tool_result' }
+>;
 export type TerminalEvent = Extract<ChatStreamEvent, { event: 'done' | 'error' }>;
 export type ErrorStreamEvent = Extract<ChatStreamEvent, { event: 'error' }>;
 export type GenerationListener = (event: ChatStreamEvent) => void;
@@ -57,8 +99,9 @@ export function isTerminal(event: ChatStreamEvent): event is TerminalEvent {
 
 /**
  * One assistant reply being generated server-side, owned by ChatGenerationRegistry and independent
- * of any HTTP connection. Keeps a compact replay log (consecutive deltas merged) so a client can
- * attach at any moment and receive the accumulated reply followed by the live events.
+ * of any HTTP connection. Keeps a compact replay log (consecutive deltas and thinking chunks of the
+ * same block merged) so a client can attach at any moment and receive the accumulated reply
+ * followed by the live events.
  */
 export class ChatGeneration {
   readonly startedAt = new Date();
@@ -121,12 +164,24 @@ export class ChatGeneration {
 
   emit(event: ReplyEvent): void {
     if (this.terminal) return;
-    this.currentStatus = 'streaming';
+    if (event.event !== 'stage_update' && !(event.event === 'status' && event.data.phase === 'planning')) {
+      this.currentStatus = 'streaming';
+    }
     if (event.event === 'delta') {
       this.text += event.data.text;
       const last = this.log.at(-1);
       if (last?.event === 'delta') {
         this.log[this.log.length - 1] = { event: 'delta', data: { text: last.data.text + event.data.text } };
+        this.notify(event);
+        return;
+      }
+    } else if (event.event === 'thinking') {
+      const last = this.log.at(-1);
+      if (last?.event === 'thinking' && last.data.blockId === event.data.blockId) {
+        this.log[this.log.length - 1] = {
+          event: 'thinking',
+          data: { ...last.data, text: last.data.text + event.data.text },
+        };
         this.notify(event);
         return;
       }

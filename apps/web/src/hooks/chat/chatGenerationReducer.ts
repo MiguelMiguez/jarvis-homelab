@@ -60,9 +60,18 @@ function applyToolResult(
   activity: readonly ToolActivityItem[],
   data: ChatStreamEvents['tool_result'],
 ): ToolActivityItem[] {
-  const update = { status: data.status, approvalId: data.approvalId, message: data.message };
+  const update: Partial<ToolActivityItem> = {
+    status: data.status,
+    approvalId: data.approvalId,
+    message: data.message,
+    ...(data.stageId !== undefined && { stageId: data.stageId }),
+    ...(data.durationMs !== undefined && { durationMs: data.durationMs }),
+    ...(data.invocationId !== undefined && { invocationId: data.invocationId }),
+    ...(data.errorCode !== undefined && { errorCode: data.errorCode }),
+    ...(data.resultPreview !== undefined && { resultPreview: data.resultPreview }),
+  };
   if (!activity.some((item) => item.callId === data.callId)) {
-    return [...activity, { callId: data.callId, toolId: data.toolId, ...update }];
+    return [...activity, { callId: data.callId, toolId: data.toolId, status: data.status, ...update }];
   }
   return activity.map((item) => (item.callId === data.callId ? { ...item, ...update } : item));
 }
@@ -79,6 +88,7 @@ function completedMessage(generation: ConversationGeneration, data: ChatStreamEv
     model: generation.model ?? null,
     promptTokens: data.usage.promptTokens,
     completionTokens: data.usage.completionTokens,
+    ...(data.trace !== undefined && { trace: data.trace }),
     createdAt: new Date().toISOString(),
   };
 }
@@ -101,15 +111,67 @@ function applyEvent(
         agentId: event.data.agentId ?? generation.agentId,
         agentName: event.data.agentName ?? generation.agentName,
         messageId: event.data.messageId ?? generation.messageId,
+        ...(event.data.routing !== undefined && { routing: event.data.routing }),
+        ...(event.data.context !== undefined && { context: event.data.context }),
+        ...(event.data.plan !== undefined && { plan: event.data.plan }),
       });
+    case 'thinking': {
+      const existing = generation.thinkingBlocks ?? [];
+      const idx = existing.findIndex((b) => b.blockId === event.data.blockId);
+      const nextBlocks =
+        idx === -1
+          ? [
+              ...existing,
+              {
+                blockId: event.data.blockId,
+                ...(event.data.stageId !== undefined && { stageId: event.data.stageId }),
+                step: event.data.step,
+                text: event.data.text,
+              },
+            ]
+          : existing.map((b, i) => (i === idx ? { ...b, text: b.text + event.data.text } : b));
+      return withGeneration(state, { ...generation, phase: 'streaming', thinkingBlocks: nextBlocks });
+    }
+    case 'status':
+      return withGeneration(state, { ...generation, phase: 'streaming', liveStatus: event.data });
+    case 'stage_update': {
+      if (!generation.plan) return state;
+      const stages = generation.plan.stages.map((s) =>
+        s.id === event.data.stageId
+          ? {
+              ...s,
+              status: event.data.status,
+              ...(event.data.summary !== undefined && { summary: event.data.summary }),
+              ...(event.data.error !== undefined && { error: event.data.error }),
+              ...(event.data.durationMs !== undefined && { durationMs: event.data.durationMs }),
+            }
+          : s,
+      );
+      return withGeneration(state, { ...generation, phase: 'streaming', plan: { ...generation.plan, stages } });
+    }
     case 'delta':
-      return withGeneration(state, { ...generation, phase: 'streaming', content: generation.content + event.data.text });
+      return withGeneration(state, {
+        ...generation,
+        phase: 'streaming',
+        content: generation.content + event.data.text,
+        liveStatus: undefined,
+      });
     case 'tool_call':
       if (generation.toolActivity.some((item) => item.callId === event.data.callId)) return state;
       return withGeneration(state, {
         ...generation,
         phase: 'streaming',
-        toolActivity: [...generation.toolActivity, { callId: event.data.callId, toolId: event.data.toolId, status: 'running' }],
+        toolActivity: [
+          ...generation.toolActivity,
+          {
+            callId: event.data.callId,
+            toolId: event.data.toolId,
+            status: 'running',
+            ...(event.data.stageId !== undefined && { stageId: event.data.stageId }),
+            ...(event.data.step !== undefined && { step: event.data.step }),
+            ...(Object.keys(event.data.arguments ?? {}).length > 0 && { arguments: event.data.arguments }),
+          },
+        ],
       });
     case 'tool_result':
       return withGeneration(state, { ...generation, toolActivity: applyToolResult(generation.toolActivity, event.data) });
@@ -119,6 +181,8 @@ function applyEvent(
         phase: 'done',
         messageId: event.data.messageId,
         completedMessage: completedMessage(generation, event.data),
+        ...(event.data.trace !== undefined && { finalTrace: event.data.trace }),
+        liveStatus: undefined,
         optimisticUser: null,
         cancelling: false,
       });

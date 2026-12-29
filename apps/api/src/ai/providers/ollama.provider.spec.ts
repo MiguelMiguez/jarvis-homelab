@@ -140,4 +140,30 @@ describe('OllamaProvider', () => {
     expect(sent.options.num_ctx).toBe(16384);
     expect(sent.tools).toHaveLength(1);
   });
+
+  it('emits native message.thinking and split <think> tags separately from deltas and honors request.think override', async () => {
+    server = await startFakeServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      res.write('{"message":{"role":"assistant","thinking":"Analizando paso 1. "},"done":false}\n');
+      res.write('{"message":{"role":"assistant","content":"<thi"},"done":false}\n');
+      res.write('{"message":{"role":"assistant","content":"nk>Paso 2</th"},"done":false}\n');
+      res.write('{"message":{"role":"assistant","content":"ink>Listo."},"done":false}\n');
+      res.end('{"message":{"content":""},"done":true,"done_reason":"stop","prompt_eval_count":15,"eval_count":8}\n');
+    });
+
+    const p = new OllamaProvider(
+      { baseUrl: server.url, defaultModel: 'qwen3:8b', maxConcurrency: 1, numCtx: 16384, think: false },
+      TIMEOUTS,
+    );
+    const chunks = await collect(p.chat({ ...request, think: true }, new AbortController().signal));
+
+    expect(chunks).toEqual([
+      { type: 'thinking', text: 'Analizando paso 1. ' },
+      { type: 'thinking', text: 'Paso 2' },
+      { type: 'delta', text: 'Listo.' },
+      { type: 'done', usage: { promptTokens: 15, completionTokens: 8 }, finishReason: 'stop' },
+    ]);
+    const sent = JSON.parse(server.requests[0]!.body) as { think: boolean };
+    expect(sent.think).toBe(true);
+  });
 });

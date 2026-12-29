@@ -9,6 +9,7 @@ import type {
   TokenUsage,
 } from '../llm.types.js';
 import { guardedStream, readLines } from '../stream-utils.js';
+import { ThinkingTagParser } from '../thinking-parser.js';
 
 export interface OllamaConfig {
   baseUrl: string;
@@ -33,7 +34,7 @@ interface OllamaToolCall {
 }
 
 interface OllamaChatLine {
-  message?: { content?: string; tool_calls?: OllamaToolCall[] };
+  message?: { content?: string; thinking?: string; tool_calls?: OllamaToolCall[] };
   done?: boolean;
   done_reason?: string;
   prompt_eval_count?: number;
@@ -139,6 +140,7 @@ export class OllamaProvider implements LlmProvider {
           }))
         : undefined;
 
+    const think = request.think ?? this.config.think;
     const res = await this.request(
       '/api/chat',
       {
@@ -147,7 +149,7 @@ export class OllamaProvider implements LlmProvider {
           model: request.model,
           messages: toOllamaMessages(request.messages),
           stream: true,
-          ...(this.config.think !== undefined && { think: this.config.think }),
+          ...(think !== undefined && { think }),
           ...(tools && { tools }),
           options: {
             ...(this.config.numCtx !== undefined && { num_ctx: this.config.numCtx }),
@@ -159,6 +161,7 @@ export class OllamaProvider implements LlmProvider {
       signal,
     );
 
+    const thinkParser = new ThinkingTagParser();
     let callCounter = 0;
     let sawToolCalls = false;
     for await (const line of readLines(res.body as unknown as AsyncIterable<Uint8Array>)) {
@@ -170,7 +173,10 @@ export class OllamaProvider implements LlmProvider {
         throw new LlmError('provider_error', 'Malformed response from Ollama', true);
       }
       if (data.error) throw new LlmError('provider_error', `Ollama: ${excerpt(data.error)}`, true);
-      if (data.message?.content) yield { type: 'delta', text: data.message.content };
+      if (data.message?.thinking) yield { type: 'thinking', text: data.message.thinking };
+      if (data.message?.content) {
+        for (const piece of thinkParser.push(data.message.content)) yield piece;
+      }
       if (data.message?.tool_calls && data.message.tool_calls.length > 0) {
         const calls = parseOllamaToolCalls(data.message.tool_calls, callCounter);
         callCounter += calls.length;
@@ -180,6 +186,7 @@ export class OllamaProvider implements LlmProvider {
         }
       }
       if (data.done) {
+        for (const piece of thinkParser.flush()) yield piece;
         yield {
           type: 'done',
           usage: { promptTokens: data.prompt_eval_count ?? 0, completionTokens: data.eval_count ?? 0 },

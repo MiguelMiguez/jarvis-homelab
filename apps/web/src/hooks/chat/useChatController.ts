@@ -34,6 +34,7 @@ export function useChatController(routeId: string | undefined) {
   const [creating, setCreating] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [summarizing, setSummarizing] = useState(false);
+  const [think, setThink] = useState(false);
 
   const listed = routeId ? conversations.items.find((item) => item.id === routeId) : undefined;
   const current: Conversation | null = listed ?? thread.conversation;
@@ -118,12 +119,12 @@ export function useChatController(routeId: string | undefined) {
 
       setDraft('');
       // send() registers the reply in the store synchronously, before navigating to the new thread.
-      const sending = send(targetId, content, { provider, model, agentId });
+      const sending = send(targetId, content, { provider, model, agentId, ...(think && { think: true }) });
       if (created) navigate(chatConversationPath(created.id));
       // A refusal restores the text into that conversation's draft (store reducer).
       await sending;
     },
-    [isStreaming, creating, routeId, create, newSensitivity, adopt, setDraft, send, provider, model, agentId, navigate, notification],
+    [isStreaming, creating, routeId, create, newSensitivity, adopt, setDraft, send, provider, model, agentId, think, navigate, notification],
   );
 
   const submit = useCallback(() => submitText(draft), [submitText, draft]);
@@ -180,6 +181,8 @@ export function useChatController(routeId: string | undefined) {
     thread,
     models,
     agents,
+    think,
+    setThink,
     current,
     sensitivity,
     newSensitivity,

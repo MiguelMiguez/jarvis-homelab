@@ -1,11 +1,72 @@
 import type {
   ChatMessage,
   ConversationGeneration,
+  MessageExecutionTrace,
   MessageStatus,
   PendingReply,
   PendingReplyStatus,
 } from '../../interfaces';
 import { chatErrorText } from './chatErrors';
+
+function buildLiveTrace(generation: ConversationGeneration): MessageExecutionTrace | undefined {
+  if (generation.finalTrace) return generation.finalTrace;
+  if (
+    !generation.routing &&
+    !generation.context &&
+    !generation.plan &&
+    !(generation.thinkingBlocks && generation.thinkingBlocks.length > 0) &&
+    generation.toolActivity.length === 0
+  ) {
+    return undefined;
+  }
+  return {
+    version: 1,
+    routing: generation.routing ?? {
+      requested: 'auto',
+      selectedAgentId: generation.agentId ?? 'orchestrator',
+      selectedAgentName: generation.agentName ?? 'JARVIS',
+      mode: 'auto',
+      reason: 'En ejecución…',
+      candidates: [],
+      offeredTools: [],
+    },
+    context: generation.context ?? {
+      historyMessagesIncluded: 0,
+      historyMessagesAvailable: 0,
+      toolPairsReinjected: 0,
+      hasSummary: false,
+      memoriesCount: 0,
+      knowledgeChunksCount: 0,
+      remindersCount: 0,
+      locality: generation.locality ?? 'local',
+      sensitivity: 'standard',
+    },
+    plan: generation.plan ?? {
+      strategy: 'direct',
+      reason: 'En ejecución…',
+      totalStages: 1,
+      stages: [],
+    },
+    thinking: generation.thinkingBlocks ?? [],
+    toolCalls: generation.toolActivity.map((item) => ({
+      callId: item.callId,
+      toolId: item.toolId,
+      arguments: item.arguments ?? {},
+      status: item.status === 'running' ? 'succeeded' : item.status,
+      ...(item.stageId !== undefined && { stageId: item.stageId }),
+      ...(item.step !== undefined && { step: item.step }),
+      ...(item.durationMs !== undefined && { durationMs: item.durationMs }),
+      ...(item.invocationId !== undefined && { invocationId: item.invocationId }),
+      ...(item.approvalId !== undefined && { approvalId: item.approvalId }),
+      ...(item.errorCode !== undefined && { errorCode: item.errorCode }),
+      ...(item.message !== undefined && { message: item.message }),
+      ...(item.resultPreview !== undefined && { resultPreview: item.resultPreview }),
+    })),
+    totalSteps: generation.thinkingBlocks?.length ?? 0,
+    verifiedMutations: 0,
+    guardInterventions: 0,
+  };
+}
 
 /** What the thread renders: stored messages merged with the live reply of the store. */
 export interface ThreadView {
@@ -58,6 +119,7 @@ export function buildThreadView(stored: readonly ChatMessage[], generation: Conv
 
   const optimisticUser = generation.optimisticUser;
   const resumingWithoutText = generation.origin === 'resume' && generation.phase === 'connecting' && !generation.content;
+  const liveTrace = buildLiveTrace(generation);
   const pending: PendingReply = {
     content: resumingWithoutText ? (storedInProgress?.content ?? '') : generation.content,
     status: PHASE_STATUS[generation.phase],
@@ -66,6 +128,8 @@ export function buildThreadView(stored: readonly ChatMessage[], generation: Conv
     locality: generation.locality,
     agentName: generation.agentName,
     toolActivity: generation.toolActivity.length > 0 ? generation.toolActivity : undefined,
+    ...(generation.liveStatus !== undefined && { liveStatus: generation.liveStatus }),
+    ...(liveTrace !== undefined && { liveTrace }),
     resumed: generation.origin === 'resume' || undefined,
     cancelling: generation.cancelling || undefined,
     refused: generation.refused || undefined,

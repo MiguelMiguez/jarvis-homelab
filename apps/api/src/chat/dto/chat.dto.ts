@@ -4,6 +4,7 @@ import { IsBoolean, IsEnum, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsStr
 import { AGENT_SELECTOR_VALUES, type AgentSelector } from '../../agents/agent.types.js';
 import { ConversationSensitivity, MessageRole, MessageStatus } from '../../generated/prisma/client.js';
 import type { ActiveGenerationStatus } from '../chat-generation.js';
+import type { MessageExecutionTrace } from '../chat-trace.types.js';
 
 export const MESSAGE_MAX_CHARS = 8_000;
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -104,6 +105,11 @@ export class SendMessageDto {
   @IsOptional()
   @IsIn(AGENT_SELECTOR_VALUES)
   agentId?: AgentSelector;
+
+  @ApiPropertyOptional({ description: 'Enable or disable model reasoning/thinking tokens for this message' })
+  @IsOptional()
+  @IsBoolean()
+  think?: boolean;
 }
 
 const ACTIVE_GENERATION_STATUSES: ActiveGenerationStatus[] = ['pending', 'streaming'];
@@ -166,6 +172,8 @@ export class MessageDto {
   @ApiPropertyOptional({ nullable: true }) model: string | null;
   @ApiPropertyOptional({ nullable: true }) promptTokens: number | null;
   @ApiPropertyOptional({ nullable: true }) completionTokens: number | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Structured execution trace (routing, plan, thinking, tools)' })
+  trace?: MessageExecutionTrace | null;
   @ApiProperty({ format: 'date-time' }) createdAt: string;
 }
 

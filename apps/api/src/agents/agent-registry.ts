@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { RoutingCandidateTrace, RoutingDecisionTrace, RoutingMode } from '../chat/chat-trace.types.js';
 import type { ToolDefinition } from '../tools/tool.types.js';
 import type { AgentId, AgentProfile, AgentSelector } from './agent.types.js';
 
@@ -461,6 +462,17 @@ export const ORCHESTRATOR_AUTO_TOOL_PREFIXES: readonly string[] = [
 const CHAINED_STEPS_DIRECTIVE =
   'Modo encadenado multipaso: ejecutá cada paso en orden dentro de este mismo turno. NUNCA invoques herramientas de escritura en el mismo paso que herramientas de lectura: primero ejecutá solo las lecturas, esperá sus resultados reales y recién en el paso siguiente ejecutá las escrituras. Prohibido usar placeholders como [Noticia 1](URL1) o pedir datos que puedas obtener con una herramienta disponible.';
 
+export interface ResolvedAgentWithTrace {
+  profile: AgentProfile;
+  trace: Omit<RoutingDecisionTrace, 'offeredTools' | 'unconfiguredIntegrations'>;
+}
+
+interface DetailedMatch {
+  agentId: AgentId;
+  score: number;
+  matchedKeywords: string[];
+}
+
 /**
  * Registry of sequential logical specialist agents (no extra VRAM/models).
  * Enforces least-privilege tool scoping per specialist while keeping role/locality guards intact.
@@ -492,62 +504,157 @@ export class AgentRegistry {
     userMessage: string,
     recentUserMessages: readonly string[] = [],
   ): AgentProfile {
+    return this.resolveWithTrace(requested, userMessage, recentUserMessages).profile;
+  }
+
+  /** Same resolution as `resolve()`, plus a structured explanation of why this agent/composition was chosen. */
+  resolveWithTrace(
+    requested: AgentSelector | undefined,
+    userMessage: string,
+    recentUserMessages: readonly string[] = [],
+  ): ResolvedAgentWithTrace {
+    const requestedSelector: AgentSelector = requested ?? 'auto';
     if (requested && requested !== 'auto') {
       const explicit = this.byId.get(requested);
-      if (explicit) return explicit;
+      if (explicit) {
+        return {
+          profile: explicit,
+          trace: {
+            requested: requestedSelector,
+            selectedAgentId: explicit.id,
+            selectedAgentName: explicit.name,
+            mode: 'explicit',
+            reason: `Seleccionaste manualmente el agente «${explicit.name}».`,
+            candidates: [],
+          },
+        };
+      }
     }
 
-    const matched = this.scoreMessage(userMessage);
+    const matched = this.scoreMessageDetailed(userMessage);
+    const toCandidates = (items: readonly DetailedMatch[]): RoutingCandidateTrace[] =>
+      items.slice(0, 5).map((m) => ({
+        agentId: m.agentId,
+        agentName: this.get(m.agentId).name,
+        score: m.score,
+        matchedKeywords: m.matchedKeywords.slice(0, 8),
+      }));
+
     if (matched.length > 0) {
+      let chosen = matched;
+      let mode: RoutingMode = 'auto';
+      let continuityNote = '';
       if (
         matched.length < 3 &&
         recentUserMessages.length > 0 &&
         CONTINUATION_CUE_RE.test(normalizeText(userMessage))
       ) {
-        const prevMatched = this.scoreMessage(recentUserMessages[0]!);
+        const prevMatched = this.scoreMessageDetailed(recentUserMessages[0]!);
         const existingIds = new Set(matched.map((m) => m.agentId));
         const extra = prevMatched.find((m) => !existingIds.has(m.agentId));
         if (extra) {
-          return this.profileForMatches([...matched, extra].slice(0, 3));
+          chosen = [...matched, extra].slice(0, 3);
+          mode = 'continuation';
+          continuityNote = ` Se sumó «${this.get(extra.agentId).name}» por continuidad con el turno anterior.`;
         }
       }
-      return this.profileForMatches(matched);
+      const profile = this.profileForMatches(chosen);
+      const composedAgents =
+        chosen.length > 1
+          ? chosen.slice(0, 3).map((m) => ({ id: m.agentId, name: this.get(m.agentId).name }))
+          : undefined;
+      const topSummary = chosen
+        .slice(0, 3)
+        .map((m) => {
+          const kw = m.matchedKeywords.slice(0, 3).join(', ');
+          return kw ? `${this.get(m.agentId).name} (${kw})` : this.get(m.agentId).name;
+        })
+        .join(' + ');
+      const reason =
+        chosen.length > 1
+          ? `Se combinaron ${chosen.slice(0, 3).length} especialistas por coincidencias en múltiples dominios: ${topSummary}.${continuityNote}`
+          : `Se eligió «${profile.name}» por coincidencias en: ${chosen[0]!.matchedKeywords.slice(0, 5).join(', ') || 'dominio detectado'}.`;
+      return {
+        profile,
+        trace: {
+          requested: requestedSelector,
+          selectedAgentId: profile.id,
+          selectedAgentName: profile.name,
+          mode,
+          reason,
+          candidates: toCandidates(chosen),
+          ...(composedAgents && { composedAgents }),
+        },
+      };
     }
 
     // Follow-up continuity: inherit the most recent matching user turn (up to 3 back).
-    for (const prevMessage of recentUserMessages.slice(0, 3)) {
-      const prevMatched = this.scoreMessage(prevMessage);
+    for (let i = 0; i < Math.min(3, recentUserMessages.length); i++) {
+      const prevMatched = this.scoreMessageDetailed(recentUserMessages[i]!);
       if (prevMatched.length > 0) {
-        return this.profileForMatches(prevMatched);
+        const profile = this.profileForMatches(prevMatched);
+        const composedAgents =
+          prevMatched.length > 1
+            ? prevMatched.slice(0, 3).map((m) => ({ id: m.agentId, name: this.get(m.agentId).name }))
+            : undefined;
+        return {
+          profile,
+          trace: {
+            requested: requestedSelector,
+            selectedAgentId: profile.id,
+            selectedAgentName: profile.name,
+            mode: 'continuation',
+            reason: `No hubo palabras clave nuevas; se heredó «${profile.name}» del turno de usuario anterior (#${i + 1} hacia atrás).`,
+            candidates: toCandidates(prevMatched),
+            ...(composedAgents && { composedAgents }),
+          },
+        };
       }
     }
 
     // Generic greeting / zero-match turn: expose a compact core toolset instead of all 75+ tools.
     const base = this.get('orchestrator');
-    return {
+    const profile: AgentProfile = {
       ...base,
       allowedToolPrefixes: ORCHESTRATOR_AUTO_TOOL_PREFIXES,
       maxSteps: 5,
     };
+    return {
+      profile,
+      trace: {
+        requested: requestedSelector,
+        selectedAgentId: profile.id,
+        selectedAgentName: profile.name,
+        mode: 'fallback',
+        reason: 'No se detectaron dominios específicos; se usa el conjunto básico compacto del asistente general.',
+        candidates: [],
+      },
+    };
   }
 
-  private scoreMessage(text: string): { agentId: AgentId; score: number }[] {
+  private scoreMessageDetailed(text: string): DetailedMatch[] {
     const normalized = ` ${normalizeText(text)} `;
     const forResearchUrls = normalized
       .replace(INTEGRATED_SERVICE_URL_RE, ' ')
       .replace(INTEGRATED_SERVICE_HOST_RE, ' ');
-    const scored: { agentId: AgentId; score: number }[] = [];
+    const scored: DetailedMatch[] = [];
     for (const rule of HEURISTIC_RULES) {
       const target = rule.agentId === 'research' ? forResearchUrls : normalized;
       let score = 0;
+      const matchedKeywords: string[] = [];
       for (const kw of rule.keywords) {
-        if (matchesKeyword(target, kw)) score += 1;
+        if (matchesKeyword(target, kw)) {
+          score += 1;
+          matchedKeywords.push(kw);
+        }
       }
       if (rule.agentId === 'research' && BARE_DOMAIN_RE.test(forResearchUrls)) {
+        const domainMatch = BARE_DOMAIN_RE.exec(forResearchUrls)?.[0];
         score += 2;
+        matchedKeywords.push(domainMatch ? `dominio:${domainMatch}` : 'dominio web');
       }
       if (score > 0) {
-        scored.push({ agentId: rule.agentId, score });
+        scored.push({ agentId: rule.agentId, score, matchedKeywords });
       }
     }
     scored.sort((a, b) => b.score - a.score);

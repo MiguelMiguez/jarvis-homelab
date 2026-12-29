@@ -193,6 +193,7 @@ export const ChatGenerationProvider = ({ children }: ChatGenerationProviderProps
             provider: options.provider || undefined,
             model: options.model || undefined,
             agentId: options.agentId && options.agentId !== 'auto' ? options.agentId : undefined,
+            ...(options.think !== undefined && { think: options.think }),
           },
           callbacks,
         ).then(() => true),

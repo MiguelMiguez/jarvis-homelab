@@ -16,7 +16,7 @@ import {
   type ToolDefinition,
 } from './tool.types.js';
 
-export const TOOL_CALLS_PER_MINUTE = 30;
+export const TOOL_CALLS_PER_MINUTE = 60;
 const FORBIDDEN_ARGUMENT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** Paths of prototype-related keys anywhere in a JSON value (arguments are small; depth is bounded). */

@@ -35,7 +35,13 @@ function isSameMessages(prev: ChatMessage[], next: ChatMessage[]): boolean {
   for (let i = 0; i < prev.length; i++) {
     const a = prev[i]!;
     const b = next[i]!;
-    if (a.id !== b.id || a.status !== b.status || a.content !== b.content) {
+    if (
+      a.id !== b.id ||
+      a.status !== b.status ||
+      a.content !== b.content ||
+      (a.trace?.toolCalls.length ?? 0) !== (b.trace?.toolCalls.length ?? 0) ||
+      (a.trace?.totalSteps ?? 0) !== (b.trace?.totalSteps ?? 0)
+    ) {
       return false;
     }
   }

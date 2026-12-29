@@ -5,6 +5,7 @@ import {
   HISTORY_SINGLE_MSG_MAX_CHARS,
   SYSTEM_PROMPT,
   buildContext,
+  buildContextWithStats,
   buildSystemPrompt,
   titleFrom,
 } from './chat-context.js';
@@ -68,6 +69,64 @@ describe('buildContext', () => {
 
     expect(context).toHaveLength(HISTORY_MAX_MESSAGES + 2);
     expect(context[1]?.content).toBe('m10');
+  });
+
+  it('reinjects compact native tool_call/tool pairs from recent traced assistant turns when tools are offered', () => {
+    const result = buildContextWithStats(
+      [
+        { role: 'user', content: 'Creá proyecto A' },
+        {
+          role: 'assistant',
+          content: 'Proyecto A creado.',
+          trace: {
+            version: 1,
+            routing: {
+              requested: 'auto',
+              selectedAgentId: 'productivity',
+              selectedAgentName: 'Proyectos, tareas y agenda',
+              mode: 'auto',
+              reason: 'test',
+              candidates: [],
+              offeredTools: ['productivity.create_project'],
+            },
+            context: {
+              historyMessagesIncluded: 0,
+              historyMessagesAvailable: 0,
+              toolPairsReinjected: 0,
+              hasSummary: false,
+              memoriesCount: 0,
+              knowledgeChunksCount: 0,
+              remindersCount: 0,
+              locality: 'local',
+              sensitivity: 'standard',
+            },
+            plan: { strategy: 'direct', reason: 'test', totalStages: 1, stages: [] },
+            thinking: [],
+            toolCalls: [
+              {
+                callId: 'call-1',
+                toolId: 'productivity.create_project',
+                arguments: { name: 'A' },
+                status: 'succeeded',
+                resultPreview: '{"id":"p1","name":"A"}',
+              },
+            ],
+            totalSteps: 2,
+            verifiedMutations: 1,
+            guardInterventions: 0,
+          },
+        },
+      ],
+      'Ahora creá proyecto B',
+      undefined,
+      { hasTools: true, hasPersonalTools: true },
+    );
+
+    expect(result.stats.toolPairsReinjected).toBe(1);
+    expect(result.stats.historyMessagesIncluded).toBe(2);
+    expect(result.messages.some((m) => m.role === 'assistant' && m.toolCalls?.[0]?.name === 'productivity.create_project')).toBe(true);
+    expect(result.messages.some((m) => m.role === 'tool' && m.name === 'productivity.create_project')).toBe(true);
+    expect(result.messages[0]?.content).toContain('Nunca imites confirmaciones textuales');
   });
 });
 

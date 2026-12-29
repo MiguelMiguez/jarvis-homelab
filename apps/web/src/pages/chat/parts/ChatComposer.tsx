@@ -1,4 +1,4 @@
-import { ImagePlus, Monitor } from 'lucide-react';
+import { Brain, ImagePlus, Monitor } from 'lucide-react';
 import type { ClipboardEvent } from 'react';
 import { Composer, type ComposerAttachment, type ComposerSetting } from '../../../components/Composer';
 import type { IconButtonAction } from '../../../components/IconButton';
@@ -54,6 +54,9 @@ interface ChatComposerProps {
   onPickImage?: () => void;
   onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   analyzingImage?: boolean;
+  /** Optional toggle to enable native reasoning/thinking tokens for the next message. */
+  think?: boolean;
+  onThinkToggle?: () => void;
 }
 
 /** Short summary on the collapsed options toggle (small screens): "ollama · qwen2.5:7b". */
@@ -89,6 +92,8 @@ export const ChatComposer = ({
   onPickImage,
   onPaste,
   analyzingImage = false,
+  think = false,
+  onThinkToggle,
 }: ChatComposerProps) => {
   const settings: ComposerSetting[] = [
     {
@@ -138,6 +143,16 @@ export const ChatComposer = ({
   const leadingActions: IconButtonAction[] = [
     voiceInputAction(voice, onVoiceToggle, disabled || analyzingImage || voiceDisabled),
   ];
+  if (onThinkToggle) {
+    leadingActions.push({
+      id: 'toggle-think',
+      icon: Brain,
+      label: think ? 'Razonamiento activado (thinking)' : 'Razonamiento del modelo (thinking)',
+      pressed: think,
+      disabled: busy || disabled || analyzingImage,
+      onClick: onThinkToggle,
+    });
+  }
   if (onCaptureScreen) {
     leadingActions.push({
       id: 'capture-screen',

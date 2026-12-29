@@ -269,6 +269,8 @@ export const ChatPage = () => {
               onPickImage={() => fileInputRef.current?.click()}
               onPaste={handlePaste}
               analyzingImage={analyzingImage}
+              think={chat.think}
+              onThinkToggle={() => chat.setThink((prev) => !prev)}
             />
           </>
         }

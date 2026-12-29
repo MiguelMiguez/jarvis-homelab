@@ -211,4 +211,39 @@ describe('chatGenerationReducer', () => {
   it('restores stored unread markers', () => {
     expect(initialChatGenerationState([A]).unread).toEqual({ [A]: true });
   });
+
+  it('tracks routing, plan stage updates, thinking blocks and live status', () => {
+    const state = run([
+      { type: 'send_started', conversationId: A, content: 'Creá 3 proyectos' },
+      event(A, {
+        event: 'start',
+        data: {
+          provider: 'ollama',
+          model: 'qwen3:8b',
+          locality: 'local',
+          messageId: 'm1',
+          plan: {
+            strategy: 'staged_batch',
+            reason: '2 etapas',
+            totalStages: 2,
+            stages: [
+              { id: 'stage_1', index: 0, title: 'Lote 1/2', objective: 'A|B', agentId: 'productivity', agentName: 'Proyectos', status: 'pending' },
+              { id: 'stage_2', index: 1, title: 'Lote 2/2', objective: 'C', agentId: 'productivity', agentName: 'Proyectos', status: 'pending' },
+            ],
+          },
+        },
+      }),
+      event(A, { event: 'stage_update', data: { stageId: 'stage_1', status: 'running' } }),
+      event(A, { event: 'status', data: { phase: 'thinking', label: 'Pensando…', stageId: 'stage_1', step: 1 } }),
+      event(A, { event: 'thinking', data: { blockId: 'b1', stageId: 'stage_1', step: 1, text: 'Paso ' } }),
+      event(A, { event: 'thinking', data: { blockId: 'b1', stageId: 'stage_1', step: 1, text: 'uno.' } }),
+      event(A, { event: 'stage_update', data: { stageId: 'stage_1', status: 'completed', summary: '2 ok', durationMs: 500 } }),
+    ]);
+
+    const gen = state.generations[A];
+    expect(gen?.plan?.stages[0]).toMatchObject({ status: 'completed', summary: '2 ok', durationMs: 500 });
+    expect(gen?.plan?.stages[1]?.status).toBe('pending');
+    expect(gen?.thinkingBlocks).toEqual([{ blockId: 'b1', stageId: 'stage_1', step: 1, text: 'Paso uno.' }]);
+    expect(gen?.liveStatus?.label).toBe('Pensando…');
+  });
 });

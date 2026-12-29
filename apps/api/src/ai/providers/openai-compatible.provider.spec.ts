@@ -185,4 +185,24 @@ describe('OpenAiCompatibleProvider', () => {
     });
     expect(chunks[1]).toMatchObject({ type: 'done', finishReason: 'tool_calls' });
   });
+
+  it('emits reasoning_content and embedded <think> tags as thinking chunks', async () => {
+    server = await startFakeServer((_req, res) =>
+      sse(res, [
+        { choices: [{ delta: { reasoning_content: 'Razonamiento nativo.' } }] },
+        { choices: [{ delta: { content: '<think>Detalle' } }] },
+        { choices: [{ delta: { content: ' interno</think>Respuesta.' }, finish_reason: 'stop' }] },
+      ]),
+    );
+
+    const chunks = await collect(provider(server.url).chat(request, new AbortController().signal));
+
+    expect(chunks).toEqual([
+      { type: 'thinking', text: 'Razonamiento nativo.' },
+      { type: 'thinking', text: 'Detalle' },
+      { type: 'thinking', text: ' interno' },
+      { type: 'delta', text: 'Respuesta.' },
+      { type: 'done', usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' },
+    ]);
+  });
 });

@@ -30,11 +30,13 @@
 }
 
 .key-value-list__label {
+  min-width: 0;
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   letter-spacing: var(--letter-spacing-wide);
   text-transform: uppercase;
   color: var(--color-text-muted);
+  overflow-wrap: anywhere;
 }
 
 .key-value-list__value {

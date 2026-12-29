@@ -195,4 +195,30 @@ describe('AgentRegistry', () => {
     expect(registry.filterTools(registry.get('media'), allTools).map((t) => t.id)).toEqual(['spotify.control']);
     expect(registry.filterTools(registry.get('orchestrator'), allTools)).toHaveLength(allTools.length);
   });
+
+  it('returns explainable routing traces for explicit, auto, continuation and fallback modes', () => {
+    const explicit = registry.resolveWithTrace('homelab', 'hola');
+    expect(explicit.trace.mode).toBe('explicit');
+    expect(explicit.trace.selectedAgentId).toBe('homelab');
+    expect(explicit.trace.reason).toContain('Infraestructura');
+
+    const auto = registry.resolveWithTrace('auto', 'Creá el proyecto ACA');
+    expect(auto.trace.mode).toBe('auto');
+    expect(auto.trace.selectedAgentId).toBe('productivity');
+    expect(auto.trace.candidates[0]?.matchedKeywords).toContain('proyecto');
+
+    const composed = registry.resolveWithTrace('auto', 'Revisá Docker y creá una nota');
+    expect(composed.trace.composedAgents?.length).toBeGreaterThanOrEqual(2);
+    expect(composed.trace.reason).toContain('Se combinaron');
+
+    const continuation = registry.resolveWithTrace('auto', 'Y cambiá el título', [
+      'Revisá mi página en Notion',
+    ]);
+    expect(continuation.trace.mode).toBe('continuation');
+    expect(continuation.trace.selectedAgentId).toBe('workspace');
+
+    const fallback = registry.resolveWithTrace('auto', 'Hola buenas tardes');
+    expect(fallback.trace.mode).toBe('fallback');
+    expect(fallback.trace.selectedAgentId).toBe('orchestrator');
+  });
 });

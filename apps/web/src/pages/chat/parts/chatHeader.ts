@@ -20,7 +20,11 @@ export function chatHeaderBadges(sensitivity: ConversationSensitivity, pending: 
     badges.push({ id: 'progress', size: 'sm', dot: true, label, variant: 'info' });
   }
   if (pending?.status === 'streaming') {
-    const label = pending.cancelling ? 'Deteniendo…' : `Generando · ${pending.model ?? ''}`.trim();
+    const label = pending.cancelling
+      ? 'Deteniendo…'
+      : pending.liveStatus?.label
+        ? pending.liveStatus.label
+        : `Generando · ${pending.model ?? ''}`.trim();
     badges.push({ id: 'progress', size: 'sm', dot: true, label, variant: 'accent' });
   }
   return badges;

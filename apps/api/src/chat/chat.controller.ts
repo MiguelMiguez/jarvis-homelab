@@ -32,11 +32,14 @@ import {
 
 const SSE_EVENTS = `Events (\`data\` is JSON):
 - \`user_message\`: the stored user message (MessageDto)
-- \`start\`: { provider, model, locality, messageId } — messageId = the assistant message being generated
+- \`start\`: { provider, model, locality, messageId, agentId?, agentName?, routing?, context?, plan? } — messageId = the assistant message being generated
+- \`thinking\` (0..n): { blockId, stageId?, step, text } — native reasoning/thinking tokens
+- \`status\` (0..n): { phase, label, stageId?, step? } — live execution phase feedback
+- \`stage_update\` (0..n): { stageId, status, summary?, error?, durationMs? } — execution plan stage progress
 - \`delta\` (0..n): { text }
-- \`tool_call\` (0..n): { callId, toolId, arguments }
-- \`tool_result\` (0..n): { callId, toolId, status: succeeded|pending_approval|failed, invocationId?, approvalId?, expiresAt?, errorCode?, message? }
-- \`done\`: { messageId, usage: { promptTokens, completionTokens }, finishReason }
+- \`tool_call\` (0..n): { callId, toolId, arguments, stageId?, step? }
+- \`tool_result\` (0..n): { callId, toolId, status: succeeded|pending_approval|failed, stageId?, durationMs?, invocationId?, approvalId?, expiresAt?, errorCode?, message?, resultPreview? }
+- \`done\`: { messageId, usage: { promptTokens, completionTokens }, finishReason, trace? }
 - or \`error\`: { code, message, retryable } — \`cancelled\` after an explicit cancel. The partial answer IS stored
   (assistant message with status error/cancelled).
 A \`: ping\` comment is sent every 15 s.`;

@@ -2,6 +2,7 @@ import { Bot, FileText, MessagesSquare, User, Wrench, type LucideIcon } from 'lu
 import { Banner } from '../../../components/Banner';
 import { EmptyState } from '../../../components/EmptyState';
 import { ErrorState } from '../../../components/ErrorState';
+import { ExecutionInspector } from '../../../components/ExecutionInspector';
 import { Loader } from '../../../components/Loader';
 import { MessageBubble, type MessageBubbleStatus } from '../../../components/MessageBubble';
 import { MessageList } from '../../../components/MessageList';
@@ -127,6 +128,11 @@ export const ChatThread = ({
             timestamp={formatTime(message.createdAt)}
             dateTime={message.createdAt}
             meta={messageMeta(message)}
+            beforeContent={
+              message.role === 'assistant' && message.trace ? (
+                <ExecutionInspector trace={message.trace} />
+              ) : undefined
+            }
             status={state.status}
             statusText={state.statusText}
             actions={speakable ? speakMessageActions(speech, message.id, message.content) : undefined}
@@ -153,6 +159,15 @@ export const ChatThread = ({
           format="markdown"
           status={PENDING_STATUS[pending.status]}
           statusText={pendingStatusText(pending)}
+          beforeContent={
+            pending.liveTrace || pending.liveStatus || inFlight ? (
+              <ExecutionInspector
+                trace={pending.liveTrace}
+                liveStatus={pending.liveStatus ?? (inFlight ? { phase: 'thinking', label: pendingStatusText(pending) ?? 'Pensando…' } : undefined)}
+                inFlight={inFlight}
+              />
+            ) : undefined
+          }
           meta={[pending.agentName, pending.provider, pending.model, pending.locality === 'cloud' ? 'nube' : pending.locality ? 'local' : undefined]
             .filter(Boolean)
             .join(' · ') || undefined}

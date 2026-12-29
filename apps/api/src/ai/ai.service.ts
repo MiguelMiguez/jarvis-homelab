@@ -30,6 +30,7 @@ export interface AiChatInput {
   sensitivity: DataSensitivity;
   temperature?: number;
   maxOutputTokens?: number;
+  think?: boolean;
   signal: AbortSignal;
   /**
    * Follow-up call of an agent loop already admitted for the same user message: skips only the
@@ -152,11 +153,14 @@ export class AiService {
           tools: input.tools,
           temperature: input.temperature,
           maxOutputTokens: input.maxOutputTokens,
+          think: input.think,
         },
         controller.signal,
       );
       for await (const chunk of stream) {
-        if (chunk.type === 'delta' && firstTokenMs === undefined) firstTokenMs = performance.now() - started;
+        if ((chunk.type === 'delta' || chunk.type === 'thinking') && firstTokenMs === undefined) {
+          firstTokenMs = performance.now() - started;
+        }
         if (chunk.type === 'done') tokenUsage = chunk.usage;
         yield chunk;
       }

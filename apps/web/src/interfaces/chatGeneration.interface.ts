@@ -4,7 +4,17 @@
  * loses a reply in progress; the chat screen only renders the entry of the open conversation.
  */
 
-import type { ChatMessage, ChatStreamEvents, ProviderLocality } from './chat.interface';
+import type {
+  ChatMessage,
+  ChatStreamEvents,
+  ContextThreadingTrace,
+  ExecutionPlanTrace,
+  GenerationLiveStatus,
+  MessageExecutionTrace,
+  ProviderLocality,
+  RoutingDecisionTrace,
+  ThinkingBlockTrace,
+} from './chat.interface';
 import type { SseEvent } from './sse.interface';
 
 export type ToolActivityStatus = 'running' | 'succeeded' | 'pending_approval' | 'failed';
@@ -13,8 +23,15 @@ export interface ToolActivityItem {
   callId: string;
   toolId: string;
   status: ToolActivityStatus;
+  arguments?: Record<string, unknown>;
+  stageId?: string;
+  step?: number;
+  durationMs?: number;
+  invocationId?: string;
   approvalId?: string;
+  errorCode?: string;
   message?: string;
+  resultPreview?: string;
 }
 
 /**
@@ -38,6 +55,12 @@ export interface ConversationGeneration {
   agentName?: string;
   /** Assistant message id, known from `start` (or `done`). */
   messageId?: string;
+  routing?: RoutingDecisionTrace;
+  context?: ContextThreadingTrace;
+  plan?: ExecutionPlanTrace;
+  liveStatus?: GenerationLiveStatus;
+  thinkingBlocks?: ThinkingBlockTrace[];
+  finalTrace?: MessageExecutionTrace;
   toolActivity: ToolActivityItem[];
   /** User message echoed by the server (`user_message`). */
   userMessage: ChatMessage | null;
@@ -97,6 +120,7 @@ export interface SendReplyOptions {
   provider?: string;
   model?: string;
   agentId?: string;
+  think?: boolean;
 }
 
 /** The assistant reply being rendered for the open conversation. */
@@ -111,6 +135,9 @@ export interface PendingReply {
   locality?: ProviderLocality;
   agentName?: string;
   toolActivity?: ToolActivityItem[];
+  liveStatus?: GenerationLiveStatus;
+  liveTrace?: MessageExecutionTrace;
+  startedAt?: string;
   /** Attached to a generation started elsewhere (reload, another tab). */
   resumed?: boolean;
   /** Stop requested, waiting for the server to confirm. */

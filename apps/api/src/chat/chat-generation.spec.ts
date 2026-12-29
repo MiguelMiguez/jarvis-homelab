@@ -48,6 +48,20 @@ describe('ChatGeneration', () => {
     expect(generation.status).toBe('streaming');
   });
 
+  it('merges consecutive thinking chunks of the same blockId in the replay log', () => {
+    const generation = accepted();
+    generation.emit({ event: 'thinking', data: { blockId: 's1_0', stageId: 'stage_1', step: 1, text: 'Paso ' } });
+    generation.emit({ event: 'thinking', data: { blockId: 's1_0', stageId: 'stage_1', step: 1, text: 'uno.' } });
+    generation.emit({ event: 'thinking', data: { blockId: 's1_1', stageId: 'stage_1', step: 2, text: 'Paso dos.' } });
+
+    const seen: ChatStreamEvent[] = [];
+    generation.subscribe((e) => seen.push(e));
+    expect(seen.filter((e) => e.event === 'thinking')).toEqual([
+      { event: 'thinking', data: { blockId: 's1_0', stageId: 'stage_1', step: 1, text: 'Paso uno.' } },
+      { event: 'thinking', data: { blockId: 's1_1', stageId: 'stage_1', step: 2, text: 'Paso dos.' } },
+    ]);
+  });
+
   it('releases its slot before listeners see the terminal event, and replays it to later subscribers', () => {
     const order: string[] = [];
     const generation = accepted(() => order.push('settled'));

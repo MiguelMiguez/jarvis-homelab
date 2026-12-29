@@ -48,11 +48,13 @@
 }
 
 .stat-card__label {
+  min-width: 0;
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   letter-spacing: var(--letter-spacing-wide);
   text-transform: uppercase;
   color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .stat-card__icon {
@@ -139,6 +141,7 @@
 .stat-card__description {
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
+  overflow-wrap: anywhere;
 }
 
 @keyframes stat-card-pulse {

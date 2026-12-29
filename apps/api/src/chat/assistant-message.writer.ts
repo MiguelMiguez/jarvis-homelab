@@ -1,7 +1,8 @@
 import type { Logger } from '@nestjs/common';
 import type { TokenUsage } from '../ai/llm.types.js';
 import type { PrismaService } from '../database/prisma.service.js';
-import type { MessageStatus } from '../generated/prisma/client.js';
+import type { MessageStatus, Prisma } from '../generated/prisma/client.js';
+import type { MessageExecutionTrace } from './chat-trace.types.js';
 
 /** Throttle of the partial reply persisted while generating (ADR-0025). */
 export const PERSIST_INTERVAL_MS = 1_000;
@@ -19,6 +20,7 @@ export interface FinalizeInput {
   usage: TokenUsage;
   errorCode?: string;
   errorMessage?: string;
+  trace?: MessageExecutionTrace;
 }
 
 type MessageClient = Pick<PrismaService, 'message'>;
@@ -82,6 +84,7 @@ export class AssistantMessageWriter {
         errorMessage: input.errorMessage?.slice(0, ERROR_MESSAGE_MAX_CHARS) ?? null,
         promptTokens: input.usage.promptTokens,
         completionTokens: input.usage.completionTokens,
+        ...(input.trace !== undefined && { trace: input.trace as unknown as Prisma.InputJsonValue }),
       },
     });
   }

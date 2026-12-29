@@ -19,6 +19,7 @@ export const MessageBubble = ({
   timestamp,
   dateTime,
   meta,
+  beforeContent,
   status = 'complete',
   statusText,
   avatarIcon: Avatar,
@@ -49,6 +50,7 @@ export const MessageBubble = ({
             </time>
           )}
         </header>
+        {beforeContent}
         {blocks ? (
           <MarkdownContent className="message-bubble__content message-bubble__content--markdown" blocks={blocks} trailing={caret} />
         ) : (
@@ -57,7 +59,9 @@ export const MessageBubble = ({
             {caret}
           </div>
         )}
-        {status === 'pending' && !content && statusText && <p className="message-bubble__pending">{statusText}</p>}
+        {(status === 'pending' || status === 'streaming') && !content && !beforeContent && statusText && (
+          <p className="message-bubble__pending">{statusText}</p>
+        )}
         {(status === 'error' || status === 'cancelled') && statusText && (
           <output className={cx('message-bubble__status', `message-bubble__status--${status}`)}>
             {status === 'error' ? <AlertCircle aria-hidden="true" /> : <Ban aria-hidden="true" />}

@@ -68,4 +68,11 @@ describe('MessageBubble', () => {
     const html = renderWithNotifications({ content: '', format: 'markdown', status: 'streaming' });
     expect(html).toContain('message-bubble__caret');
   });
+
+  it('renders beforeContent slot and shows statusText while streaming empty content without beforeContent', () => {
+    const withBefore = render({ beforeContent: createElement('div', { className: 'inspector-stub' }, 'Trace'), content: 'Ok' });
+    expect(withBefore).toContain('inspector-stub');
+    const streamingEmpty = render({ content: '', status: 'streaming', statusText: 'Ejecutando herramienta…' });
+    expect(streamingEmpty).toContain('Ejecutando herramienta…');
+  });
 });

@@ -34,6 +34,8 @@ export interface ChatRequest {
   tools?: LlmToolSpec[];
   temperature?: number;
   maxOutputTokens?: number;
+  /** Optional per-request override for native reasoning/thinking tokens (Ollama `think`). */
+  think?: boolean;
 }
 
 export interface TokenUsage {
@@ -44,6 +46,7 @@ export interface TokenUsage {
 export type FinishReason = 'stop' | 'length' | 'tool_calls' | 'other';
 
 export type ChatChunk =
+  | { type: 'thinking'; text: string }
   | { type: 'delta'; text: string }
   | { type: 'tool_calls'; calls: ToolCall[] }
   | { type: 'done'; usage: TokenUsage; finishReason: FinishReason };

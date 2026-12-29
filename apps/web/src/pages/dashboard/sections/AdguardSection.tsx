@@ -2,7 +2,6 @@ import { RefreshCw, ShieldCheck } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { Card } from '../../../components/Card';
 import { ErrorState } from '../../../components/ErrorState';
-import { KeyValueList } from '../../../components/KeyValueList';
 import { Loader } from '../../../components/Loader';
 import { Stack } from '../../../components/Stack';
 import { StatCard } from '../../../components/StatCard';
@@ -32,18 +31,20 @@ export const AdguardSection = () => {
         <ErrorState size="sm" message={adguard.error} onRetry={adguard.reload} />
       ) : stats && stats.available ? (
         <Stack gap="md">
-          <StatusBadge
-            size="sm"
-            dot
-            variant={stats.running && stats.protectionEnabled ? 'success' : 'warning'}
-            label={
-              stats.running && stats.protectionEnabled
-                ? 'Protección activa'
-                : stats.running
-                  ? 'Protección en pausa'
-                  : 'Detenido'
-            }
-          />
+          <div className="dashboard-page__badges">
+            <StatusBadge
+              size="sm"
+              dot
+              variant={stats.running && stats.protectionEnabled ? 'success' : 'warning'}
+              label={
+                stats.running && stats.protectionEnabled
+                  ? 'Protección activa'
+                  : stats.running
+                    ? 'Protección en pausa'
+                    : 'Detenido'
+              }
+            />
+          </div>
           <StatCard
             label="Bloqueo DNS"
             value={stats.blockedPercent}
@@ -52,16 +53,19 @@ export const AdguardSection = () => {
             description={`${formatNumber(stats.blockedFiltering)} bloqueadas de ${formatNumber(stats.totalQueries)} · ${stats.avgProcessingMs} ms prom.`}
           />
           {stats.topBlockedDomains.length > 0 && (
-            <KeyValueList
-              dense
-              columns={2}
-              items={stats.topBlockedDomains.map((item) => ({
-                id: item.domain,
-                label: item.domain,
-                value: formatNumber(item.count),
-                mono: true,
-              }))}
-            />
+            <div className="dashboard-page__adguard-list">
+              <h3 className="dashboard-page__adguard-heading">Top dominios bloqueados</h3>
+              <ol className="dashboard-page__adguard-domains">
+                {stats.topBlockedDomains.map((item) => (
+                  <li key={item.domain} className="dashboard-page__adguard-domain">
+                    <code className="dashboard-page__adguard-domain-name" title={item.domain}>
+                      {item.domain}
+                    </code>
+                    <span className="dashboard-page__adguard-domain-count">{formatNumber(item.count)}</span>
+                  </li>
+                ))}
+              </ol>
+            </div>
           )}
         </Stack>
       ) : (

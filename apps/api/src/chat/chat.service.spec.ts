@@ -270,9 +270,11 @@ function collect(generation: ChatGeneration): Promise<ChatStreamEvent[]> {
   });
 }
 
-/** Reply events only (without the user_message/start preamble). */
+/** Reply events only (without the user_message/start preamble or additive status/stage telemetry). */
 async function replyEvents(generation: ChatGeneration): Promise<ChatStreamEvent[]> {
-  return (await collect(generation)).filter((e) => e.event !== 'user_message' && e.event !== 'start');
+  return (await collect(generation)).filter(
+    (e) => e.event !== 'user_message' && e.event !== 'start' && e.event !== 'status' && e.event !== 'stage_update',
+  );
 }
 
 describe('ChatService agent tool-calling loop', () => {
@@ -308,7 +310,12 @@ describe('ChatService agent tool-calling loop', () => {
       conversationId: CONV_ID,
       providerLocality: 'local',
     });
-    expect(events.map((e) => e.event)).toEqual(['tool_call', 'tool_result', 'delta', 'done']);
+    expect(events.map((e) => e.event).filter((name) => name !== 'status' && name !== 'stage_update')).toEqual([
+      'tool_call',
+      'tool_result',
+      'delta',
+      'done',
+    ]);
     expect(events[1]).toMatchObject({ event: 'tool_result', data: { status: 'succeeded', invocationId: 'inv-1' } });
     expect(events[3]).toMatchObject({
       event: 'done',
@@ -610,7 +617,11 @@ describe('ChatService server-side generation (ADR-0025)', () => {
     await generation.settled;
 
     expect(generation.signal.aborted).toBe(false);
-    expect(received.map((e) => e.event)).toEqual(['user_message', 'start', 'delta']);
+    expect(received.filter((e) => e.event !== 'stage_update' && e.event !== 'status').map((e) => e.event)).toEqual([
+      'user_message',
+      'start',
+      'delta',
+    ]);
     expect(generation.outcome).toBe('complete');
     expect(lastUpdate()).toMatchObject({
       content: 'uno dos tres',
@@ -696,7 +707,8 @@ describe('ChatService server-side generation (ADR-0025)', () => {
     second.end();
     const events = await resumed;
 
-    expect(events.map((e) => e.event)).toEqual([
+    const coreEvents = events.filter((e) => e.event !== 'status' && e.event !== 'stage_update');
+    expect(coreEvents.map((e) => e.event)).toEqual([
       'user_message',
       'start',
       'delta',
@@ -706,10 +718,10 @@ describe('ChatService server-side generation (ADR-0025)', () => {
       'delta',
       'done',
     ]);
-    expect(events[0]).toMatchObject({ data: { role: 'user', content: 'Estado del server' } });
-    expect(events[2]).toEqual({ event: 'delta', data: { text: 'Dejame revisar. ' } });
-    expect(events[5]).toEqual({ event: 'delta', data: { text: 'Todo bien' } });
-    expect(events[6]).toEqual({ event: 'delta', data: { text: '.' } });
+    expect(coreEvents[0]).toMatchObject({ data: { role: 'user', content: 'Estado del server' } });
+    expect(coreEvents[2]).toEqual({ event: 'delta', data: { text: 'Dejame revisar. ' } });
+    expect(coreEvents[5]).toEqual({ event: 'delta', data: { text: 'Todo bien' } });
+    expect(coreEvents[6]).toEqual({ event: 'delta', data: { text: '.' } });
     expect(generation.content).toBe('Dejame revisar. Todo bien.');
     // Finished: nothing left to resume.
     await expect(service.findActiveGeneration(USER, CONV_ID)).resolves.toBeUndefined();
@@ -774,9 +786,11 @@ describe('ChatService server-side generation (ADR-0025)', () => {
     expect((error as HttpException).getResponse()).toMatchObject({ code: 'too_many_generations' });
     expect(generations.countForUser(USER.id)).toBe(1);
 
+    a.push({ type: 'delta', text: 'uno ok' });
     a.end();
     await generation.settled;
     const next = await service.startReply(USER, CONV_B, { content: 'dos' });
+    b.push({ type: 'delta', text: 'dos ok' });
     b.end();
     await next.settled;
   });
@@ -822,6 +836,7 @@ describe('toMessageDto', () => {
     model: 'm',
     promptTokens: null,
     completionTokens: null,
+    trace: null,
     createdAt: new Date('2026-12-24T12:00:00Z'),
   };
 
@@ -1144,5 +1159,145 @@ describe('ChatService.list search (q) and summarize', () => {
     });
     const toolMsg = capturedInputs[1]?.messages.find((m) => m.role === 'tool' && m.toolCallId === 'c1');
     expect(toolMsg?.content).toContain('projectId: must be a UUID');
+  });
+
+  it('captures thinking events and persists them in the message trace', async () => {
+    const { service, lastUpdate } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'thinking', text: 'Pensando la respuesta.' },
+        { type: 'delta', text: 'Hola!' },
+        { type: 'done', usage: { promptTokens: 12, completionTokens: 6 }, finishReason: 'stop' },
+      ],
+    ]);
+
+    const events = await replyEvents(await service.startReply(USER, CONV_ID, { content: 'hola', think: true }));
+    expect(events.some((e) => e.event === 'thinking' && e.data.text === 'Pensando la respuesta.')).toBe(true);
+    const doneEvent = events.find((e) => e.event === 'done');
+    expect(doneEvent?.data.trace?.thinking).toHaveLength(1);
+    expect(lastUpdate().trace).toMatchObject({
+      version: 1,
+      thinking: [expect.objectContaining({ text: 'Pensando la respuesta.' })],
+    });
+  });
+
+  it('recovers from an empty model response instead of saving an empty complete message', async () => {
+    const { service, lastUpdate } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'done', usage: { promptTokens: 10, completionTokens: 0 }, finishReason: 'stop' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: 'Respuesta recuperada.' },
+        { type: 'done', usage: { promptTokens: 20, completionTokens: 5 }, finishReason: 'stop' },
+      ],
+    ]);
+
+    const events = await replyEvents(await service.startReply(USER, CONV_ID, { content: 'decime algo' }));
+    const text = events
+      .filter((e) => e.event === 'delta')
+      .map((e) => e.data.text)
+      .join('');
+    expect(text).toBe('Respuesta recuperada.');
+    expect(lastUpdate().trace).toMatchObject({ guardInterventions: 1 });
+  });
+
+  it('executes a 3-item mutation batch in staged_batch mode and returns a verified summary', async () => {
+    const { service, tools, capturedInputs } = makeDeps('local', [
+      // Stage 1 (items 1-2)
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        {
+          type: 'tool_calls',
+          calls: [
+            { id: 'c1', name: 'memory.remember', arguments: {} },
+            { id: 'c2', name: 'memory.remember', arguments: {} },
+          ],
+        },
+        { type: 'done', usage: { promptTokens: 30, completionTokens: 10 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: 'Etapa 1 lista.' },
+        { type: 'done', usage: { promptTokens: 40, completionTokens: 6 }, finishReason: 'stop' },
+      ],
+      // Stage 2 (item 3)
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        {
+          type: 'tool_calls',
+          calls: [{ id: 'c3', name: 'memory.remember', arguments: {} }],
+        },
+        { type: 'done', usage: { promptTokens: 30, completionTokens: 8 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: 'Etapa 2 lista.' },
+        { type: 'done', usage: { promptTokens: 40, completionTokens: 6 }, finishReason: 'stop' },
+      ],
+    ]);
+
+    tools.invoke
+      .mockResolvedValueOnce({ invocationId: 'i1', toolId: 'memory.remember', status: 'succeeded', result: { id: 'm1' } })
+      .mockResolvedValueOnce({ invocationId: 'i2', toolId: 'memory.remember', status: 'succeeded', result: { id: 'm2' } })
+      .mockResolvedValueOnce({ invocationId: 'i3', toolId: 'memory.remember', status: 'succeeded', result: { id: 'm3' } });
+
+    const prompt = [
+      'Guardá exactamente estos 3 recuerdos:',
+      '1. category: "fact", content: "Uno"',
+      '2. category: "fact", content: "Dos"',
+      '3. category: "fact", content: "Tres"',
+    ].join('\n');
+
+    const events = await collect(await service.startReply(USER, CONV_ID, { content: prompt }));
+    const startEvent = events.find((e) => e.event === 'start');
+    expect(startEvent?.data.plan?.strategy).toBe('staged_batch');
+    expect(startEvent?.data.plan?.totalStages).toBe(2);
+    expect(tools.invoke).toHaveBeenCalledTimes(3);
+    // Stage 1 only got items 1-2, NOT item 3
+    const firstUserMsg = capturedInputs[0]?.messages.at(-1)?.content ?? '';
+    expect(firstUserMsg).toContain('Uno');
+    expect(firstUserMsg).toContain('Dos');
+    expect(firstUserMsg).not.toContain('Tres');
+    // Final text is the server-verified batch summary
+    const finalText = events
+      .filter((e) => e.event === 'delta')
+      .map((e) => e.data.text)
+      .join('');
+    expect(finalText).toContain('Acciones ejecutadas y verificadas (3)');
+    const doneEvent = events.find((e) => e.event === 'done');
+    expect(doneEvent?.data.trace?.verifiedMutations).toBe(3);
+    expect(doneEvent?.data.trace?.plan.stages.every((s) => s.status === 'completed')).toBe(true);
+  });
+
+  it('intercepts plural hallucinated confirmations and forces a corrective retry', async () => {
+    const { service, tools } = makeDeps('local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: 'Recuerdos guardados con éxito:\n- Uno\n- Dos' },
+        { type: 'done', usage: { promptTokens: 20, completionTokens: 10 }, finishReason: 'stop' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'tool_calls', calls: [{ id: 'w1', name: 'memory.remember', arguments: {} }] },
+        { type: 'done', usage: { promptTokens: 30, completionTokens: 8 }, finishReason: 'tool_calls' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: 'Guardado real.' },
+        { type: 'done', usage: { promptTokens: 35, completionTokens: 5 }, finishReason: 'stop' },
+      ],
+    ]);
+    tools.invoke.mockResolvedValueOnce({ invocationId: 'i1', toolId: 'memory.remember', status: 'succeeded', result: { id: 'm1' } });
+
+    const events = await replyEvents(await service.startReply(USER, CONV_ID, { content: 'Guardá este recuerdo: Uno' }));
+    const text = events
+      .filter((e) => e.event === 'delta')
+      .map((e) => e.data.text)
+      .join('');
+    expect(tools.invoke).toHaveBeenCalledTimes(1);
+    expect(text).toBe('Guardado real.');
+    expect(text).not.toContain('Recuerdos guardados con éxito');
   });
 });

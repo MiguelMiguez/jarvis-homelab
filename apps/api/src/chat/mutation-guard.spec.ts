@@ -1,4 +1,9 @@
-import { claimsUnverifiedMutation, hasMutationIntent } from './mutation-guard.js';
+import {
+  claimsUnverifiedMutation,
+  extractExpectedMutationCount,
+  extractStructuredListItems,
+  hasMutationIntent,
+} from './mutation-guard.js';
 
 describe('mutation-guard', () => {
   it('detects explicit mutation intents across personal, productivity, home and media targets', () => {
@@ -21,7 +26,7 @@ describe('mutation-guard', () => {
     expect(hasMutationIntent('resumí esta conversación')).toBe(false);
   });
 
-  it('flags hallucinated mutation confirmations', () => {
+  it('flags singular and plural hallucinated mutation confirmations', () => {
     expect(
       claimsUnverifiedMutation(
         '✅ Recordatorio creado correctamente:\nTítulo: No puedo crear tareas\nFecha y hora: 2026-12-29 a las 15:00 UTC',
@@ -30,6 +35,11 @@ describe('mutation-guard', () => {
     expect(claimsUnverifiedMutation('Listo, ya creé la tarea en el proyecto.')).toBe(true);
     expect(claimsUnverifiedMutation('Se actualizó el recordatorio con el nuevo título.')).toBe(true);
     expect(claimsUnverifiedMutation('Ya prendí la tele del living.')).toBe(true);
+    expect(claimsUnverifiedMutation('Proyectos creados con éxito:\n\nACA\nARGSOFT')).toBe(true);
+    expect(claimsUnverifiedMutation('Recuerdos guardados con éxito:\n\nJarvis Homelab')).toBe(true);
+    expect(claimsUnverifiedMutation('Notas creadas con éxito:\n\nRunbook')).toBe(true);
+    expect(claimsUnverifiedMutation('Se crearon los 3 proyectos y se guardaron los recuerdos.')).toBe(true);
+    expect(claimsUnverifiedMutation('Hemos creado las automatizaciones pedidas.')).toBe(true);
   });
 
   it('does not flag honest errors, inability or approval-required replies', () => {
@@ -37,7 +47,33 @@ describe('mutation-guard', () => {
     expect(claimsUnverifiedMutation('No pude eliminar el recordatorio porque no se encontró.')).toBe(false);
     expect(claimsUnverifiedMutation('No tengo acceso a la tele.')).toBe(false);
     expect(claimsUnverifiedMutation('No se creó ningún recordatorio.')).toBe(false);
+    expect(claimsUnverifiedMutation('No se crearon los proyectos ni se guardaron los recuerdos.')).toBe(false);
     expect(claimsUnverifiedMutation('La acción quedó pendiente de aprobación en Aprobaciones.')).toBe(false);
     expect(claimsUnverifiedMutation('No se encontraron recordatorios pendientes.')).toBe(false);
+  });
+
+  it('extracts structured list items and real expected mutation counts', () => {
+    const partialBatch = [
+      'Guardá exactamente estos 5 recuerdos usando memory.remember:',
+      '',
+      '3. category: "decision", kind: "decision", project: "ACA", content: "Uno"',
+      '4. category: "project", kind: "fact", project: "ARGSOFT", content: "Dos"',
+    ].join('\n');
+    const parsed = extractStructuredListItems(partialBatch);
+    expect(parsed?.items).toHaveLength(2);
+    expect(parsed?.preamble).toContain('memory.remember');
+    // Must count the 2 actual items present, NOT the "5" in the preamble.
+    expect(extractExpectedMutationCount(partialBatch)).toBe(2);
+
+    const singleNoteWithBullets = [
+      'Creá una nota con estos 3 puntos:',
+      '1. Comprar pan',
+      '2. Comprar leche',
+      '3. Comprar café',
+    ].join('\n');
+    expect(extractExpectedMutationCount(singleNoteWithBullets)).toBe(1);
+
+    expect(extractExpectedMutationCount('Creá el proyecto Jarvis Homelab')).toBe(1);
+    expect(extractExpectedMutationCount('¿Qué hora es?')).toBe(0);
   });
 });
