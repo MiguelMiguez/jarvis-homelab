@@ -134,4 +134,24 @@ describe('buildExecutionPlan', () => {
     expect(plan.totalStages).toBe(2);
     expect(plan.stages.map((s) => s.agentId)).toEqual(['research', 'workspace']);
   });
+
+  it('propagates previous-stage domain context to follow-up clauses without explicit domain keywords', () => {
+    const prompt = [
+      'Hacé esto en orden:',
+      '1. Buscá la página de arquitectura en Notion',
+      '2. Después actualizá el título de esa página',
+    ].join('\n');
+
+    const { plan } = buildExecutionPlan({
+      userMessage: prompt,
+      primaryAgent: agents.resolve('auto', prompt),
+      recentUserMessages: [],
+      hasTools: true,
+      voiceMode: false,
+      agents,
+    });
+
+    expect(plan.strategy).toBe('staged_multi_objective');
+    expect(plan.stages.map((s) => s.agentId)).toEqual(['workspace', 'workspace']);
+  });
 });

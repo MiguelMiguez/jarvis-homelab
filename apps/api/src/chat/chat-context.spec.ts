@@ -2,11 +2,13 @@ import type { PersonalPromptContext } from '../profile/profile.service.js';
 import {
   HISTORY_MAX_CHARS,
   HISTORY_MAX_MESSAGES,
+  HISTORY_MIN_BUDGET_CHARS,
   HISTORY_SINGLE_MSG_MAX_CHARS,
   SYSTEM_PROMPT,
   buildContext,
   buildContextWithStats,
   buildSystemPrompt,
+  stripThinkTags,
   titleFrom,
 } from './chat-context.js';
 import { formatSseEvent } from './sse.js';
@@ -127,6 +129,30 @@ describe('buildContext', () => {
     expect(result.messages.some((m) => m.role === 'assistant' && m.toolCalls?.[0]?.name === 'productivity.create_project')).toBe(true);
     expect(result.messages.some((m) => m.role === 'tool' && m.name === 'productivity.create_project')).toBe(true);
     expect(result.messages[0]?.content).toContain('Nunca imites confirmaciones textuales');
+  });
+
+  it('strips <think> blocks from historical messages and dynamically budgets history against tool schemas', () => {
+    expect(stripThinkTags('<think>razonamiento interno</think>\nRespuesta limpia.')).toBe('Respuesta limpia.');
+    expect(stripThinkTags('Inicio <think>sin cerrar')).toBe('Inicio');
+
+    const history = Array.from({ length: 10 }, (_, i) => ({
+      role: i % 2 === 0 ? ('user' as const) : ('assistant' as const),
+      content: i % 2 === 0 ? `pregunta ${i} ${'a'.repeat(400)}` : `<think>secreto ${i}</think>respuesta ${i} ${'b'.repeat(400)}`,
+    }));
+
+    const tight = buildContextWithStats(history, 'nueva pregunta', undefined, {
+      hasTools: true,
+      hasPersonalTools: false,
+      toolSchemasChars: 35_000,
+      contextWindowTokens: 16_384,
+    });
+    expect(tight.stats.toolSchemaChars).toBe(35_000);
+    expect(tight.stats.historyBudgetChars).toBeLessThan(HISTORY_MAX_CHARS);
+    expect(tight.stats.historyBudgetChars).toBeGreaterThanOrEqual(HISTORY_MIN_BUDGET_CHARS - 'nueva pregunta'.length);
+    for (const msg of tight.messages) {
+      expect(msg.content).not.toContain('<think>');
+      expect(msg.content).not.toContain('secreto');
+    }
   });
 });
 

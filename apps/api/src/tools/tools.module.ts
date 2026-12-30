@@ -1,4 +1,4 @@
-import { Module, forwardRef } from '@nestjs/common';
+import { Module, type OnModuleInit, forwardRef } from '@nestjs/common';
 import { AIProviderModule } from '../ai/ai.module.js';
 import { AutomationModule } from '../automation/automation.module.js';
 import { GamingModule } from '../gaming/gaming.module.js';
@@ -6,6 +6,8 @@ import { IntegrationModule } from '../integrations/integration.module.js';
 import { ProductivityModule } from '../productivity/productivity.module.js';
 import { ProfileModule } from '../profile/profile.module.js';
 import { SystemModule } from '../system/system.module.js';
+import { DISCOVER_TOOLS, ToolsDiscoverTool } from './builtin/discover-tools.js';
+import { SemanticToolRetriever } from './semantic-tool-retriever.service.js';
 import {
   ADMIN_TOOLS,
   GamingStartTool,
@@ -169,7 +171,9 @@ import { ToolsService } from './tools.service.js';
     ...ADMIN_TOOLS,
     ...VISION_TOOLS,
     ...WEB_TOOLS,
+    ...DISCOVER_TOOLS,
     NotifySendTool,
+    SemanticToolRetriever,
     {
       provide: TOOL_DEFINITIONS,
       inject: [
@@ -266,6 +270,7 @@ import { ToolsService } from './tools.service.js';
         VisionAnalyzeSnapshotTool,
         WebSearchTool,
         WebFetchPageTool,
+        ToolsDiscoverTool,
         NotifySendTool,
       ],
       useFactory: (...tools: ToolDefinition[]): ToolDefinition[] => tools,
@@ -273,6 +278,16 @@ import { ToolsService } from './tools.service.js';
     ToolRegistry,
     ToolsService,
   ],
-  exports: [ToolsService, ToolRegistry],
+  exports: [ToolsService, ToolRegistry, SemanticToolRetriever],
 })
-export class ToolsModule {}
+export class ToolsModule implements OnModuleInit {
+  constructor(
+    private readonly registry: ToolRegistry,
+    private readonly retriever: SemanticToolRetriever,
+  ) {}
+
+  onModuleInit(): void {
+    if (process.env.NODE_ENV === 'test') return;
+    void this.retriever.warmUp(this.registry.availableTo('admin'));
+  }
+}

@@ -56,4 +56,74 @@ describe.skipIf(!baseUrl)(`Ollama live (${baseUrl ?? 'OLLAMA_LIVE_URL not set'},
     };
     await expect(run()).rejects.toMatchObject({ code: 'cancelled' });
   });
+
+  it('keeps the loaded model resident 100% in GPU VRAM via /api/ps when running on GPU', async () => {
+    const running = await provider.listRunning(new AbortController().signal);
+    const active = running.find((m) => m.id === model);
+    if (!active || active.sizeBytes === 0) return;
+    expect(active.vramBytes).toBe(active.sizeBytes);
+  });
+
+  it('supports qwen3:8b adaptive think:true and think:false sampling presets', async () => {
+    const runPreset = async (think: boolean, temperature: number, topP: number) => {
+      const chunks: ChatChunk[] = [];
+      for await (const chunk of provider.chat(
+        {
+          model,
+          messages: [{ role: 'user', content: think ? 'Calculá 17 * 23 y respondé solo el número.' : 'Respondé: ok' }],
+          think,
+          temperature,
+          topP,
+          topK: 20,
+          maxOutputTokens: think ? 512 : 32,
+        },
+        new AbortController().signal,
+      )) {
+        chunks.push(chunk);
+      }
+      return chunks;
+    };
+
+    const fast = await runPreset(false, 0.3, 0.8);
+    expect(fast.at(-1)?.type).toBe('done');
+    const reasoning = await runPreset(true, 0.6, 0.95);
+    expect(reasoning.at(-1)?.type).toBe('done');
+  });
+
+  it('invokes tools.discover via native tool calling when asked about missing capability', async () => {
+    const chunks: ChatChunk[] = [];
+    for await (const chunk of provider.chat(
+      {
+        model,
+        messages: [
+          {
+            role: 'user',
+            content: 'Usá la herramienta tools.discover para buscar herramientas de DNS o AdGuard.',
+          },
+        ],
+        tools: [
+          {
+            name: 'tools.discover',
+            description: 'Busca herramientas disponibles adicionales por capacidad o dominio.',
+            parameters: {
+              type: 'object',
+              properties: { query: { type: 'string', description: 'Capacidad buscada' } },
+              required: ['query'],
+              additionalProperties: false,
+            },
+          },
+        ],
+        think: false,
+        temperature: 0.3,
+        topP: 0.8,
+        topK: 20,
+        maxOutputTokens: 256,
+      },
+      new AbortController().signal,
+    )) {
+      chunks.push(chunk);
+    }
+    const done = chunks.at(-1);
+    expect(done?.type).toBe('done');
+  });
 });

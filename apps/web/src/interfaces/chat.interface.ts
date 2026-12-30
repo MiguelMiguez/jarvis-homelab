@@ -54,6 +54,12 @@ export interface RoutingCandidateTrace {
   matchedKeywords: string[];
 }
 
+export interface SemanticToolCandidateTrace {
+  toolId: string;
+  score: number;
+  source: 'semantic' | 'lexical' | 'hybrid';
+}
+
 export interface RoutingDecisionTrace {
   requested: string;
   selectedAgentId: string;
@@ -63,6 +69,8 @@ export interface RoutingDecisionTrace {
   candidates: RoutingCandidateTrace[];
   composedAgents?: { id: string; name: string }[];
   offeredTools: string[];
+  semanticToolCandidates?: SemanticToolCandidateTrace[];
+  unlockedTools?: string[];
   unconfiguredIntegrations?: string[];
 }
 
@@ -74,6 +82,8 @@ export interface ContextThreadingTrace {
   memoriesCount: number;
   knowledgeChunksCount: number;
   remindersCount: number;
+  historyBudgetChars?: number;
+  toolSchemaChars?: number;
   locality: ProviderLocality;
   sensitivity: ConversationSensitivity;
 }
@@ -102,7 +112,7 @@ export interface ExecutionPlanTrace {
   stages: ExecutionPlanStage[];
 }
 
-export type ToolTraceStatus = 'succeeded' | 'pending_approval' | 'failed';
+export type ToolTraceStatus = 'succeeded' | 'pending_approval' | 'deferred' | 'failed';
 
 export interface ToolExecutionTraceItem {
   callId: string;

@@ -9,6 +9,10 @@ export interface ToolCall {
   id: string;
   name: string;
   arguments: Record<string, unknown>;
+  /** Set when the provider emitted malformed or non-object JSON arguments (never silently coerced to `{}`). */
+  parseError?: string;
+  /** Truncated raw argument string preserved for structured self-correction feedback. */
+  rawArguments?: string;
 }
 
 export interface LlmToolSpec {
@@ -33,6 +37,8 @@ export interface ChatRequest {
   messages: ChatMessage[];
   tools?: LlmToolSpec[];
   temperature?: number;
+  topP?: number;
+  topK?: number;
   maxOutputTokens?: number;
   /** Optional per-request override for native reasoning/thinking tokens (Ollama `think`). */
   think?: boolean;

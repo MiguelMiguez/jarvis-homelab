@@ -60,23 +60,52 @@ function toOllamaMessages(messages: ChatRequest['messages']): Record<string, unk
   });
 }
 
-function parseOllamaToolCalls(raw: OllamaToolCall[], offset: number): { id: string; name: string; arguments: Record<string, unknown> }[] {
-  const calls: { id: string; name: string; arguments: Record<string, unknown> }[] = [];
+export function parseOllamaToolCalls(
+  raw: OllamaToolCall[],
+  offset: number,
+): { id: string; name: string; arguments: Record<string, unknown>; parseError?: string; rawArguments?: string }[] {
+  const calls: { id: string; name: string; arguments: Record<string, unknown>; parseError?: string; rawArguments?: string }[] = [];
   for (let i = 0; i < raw.length; i++) {
     const fn = raw[i]?.function;
     if (!fn?.name) continue;
     let args: Record<string, unknown> = {};
+    let parseError: string | undefined;
+    let rawArguments: string | undefined;
     if (typeof fn.arguments === 'string') {
-      try {
-        const parsed: unknown = JSON.parse(fn.arguments);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) args = parsed as Record<string, unknown>;
-      } catch {
-        args = {};
+      const trimmed = fn.arguments.trim();
+      if (trimmed.length > 0) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            args = parsed as Record<string, unknown>;
+          } else {
+            parseError = 'Tool arguments must be a JSON object';
+            rawArguments = trimmed.slice(0, 500);
+          }
+        } catch (err) {
+          parseError = `Malformed JSON arguments: ${err instanceof Error ? err.message : 'parse error'}`;
+          rawArguments = trimmed.slice(0, 500);
+        }
       }
-    } else if (fn.arguments && typeof fn.arguments === 'object' && !Array.isArray(fn.arguments)) {
-      args = fn.arguments;
+    } else if (fn.arguments !== undefined && fn.arguments !== null) {
+      if (typeof fn.arguments === 'object' && !Array.isArray(fn.arguments)) {
+        args = fn.arguments;
+      } else {
+        parseError = 'Tool arguments must be a JSON object';
+        try {
+          rawArguments = JSON.stringify(fn.arguments).slice(0, 500);
+        } catch {
+          rawArguments = '[unserializable]';
+        }
+      }
     }
-    calls.push({ id: raw[i]?.id ?? `ollama_call_${offset + i}`, name: fn.name, arguments: args });
+    calls.push({
+      id: raw[i]?.id ?? `ollama_call_${offset + i}`,
+      name: fn.name,
+      arguments: args,
+      ...(parseError !== undefined && { parseError }),
+      ...(rawArguments !== undefined && { rawArguments }),
+    });
   }
   return calls;
 }
@@ -154,6 +183,8 @@ export class OllamaProvider implements LlmProvider {
           options: {
             ...(this.config.numCtx !== undefined && { num_ctx: this.config.numCtx }),
             ...(request.temperature !== undefined && { temperature: request.temperature }),
+            ...(request.topP !== undefined && { top_p: request.topP }),
+            ...(request.topK !== undefined && { top_k: request.topK }),
             ...(request.maxOutputTokens !== undefined && { num_predict: request.maxOutputTokens }),
           },
         }),

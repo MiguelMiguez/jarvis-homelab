@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
-import { AgentRegistry } from '../agents/agent-registry.js';
+import { AgentRegistry, DISCOVER_TOOL_ID } from '../agents/agent-registry.js';
 import type { AgentProfile } from '../agents/agent.types.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AiService, GAMING_HOLD_PROVIDER, type AiStreamEvent } from '../ai/ai.service.js';
@@ -18,10 +18,11 @@ import type { Conversation, Message } from '../generated/prisma/client.js';
 import { ProfileService, type PersonalPromptContext } from '../profile/profile.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { ToolError } from '../tools/tool-error.js';
+import { MAX_DISCOVERED_TOOLS_PER_CALL, MAX_TOTAL_STAGE_TOOLS } from '../tools/semantic-tool-retriever.service.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
 import { ToolsService } from '../tools/tools.service.js';
 import { AssistantMessageWriter } from './assistant-message.writer.js';
-import { HISTORY_MAX_MESSAGES, buildContextWithStats, titleFrom } from './chat-context.js';
+import { HISTORY_MAX_MESSAGES, buildContextWithStats, stripThinkTags, titleFrom } from './chat-context.js';
 import { INTERRUPTED_CODE, INTERRUPTED_MESSAGE } from './chat-generation-recovery.service.js';
 import { ChatGenerationRegistry } from './chat-generation.registry.js';
 import type { ChatGeneration, ErrorStreamEvent, ReplyEvent, TerminalEvent } from './chat-generation.js';
@@ -33,10 +34,20 @@ import {
   type MessageExecutionTrace,
   type PlanStageStatus,
   type RoutingDecisionTrace,
+  type RoutingMode,
+  type SemanticToolCandidateTrace,
   type ToolExecutionTraceItem,
 } from './chat-trace.types.js';
 import { buildExecutionPlan, type StageExecutionSpec } from './execution-planner.js';
 import { claimsUnverifiedMutation, hasMutationIntent } from './mutation-guard.js';
+import {
+  buildStageHandoffEntry,
+  extractVerifiedEntities,
+  formatStageHandoffJson,
+  type StageHandoffEntry,
+  type StageVerifiedEntity,
+} from './stage-handoff.js';
+import { resolveSamplingPolicy } from './thinking-policy.js';
 import type {
   ConversationDetailDto,
   ConversationDto,
@@ -58,7 +69,7 @@ const SUMMARIZE_MAX_INPUT_CHARS = 18_000;
 const SUMMARY_MAX_CHARS = 4_000;
 const PLACEHOLDER_TITLE = '';
 /** Maximum LLM ↔ tool round-trips per user message. */
-export const MAX_AGENT_STEPS = 5;
+export const MAX_AGENT_STEPS = 8;
 /** Max characters of one tool result fed back to the model (several must fit a ~16k-token context). */
 export const MAX_TOOL_MESSAGE_CHARS = 5_000;
 export const TOOL_MESSAGE_TRUNCATION_MARKER = '…[truncado]';
@@ -158,6 +169,60 @@ function throwIfAborted(signal: AbortSignal): void {
 
 const MAX_GUARD_RETRIES = 2;
 
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
+}
+
+function summarizeExpectedParameters(
+  toolId: string,
+  stageSpecs: readonly LlmToolSpec[],
+  allTools: ReturnType<ToolRegistry['availableTo']>,
+): { required: string[]; properties: Record<string, string> } | undefined {
+  const params =
+    stageSpecs.find((s) => s.name === toolId)?.parameters ??
+    allTools.find((t) => t.id === toolId)?.parameters;
+  if (!params) return undefined;
+  const properties: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params.properties ?? {})) {
+    const type = typeof v.type === 'string' ? v.type : 'unknown';
+    const desc = typeof v.description === 'string' ? ` (${v.description.slice(0, 80)})` : '';
+    properties[k] = `${type}${desc}`;
+  }
+  return { required: params.required ?? [], properties };
+}
+
+function isEmptyReadResult(result: unknown): boolean {
+  if (Array.isArray(result)) return result.length === 0;
+  if (!result || typeof result !== 'object') return false;
+  const rec = result as Record<string, unknown>;
+  if (rec.count === 0 || rec.total === 0) return true;
+  for (const key of ['items', 'results', 'pages', 'files', 'entities', 'repos', 'issues', 'tasks', 'projects', 'notes', 'reminders', 'memories', 'events']) {
+    if (Array.isArray(rec[key]) && rec[key].length === 0) return true;
+  }
+  return false;
+}
+
+function buildRecoveryHint(toolId: string, errorCode: string, message: string): string | undefined {
+  if (errorCode === 'tool_not_found') {
+    return 'Usá tools.discover con la capacidad buscada para encontrar el nombre exacto de la herramienta disponible.';
+  }
+  if (errorCode === 'loop_detected') {
+    return 'No repitas la misma llamada fallida. Cambiá los argumentos, buscá un ID real primero o informá el bloqueo con honestidad.';
+  }
+  if (errorCode === 'invalid_arguments' || /not found|no encontrad|uuid/i.test(message)) {
+    if (/not found|no encontrad|uuid/i.test(message)) {
+      return `No se encontró la entidad o el ID es inválido para ${toolId}. Primero listá/buscá las entidades reales (o usá tools.discover si falta la herramienta de listado) y reintentá con el ID verificado.`;
+    }
+    return `Corregí los argumentos de ${toolId} según expectedParameters (JSON válido, tipos exactos, sin propiedades extra) antes de reintentar.`;
+  }
+  return undefined;
+}
+
+const DETERMINISTIC_FAILURE_CODES = new Set(['invalid_arguments', 'tool_not_found', 'forbidden']);
+
 function extractResultLabel(toolId: string, result: unknown): string {
   if (result && typeof result === 'object' && !Array.isArray(result)) {
     const rec = result as Record<string, unknown>;
@@ -226,6 +291,7 @@ interface StageRunResult {
   pendingApprovals: ToolExecutionTraceItem[];
   failedTools: ToolExecutionTraceItem[];
   readResultsSummary: string[];
+  verifiedEntities: StageVerifiedEntity[];
   summary: string;
   error?: string;
 }
@@ -236,17 +302,40 @@ interface ScopedTools {
   readToolIds: Set<string>;
   writeToolIds: Set<string>;
   unconfiguredIntegrations: string[];
+  semanticToolCandidates: SemanticToolCandidateTrace[];
 }
 
-function scopeTools(
-  allRoleAndLocalityTools: ReturnType<ToolRegistry['availableTo']>,
-  agent: AgentProfile | undefined,
-  agents: AgentRegistry | undefined,
-): ScopedTools {
-  const agentScopedTools =
-    agent && agents ? agents.filterTools(agent, allRoleAndLocalityTools) : allRoleAndLocalityTools;
-  const offeredTools = agentScopedTools.filter((t) => t.isAvailable?.() !== false);
-  const unavailableTools = agentScopedTools.filter((t) => t.isAvailable?.() === false);
+async function selectScopedTools(params: {
+  allRoleAndLocalityTools: ReturnType<ToolRegistry['availableTo']>;
+  agent: AgentProfile | undefined;
+  agents: AgentRegistry | undefined;
+  routingMode: RoutingMode;
+  userMessage: string;
+  signal?: AbortSignal;
+}): Promise<ScopedTools> {
+  const { allRoleAndLocalityTools, agent, agents, routingMode, userMessage, signal } = params;
+  let offeredTools: ReturnType<ToolRegistry['availableTo']>;
+  let unavailableTools: ReturnType<ToolRegistry['availableTo']>;
+  let semanticToolCandidates: SemanticToolCandidateTrace[] = [];
+
+  if (agent && agents && typeof agents.selectToolsForTurn === 'function') {
+    const selected = await agents.selectToolsForTurn({
+      agent,
+      routingMode,
+      userMessage,
+      candidates: allRoleAndLocalityTools,
+      signal,
+    });
+    offeredTools = selected.offeredTools;
+    unavailableTools = selected.unavailableTools;
+    semanticToolCandidates = selected.semanticToolCandidates;
+  } else {
+    const agentScopedTools =
+      agent && agents ? agents.filterTools(agent, allRoleAndLocalityTools) : allRoleAndLocalityTools;
+    offeredTools = agentScopedTools.filter((t) => t.isAvailable?.() !== false);
+    unavailableTools = agentScopedTools.filter((t) => t.isAvailable?.() === false);
+  }
+
   return {
     offeredTools,
     toolSpecs: offeredTools.map((t) => ({
@@ -257,7 +346,54 @@ function scopeTools(
     readToolIds: new Set(offeredTools.filter((t) => t.category === 'read').map((t) => t.id)),
     writeToolIds: new Set(offeredTools.filter((t) => t.category === 'write').map((t) => t.id)),
     unconfiguredIntegrations: collectUnconfiguredIntegrations(unavailableTools),
+    semanticToolCandidates,
   };
+}
+
+function unlockDiscoveredTools(
+  ctx: AgentContext,
+  stage: { toolSpecs: LlmToolSpec[]; readToolIds: Set<string>; writeToolIds: Set<string> },
+  result: unknown,
+): string[] {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return [];
+  const matches = (result as { matches?: unknown }).matches;
+  if (!Array.isArray(matches)) return [];
+
+  const permittedById = new Map(
+    ctx.allRoleAndLocalityTools
+      .filter((t) => t.isAvailable?.() !== false && t.id !== DISCOVER_TOOL_ID)
+      .map((t) => [t.id, t]),
+  );
+  const existing = new Set(stage.toolSpecs.map((s) => s.name));
+  const unlocked: string[] = [];
+
+  for (const match of matches) {
+    if (unlocked.length >= MAX_DISCOVERED_TOOLS_PER_CALL) break;
+    if (stage.toolSpecs.length >= MAX_TOTAL_STAGE_TOOLS) break;
+    const id =
+      match && typeof match === 'object' && typeof (match as { id?: unknown }).id === 'string'
+        ? (match as { id: string }).id
+        : undefined;
+    if (!id || existing.has(id)) continue;
+    const tool = permittedById.get(id);
+    if (!tool) continue;
+
+    existing.add(tool.id);
+    stage.toolSpecs.push({
+      name: tool.id,
+      description: tool.description,
+      parameters: tool.parameters,
+    });
+    if (tool.category === 'read') stage.readToolIds.add(tool.id);
+    else stage.writeToolIds.add(tool.id);
+    unlocked.push(tool.id);
+  }
+
+  if (unlocked.length > 0) {
+    const prev = ctx.trace.routing.unlockedTools ?? [];
+    ctx.trace.routing.unlockedTools = [...new Set([...prev, ...unlocked])];
+  }
+  return unlocked;
 }
 
 interface AgentContext {
@@ -615,7 +751,16 @@ export class ChatService {
       const allRoleAndLocalityTools = selectedProvider?.capabilities.tools
         ? this.registry.availableTo(user.role).filter((t) => isLocal || !t.personal)
         : [];
-      const primaryScoped = scopeTools(allRoleAndLocalityTools, activeAgent, this.agents);
+      const primaryRoutingMode: RoutingMode =
+        resolvedAgentWithTrace?.trace?.mode ?? (dto.agentId && dto.agentId !== 'auto' ? 'explicit' : 'auto');
+      const primaryScoped = await selectScopedTools({
+        allRoleAndLocalityTools,
+        agent: activeAgent,
+        agents: this.agents,
+        routingMode: primaryRoutingMode,
+        userMessage: dto.content,
+        signal,
+      });
       const voiceMode = Boolean(options?.voiceMode);
       const historyChronological = [...history].reverse().map((m) => ({
         role: m.role,
@@ -646,7 +791,14 @@ export class ChatService {
       const isStaged = plan.strategy !== 'direct' && firstStageSpec !== undefined;
       const initialAgent = isStaged ? firstStageSpec.agent : activeAgent;
       const initialScoped = isStaged
-        ? scopeTools(allRoleAndLocalityTools, firstStageSpec.agent, this.agents)
+        ? await selectScopedTools({
+            allRoleAndLocalityTools,
+            agent: firstStageSpec.agent,
+            agents: this.agents,
+            routingMode: firstStageSpec.agent.id === 'orchestrator' ? 'fallback' : 'auto',
+            userMessage: firstStageSpec.prompt,
+            signal,
+          })
         : primaryScoped;
       const initialUserPrompt = isStaged ? firstStageSpec.prompt : dto.content;
 
@@ -658,6 +810,7 @@ export class ChatService {
           hasTools: initialScoped.offeredTools.length > 0,
           hasPersonalTools: initialScoped.offeredTools.some((t) => t.personal === true),
           offeredToolIds: initialScoped.offeredTools.map((t) => t.id),
+          toolSchemasChars: JSON.stringify(initialScoped.toolSpecs).length,
           ...(initialScoped.unconfiguredIntegrations.length > 0 && {
             unconfiguredIntegrations: initialScoped.unconfiguredIntegrations,
           }),
@@ -673,6 +826,19 @@ export class ChatService {
           ? ((await this.settings?.getTaskModelOverride(initialAgent.taskModelKey)) ?? undefined)
           : undefined;
 
+      const initialSampling = isLocal
+        ? resolveSamplingPolicy({
+            userMessage: dto.content,
+            voiceMode,
+            hasTools: initialScoped.offeredTools.length > 0,
+            planStrategy: plan.strategy,
+            composedAgentCount: resolvedAgentWithTrace?.trace?.composedAgents?.length ?? 0,
+            expectedMutations: firstStageSpec?.expectedMutations ?? 0,
+            explicitThink: dto.think,
+            explicitTemperature: dto.temperature,
+          })
+        : undefined;
+
       activeStream = this.ai.streamChat({
         userId: user.id,
         conversationId,
@@ -680,8 +846,11 @@ export class ChatService {
         providerId: selectedProvider?.id ?? dto.provider,
         // A model name chosen for the local provider means nothing to the cloud one.
         model: route.kind === 'provider' && route.rerouted ? undefined : (dto.model ?? agentModelOverride),
-        temperature: dto.temperature,
-        think: dto.think,
+        temperature: initialSampling ? initialSampling.temperature : dto.temperature,
+        topP: initialSampling?.topP,
+        topK: initialSampling?.topK,
+        maxOutputTokens: initialSampling?.maxOutputTokens,
+        think: initialSampling ? initialSampling.think : dto.think,
         messages: workingMessages,
         tools: initialScoped.toolSpecs.length > 0 ? initialScoped.toolSpecs : undefined,
         sensitivity: conversation.sensitivity,
@@ -699,13 +868,16 @@ export class ChatService {
         requested: resolvedAgentWithTrace?.trace?.requested ?? dto.agentId ?? 'auto',
         selectedAgentId: resolvedAgentWithTrace?.trace?.selectedAgentId ?? fallbackAgentProfile.id,
         selectedAgentName: resolvedAgentWithTrace?.trace?.selectedAgentName ?? fallbackAgentProfile.name,
-        mode: resolvedAgentWithTrace?.trace?.mode ?? (dto.agentId && dto.agentId !== 'auto' ? 'explicit' : 'auto'),
+        mode: primaryRoutingMode,
         reason: resolvedAgentWithTrace?.trace?.reason ?? 'Selección de agente.',
         candidates: resolvedAgentWithTrace?.trace?.candidates ?? [],
         ...(resolvedAgentWithTrace?.trace?.composedAgents && {
           composedAgents: resolvedAgentWithTrace.trace.composedAgents,
         }),
         offeredTools: primaryScoped.offeredTools.map((t) => t.id),
+        ...(primaryScoped.semanticToolCandidates.length > 0 && {
+          semanticToolCandidates: primaryScoped.semanticToolCandidates,
+        }),
         ...(primaryScoped.unconfiguredIntegrations.length > 0 && {
           unconfiguredIntegrations: primaryScoped.unconfiguredIntegrations,
         }),
@@ -905,7 +1077,7 @@ export class ChatService {
       text: string;
       readResultsSummary: string[];
     }[] = [];
-    const ledgerLines: string[] = [];
+    const stageHandoffs: StageHandoffEntry[] = [];
     let lastFinishReason: FinishReason = 'stop';
 
     try {
@@ -935,12 +1107,20 @@ export class ChatService {
             readToolIds: ctx.readToolIds,
             writeToolIds: ctx.writeToolIds,
             unconfiguredIntegrations: [],
+            semanticToolCandidates: [],
           };
         } else {
-          scoped = scopeTools(ctx.allRoleAndLocalityTools, spec.agent, this.agents);
+          scoped = await selectScopedTools({
+            allRoleAndLocalityTools: ctx.allRoleAndLocalityTools,
+            agent: spec.agent,
+            agents: this.agents,
+            routingMode: spec.agent.id === 'orchestrator' ? 'fallback' : 'auto',
+            userMessage: spec.prompt,
+            signal: ctx.signal,
+          });
           const stagePrompt =
-            ledgerLines.length > 0
-              ? `${spec.prompt}\n\n[Resultados ya verificados en etapas anteriores — NO los repitas ni los dupliques]:\n${ledgerLines.join('\n')}`
+            stageHandoffs.length > 0
+              ? `${spec.prompt}\n\n[Estado estructurado verificado de etapas anteriores (JSON) — reutilizá estos IDs/URLs reales sin repetir acciones ni inventar datos]:\n\`\`\`json\n${formatStageHandoffJson(stageHandoffs)}\n\`\`\``
               : spec.prompt;
           stageMessages = buildContextWithStats(
             ctx.historyChronological,
@@ -950,6 +1130,7 @@ export class ChatService {
               hasTools: scoped.offeredTools.length > 0,
               hasPersonalTools: scoped.offeredTools.some((t) => t.personal === true),
               offeredToolIds: scoped.offeredTools.map((t) => t.id),
+              toolSchemasChars: JSON.stringify(scoped.toolSpecs).length,
               ...(scoped.unconfiguredIntegrations.length > 0 && {
                 unconfiguredIntegrations: scoped.unconfiguredIntegrations,
               }),
@@ -1002,24 +1183,17 @@ export class ChatService {
           readResultsSummary: res.readResultsSummary,
         });
 
-        const stageLedgerParts: string[] = [];
-        for (const s of res.succeededWrites) {
-          stageLedgerParts.push(`✓ ${s.toolId} (${s.resultPreview ?? 'ok'})`);
-        }
-        for (const p of res.pendingApprovals) {
-          stageLedgerParts.push(`⏳ ${p.toolId} (pendiente aprobación)`);
-        }
-        for (const f of res.failedTools) {
-          stageLedgerParts.push(`✗ ${f.toolId} (${f.errorCode ?? 'error'})`);
-        }
-        for (const r of res.readResultsSummary.slice(0, 2)) {
-          stageLedgerParts.push(`📄 ${r}`);
-        }
-        if (stageLedgerParts.length > 0) {
-          ledgerLines.push(`- ${stage.title}: ${stageLedgerParts.join('; ')}`);
-        } else if (res.summary) {
-          ledgerLines.push(`- ${stage.title}: ${res.summary}`);
-        }
+        stageHandoffs.push(
+          buildStageHandoffEntry({
+            stageId: stage.id,
+            title: stage.title,
+            status: res.status,
+            succeededWrites: res.succeededWrites,
+            pendingApprovals: res.pendingApprovals,
+            failedTools: res.failedTools,
+            entities: res.verifiedEntities,
+          }),
+        );
       }
 
       emit({ event: 'status', data: { phase: 'synthesizing', label: 'Consolidando resultados verificados…' } });
@@ -1049,14 +1223,32 @@ export class ChatService {
           content: [
             `Pedido original:\n${ctx.dto.content}`,
             '',
-            'Resultados verificados por etapa:',
+            'Estado estructurado verificado por etapa (JSON):',
+            `\`\`\`json\n${formatStageHandoffJson(stageHandoffs, 3_200)}\n\`\`\``,
+            '',
+            'Salidas textuales por etapa:',
             ...stageOutcomes.map(
               (o) =>
-                `- ${o.title} [${o.status}]:\n  Acciones verificadas: ${o.succeeded.length} | Pendientes L2: ${o.pendingApproval.length} | Fallidas: ${o.failed.length}\n  Salida real: ${o.text.trim() || o.readResultsSummary.join(' | ') || 'sin texto'}`,
+                `- ${o.title} [${o.status}]: ${o.text.trim() || o.readResultsSummary.join(' | ') || 'sin texto'}`,
             ),
           ].join('\n'),
         },
       ];
+
+      const synthSampling =
+        ctx.locality === 'local'
+          ? resolveSamplingPolicy({
+              userMessage: ctx.dto.content,
+              voiceMode: ctx.voiceMode,
+              isSynthesis: true,
+              hasTools: false,
+              planStrategy: ctx.plan.strategy,
+              composedAgentCount: ctx.trace.routing.composedAgents?.length ?? 0,
+              expectedMutations: 0,
+              explicitThink: ctx.dto.think,
+              explicitTemperature: ctx.dto.temperature,
+            })
+          : undefined;
 
       let synthText = '';
       try {
@@ -1065,8 +1257,11 @@ export class ChatService {
           conversationId: ctx.conversationId,
           providerId: ctx.provider,
           model: ctx.model,
-          temperature: 0.2,
-          think: false,
+          temperature: synthSampling ? synthSampling.temperature : 0.2,
+          topP: synthSampling?.topP,
+          topK: synthSampling?.topK,
+          maxOutputTokens: synthSampling?.maxOutputTokens,
+          think: synthSampling ? synthSampling.think : false,
           messages: synthesisMessages,
           sensitivity: ctx.sensitivity,
           signal: ctx.signal,
@@ -1126,8 +1321,11 @@ export class ChatService {
     const pendingApprovals: ToolExecutionTraceItem[] = [];
     const failedTools: ToolExecutionTraceItem[] = [];
     const readResultsSummary: string[] = [];
+    const verifiedEntities: StageVerifiedEntity[] = [];
     let guardRetryCount = 0;
     let emptyRetryCount = 0;
+    let forceNoToolsNextStep = false;
+    const failedCallCounts = new Map<string, { count: number; code: string }>();
     const mutationRequired = stage.expectedMutations > 0;
     const collectedTextParts: string[] = [];
 
@@ -1171,16 +1369,33 @@ export class ChatService {
       for (let step = 0; step < stage.maxSteps; step++) {
         throwIfAborted(ctx.signal);
         ctx.trace.totalSteps += 1;
-        const allowTools = step < stage.maxSteps - 1 && stage.toolSpecs.length > 0;
+        const allowTools = !forceNoToolsNextStep && step < stage.maxSteps - 1 && stage.toolSpecs.length > 0;
+        forceNoToolsNextStep = false;
         let stream = ctx.streamRef.current;
         if (!stream) {
+          const stepSampling =
+            ctx.locality === 'local'
+              ? resolveSamplingPolicy({
+                  userMessage: ctx.dto.content,
+                  voiceMode: ctx.voiceMode,
+                  hasTools: allowTools,
+                  planStrategy: ctx.plan.strategy,
+                  composedAgentCount: ctx.trace.routing.composedAgents?.length ?? 0,
+                  expectedMutations: stage.expectedMutations,
+                  explicitThink: ctx.dto.think,
+                  explicitTemperature: ctx.dto.temperature,
+                })
+              : undefined;
           stream = this.ai.streamChat({
             userId: ctx.user.id,
             conversationId: ctx.conversationId,
             providerId: ctx.provider,
             model: ctx.model,
-            temperature: ctx.dto.temperature,
-            think: ctx.dto.think,
+            temperature: stepSampling ? stepSampling.temperature : ctx.dto.temperature,
+            topP: stepSampling?.topP,
+            topK: stepSampling?.topK,
+            maxOutputTokens: stepSampling?.maxOutputTokens,
+            think: stepSampling ? stepSampling.think : ctx.dto.think,
             messages: stage.workingMessages,
             tools: allowTools ? stage.toolSpecs : undefined,
             sensitivity: ctx.sensitivity,
@@ -1288,6 +1503,7 @@ export class ChatService {
               pendingApprovals,
               failedTools,
               readResultsSummary,
+              verifiedEntities,
               summary: buildStageSummary(status),
             };
           }
@@ -1318,7 +1534,7 @@ export class ChatService {
                 },
               });
               const writeList = [...stage.writeToolIds].join(', ');
-              stage.workingMessages.push({ role: 'assistant', content: stepText });
+              stage.workingMessages.push({ role: 'assistant', content: stripThinkTags(stepText) });
               stage.workingMessages.push({
                 role: 'user',
                 content: hasIncompleteBatchClaim
@@ -1338,6 +1554,7 @@ export class ChatService {
               pendingApprovals,
               failedTools,
               readResultsSummary,
+              verifiedEntities,
               summary: buildStageSummary(status),
             };
           }
@@ -1357,6 +1574,7 @@ export class ChatService {
             pendingApprovals,
             failedTools,
             readResultsSummary,
+            verifiedEntities,
             summary: buildStageSummary(status),
           };
         }
@@ -1379,25 +1597,19 @@ export class ChatService {
             pendingApprovals,
             failedTools,
             readResultsSummary,
+            verifiedEntities,
             summary: buildStageSummary(status),
           };
         }
 
-        // Record the model's tool calls and execute each through ToolsService (validated + audited).
-        stage.workingMessages.push({ role: 'assistant', content: stepText, toolCalls: stepCalls });
+        // Record the model's tool calls and execute independent reads concurrently (deterministic ordering).
+        stage.workingMessages.push({ role: 'assistant', content: stripThinkTags(stepText), toolCalls: stepCalls });
 
-        const hasReadCall = stepCalls.some((c) => stage.readToolIds.has(c.name));
+        const hasReadCall = stepCalls.some((c) => stage.readToolIds.has(c.name) && !c.parseError);
+        const callKeyOf = (call: ToolCall) =>
+          `${call.name}:${canonicalJson(call.arguments)}${call.parseError ? `|raw:${call.rawArguments ?? ''}` : ''}`;
+
         for (const call of stepCalls) {
-          throwIfAborted(ctx.signal);
-          emit({
-            event: 'status',
-            data: {
-              phase: 'tool_execution',
-              label: `Ejecutando ${call.name}…`,
-              stageId: stage.stageId,
-              step: step + 1,
-            },
-          });
           emit({
             event: 'tool_call',
             data: {
@@ -1408,39 +1620,35 @@ export class ChatService {
               step: step + 1,
             },
           });
-          if (hasReadCall && stage.writeToolIds.has(call.name)) {
-            const message =
-              'Esperá los resultados reales de las herramientas de lectura de este paso antes de invocar esta escritura en el paso siguiente (sin placeholders).';
-            const traceItem: ToolExecutionTraceItem = {
-              callId: call.id,
-              toolId: call.name,
-              arguments: call.arguments,
-              status: 'failed',
-              stageId: stage.stageId,
-              step: step + 1,
-              errorCode: 'deferred',
-              message,
+        }
+
+        type ResolvedCallOutcome =
+          | { kind: 'deferred'; message: string }
+          | { kind: 'loop_detected'; message: string }
+          | { kind: 'parse_error'; message: string; rawArguments?: string }
+          | {
+              kind: 'succeeded';
+              durationMs: number;
+              invocationId: string;
+              result: unknown;
+            }
+          | {
+              kind: 'pending_approval';
+              durationMs: number;
+              invocationId: string;
+              approvalId: string;
+              expiresAt: string;
+            }
+          | {
+              kind: 'failed';
+              durationMs: number;
+              errorCode: string;
+              baseMessage: string;
+              details?: string[];
+              message: string;
             };
-            ctx.trace.toolCalls.push(traceItem);
-            emit({
-              event: 'tool_result',
-              data: {
-                callId: call.id,
-                toolId: call.name,
-                status: 'failed',
-                stageId: stage.stageId,
-                errorCode: 'deferred',
-                message,
-              },
-            });
-            stage.workingMessages.push({
-              role: 'tool',
-              toolCallId: call.id,
-              name: call.name,
-              content: JSON.stringify({ deferred: true, message }),
-            });
-            continue;
-          }
+
+        const runSingleInvoke = async (call: ToolCall): Promise<ResolvedCallOutcome> => {
           const callStart = performance.now();
           try {
             const outcome = await this.tools.invoke({
@@ -1453,90 +1661,160 @@ export class ChatService {
             });
             const durationMs = Math.max(0, Math.round(performance.now() - callStart));
             if (outcome.status === 'succeeded') {
-              const resultPreview = formatResultPreview(outcome.result ?? null);
-              const traceItem: ToolExecutionTraceItem = {
-                callId: call.id,
-                toolId: call.name,
-                arguments: call.arguments,
-                status: 'succeeded',
-                stageId: stage.stageId,
-                step: step + 1,
-                durationMs,
-                invocationId: outcome.invocationId,
-                resultPreview,
-              };
-              ctx.trace.toolCalls.push(traceItem);
-              if (stage.writeToolIds.has(call.name)) {
-                succeededWrites.push(traceItem);
-                ctx.trace.verifiedMutations += 1;
-              } else {
-                readResultsSummary.push(`${extractResultLabel(call.name, outcome.result)}: ${resultPreview}`);
-              }
-              emit({
-                event: 'tool_result',
-                data: {
-                  callId: call.id,
-                  toolId: call.name,
-                  status: 'succeeded',
-                  stageId: stage.stageId,
-                  durationMs,
-                  invocationId: outcome.invocationId,
-                  resultPreview,
-                },
-              });
-              stage.workingMessages.push({
-                role: 'tool',
-                toolCallId: call.id,
-                name: call.name,
-                content: capToolContent(JSON.stringify(outcome.result ?? null)),
-              });
-            } else {
-              const traceItem: ToolExecutionTraceItem = {
-                callId: call.id,
-                toolId: call.name,
-                arguments: call.arguments,
-                status: 'pending_approval',
-                stageId: stage.stageId,
-                step: step + 1,
-                durationMs,
-                invocationId: outcome.invocationId,
-                approvalId: outcome.approvalId,
-              };
-              ctx.trace.toolCalls.push(traceItem);
-              if (stage.writeToolIds.has(call.name)) {
-                pendingApprovals.push(traceItem);
-              }
-              emit({
-                event: 'tool_result',
-                data: {
-                  callId: call.id,
-                  toolId: call.name,
-                  status: 'pending_approval',
-                  stageId: stage.stageId,
-                  durationMs,
-                  invocationId: outcome.invocationId,
-                  approvalId: outcome.approvalId,
-                  expiresAt: outcome.expiresAt,
-                },
-              });
-              stage.workingMessages.push({
-                role: 'tool',
-                toolCallId: call.id,
-                name: call.name,
-                content: JSON.stringify({
-                  status: 'pending_approval',
-                  approvalId: outcome.approvalId,
-                  expiresAt: outcome.expiresAt,
-                  note: 'Esta acción requiere aprobación humana del administrador en la pantalla de Aprobaciones.',
-                }),
-              });
+              return { kind: 'succeeded', durationMs, invocationId: outcome.invocationId, result: outcome.result };
             }
+            return {
+              kind: 'pending_approval',
+              durationMs,
+              invocationId: outcome.invocationId,
+              approvalId: outcome.approvalId,
+              expiresAt: outcome.expiresAt,
+            };
           } catch (error) {
             const durationMs = Math.max(0, Math.round(performance.now() - callStart));
             const errorCode = error instanceof ToolError ? error.code : 'execution_failed';
             const baseMessage = error instanceof ToolError ? error.message : 'Tool execution failed';
             const details = error instanceof ToolError && error.details?.length ? error.details : undefined;
             const message = details ? `${baseMessage}: ${details.join('; ')}` : baseMessage;
+            return { kind: 'failed', durationMs, errorCode, baseMessage, details, message };
+          }
+        };
+
+        const precomputed = new Map<number, ResolvedCallOutcome>();
+        const readPendingByKey = new Map<string, Promise<ResolvedCallOutcome>>();
+        const readIndices: { index: number; key: string }[] = [];
+
+        for (let idx = 0; idx < stepCalls.length; idx++) {
+          const call = stepCalls[idx]!;
+          const key = callKeyOf(call);
+
+          if (hasReadCall && stage.writeToolIds.has(call.name)) {
+            precomputed.set(idx, {
+              kind: 'deferred',
+              message:
+                'Esperá los resultados reales de las herramientas de lectura de este paso antes de invocar esta escritura en el paso siguiente (sin placeholders).',
+            });
+            continue;
+          }
+
+          const priorFail = failedCallCounts.get(key);
+          const loopThreshold = priorFail && DETERMINISTIC_FAILURE_CODES.has(priorFail.code) ? 1 : 2;
+          if (priorFail && priorFail.count >= loopThreshold) {
+            precomputed.set(idx, {
+              kind: 'loop_detected',
+              message: `Se bloqueó la repetición de ${call.name} porque ya falló ${priorFail.count} vez/veces con los mismos argumentos (${priorFail.code}).`,
+            });
+            continue;
+          }
+
+          if (call.parseError) {
+            precomputed.set(idx, {
+              kind: 'parse_error',
+              message: call.parseError,
+              rawArguments: call.rawArguments,
+            });
+            continue;
+          }
+
+          if (hasReadCall && stage.readToolIds.has(call.name)) {
+            readIndices.push({ index: idx, key });
+            if (!readPendingByKey.has(key)) {
+              emit({
+                event: 'status',
+                data: {
+                  phase: 'tool_execution',
+                  label: `Ejecutando ${call.name}…`,
+                  stageId: stage.stageId,
+                  step: step + 1,
+                },
+              });
+              readPendingByKey.set(key, runSingleInvoke(call));
+            }
+          }
+        }
+
+        if (readPendingByKey.size > 0) {
+          const entries = [...readPendingByKey.entries()];
+          const settled = await Promise.allSettled(entries.map(([, p]) => p));
+          throwIfAborted(ctx.signal);
+          const resolvedByKey = new Map<string, ResolvedCallOutcome>();
+          for (let i = 0; i < entries.length; i++) {
+            const key = entries[i]![0];
+            const res = settled[i]!;
+            resolvedByKey.set(
+              key,
+              res.status === 'fulfilled'
+                ? res.value
+                : {
+                    kind: 'failed',
+                    durationMs: 0,
+                    errorCode: 'execution_failed',
+                    baseMessage: 'Tool execution failed',
+                    message: 'Tool execution failed',
+                  },
+            );
+          }
+          for (const { index, key } of readIndices) {
+            precomputed.set(index, resolvedByKey.get(key)!);
+          }
+        }
+
+        let loopBrokenCount = 0;
+        for (let idx = 0; idx < stepCalls.length; idx++) {
+          const call = stepCalls[idx]!;
+          const key = callKeyOf(call);
+          let resolved = precomputed.get(idx);
+
+          if (!resolved) {
+            throwIfAborted(ctx.signal);
+            emit({
+              event: 'status',
+              data: {
+                phase: 'tool_execution',
+                label: `Ejecutando ${call.name}…`,
+                stageId: stage.stageId,
+                step: step + 1,
+              },
+            });
+            resolved = await runSingleInvoke(call);
+          }
+
+          if (resolved.kind === 'deferred') {
+            const traceItem: ToolExecutionTraceItem = {
+              callId: call.id,
+              toolId: call.name,
+              arguments: call.arguments,
+              status: 'deferred',
+              stageId: stage.stageId,
+              step: step + 1,
+              errorCode: 'deferred',
+              message: resolved.message,
+            };
+            ctx.trace.toolCalls.push(traceItem);
+            emit({
+              event: 'tool_result',
+              data: {
+                callId: call.id,
+                toolId: call.name,
+                status: 'deferred',
+                stageId: stage.stageId,
+                errorCode: 'deferred',
+                message: resolved.message,
+              },
+            });
+            stage.workingMessages.push({
+              role: 'tool',
+              toolCallId: call.id,
+              name: call.name,
+              content: JSON.stringify({ deferred: true, message: resolved.message }),
+            });
+            continue;
+          }
+
+          if (resolved.kind === 'loop_detected') {
+            loopBrokenCount += 1;
+            ctx.trace.guardInterventions += 1;
+            const hint = buildRecoveryHint(call.name, 'loop_detected', resolved.message);
             const traceItem: ToolExecutionTraceItem = {
               callId: call.id,
               toolId: call.name,
@@ -1544,9 +1822,8 @@ export class ChatService {
               status: 'failed',
               stageId: stage.stageId,
               step: step + 1,
-              durationMs,
-              errorCode,
-              message,
+              errorCode: 'loop_detected',
+              message: resolved.message,
             };
             ctx.trace.toolCalls.push(traceItem);
             failedTools.push(traceItem);
@@ -1557,18 +1834,214 @@ export class ChatService {
                 toolId: call.name,
                 status: 'failed',
                 stageId: stage.stageId,
-                durationMs,
-                errorCode,
-                message,
+                errorCode: 'loop_detected',
+                message: resolved.message,
               },
             });
             stage.workingMessages.push({
               role: 'tool',
               toolCallId: call.id,
               name: call.name,
-              content: JSON.stringify({ error: errorCode, message: baseMessage, ...(details && { details }) }),
+              content: JSON.stringify({ error: 'loop_detected', message: resolved.message, ...(hint && { hint }) }),
             });
+            continue;
           }
+
+          if (resolved.kind === 'parse_error') {
+            const prev = failedCallCounts.get(key);
+            failedCallCounts.set(key, { count: (prev?.count ?? 0) + 1, code: 'invalid_arguments' });
+            const expectedParameters = summarizeExpectedParameters(
+              call.name,
+              stage.toolSpecs,
+              ctx.allRoleAndLocalityTools,
+            );
+            const hint = buildRecoveryHint(call.name, 'invalid_arguments', resolved.message);
+            const traceItem: ToolExecutionTraceItem = {
+              callId: call.id,
+              toolId: call.name,
+              arguments: call.arguments,
+              status: 'failed',
+              stageId: stage.stageId,
+              step: step + 1,
+              errorCode: 'invalid_arguments',
+              message: resolved.message,
+            };
+            ctx.trace.toolCalls.push(traceItem);
+            failedTools.push(traceItem);
+            emit({
+              event: 'tool_result',
+              data: {
+                callId: call.id,
+                toolId: call.name,
+                status: 'failed',
+                stageId: stage.stageId,
+                errorCode: 'invalid_arguments',
+                message: resolved.message,
+              },
+            });
+            stage.workingMessages.push({
+              role: 'tool',
+              toolCallId: call.id,
+              name: call.name,
+              content: JSON.stringify({
+                error: 'invalid_arguments',
+                message: resolved.message,
+                ...(resolved.rawArguments !== undefined && { rawArguments: resolved.rawArguments }),
+                ...(expectedParameters && { expectedParameters }),
+                ...(hint && { hint }),
+              }),
+            });
+            continue;
+          }
+
+          if (resolved.kind === 'succeeded') {
+            const resultPreview = formatResultPreview(resolved.result ?? null);
+            const traceItem: ToolExecutionTraceItem = {
+              callId: call.id,
+              toolId: call.name,
+              arguments: call.arguments,
+              status: 'succeeded',
+              stageId: stage.stageId,
+              step: step + 1,
+              durationMs: resolved.durationMs,
+              invocationId: resolved.invocationId,
+              resultPreview,
+            };
+            ctx.trace.toolCalls.push(traceItem);
+            if (stage.writeToolIds.has(call.name)) {
+              succeededWrites.push(traceItem);
+              ctx.trace.verifiedMutations += 1;
+            } else {
+              readResultsSummary.push(`${extractResultLabel(call.name, resolved.result)}: ${resultPreview}`);
+            }
+            verifiedEntities.push(...extractVerifiedEntities(call.name, resolved.result));
+            emit({
+              event: 'tool_result',
+              data: {
+                callId: call.id,
+                toolId: call.name,
+                status: 'succeeded',
+                stageId: stage.stageId,
+                durationMs: resolved.durationMs,
+                invocationId: resolved.invocationId,
+                resultPreview,
+              },
+            });
+            const unlocked =
+              call.name === DISCOVER_TOOL_ID ? unlockDiscoveredTools(ctx, stage, resolved.result) : [];
+            const emptyHint =
+              stage.readToolIds.has(call.name) && call.name !== DISCOVER_TOOL_ID && isEmptyReadResult(resolved.result)
+                ? 'Sin resultados para esta consulta. Probá términos más amplios o usá tools.discover si falta otra herramienta.'
+                : undefined;
+            const toolPayload =
+              resolved.result && typeof resolved.result === 'object' && !Array.isArray(resolved.result)
+                ? {
+                    ...(resolved.result as Record<string, unknown>),
+                    ...(unlocked.length > 0 && { unlockedTools: unlocked }),
+                    ...(emptyHint && { _hint: emptyHint }),
+                  }
+                : (resolved.result ?? null);
+            stage.workingMessages.push({
+              role: 'tool',
+              toolCallId: call.id,
+              name: call.name,
+              content: capToolContent(JSON.stringify(toolPayload)),
+            });
+            continue;
+          }
+
+          if (resolved.kind === 'pending_approval') {
+            const traceItem: ToolExecutionTraceItem = {
+              callId: call.id,
+              toolId: call.name,
+              arguments: call.arguments,
+              status: 'pending_approval',
+              stageId: stage.stageId,
+              step: step + 1,
+              durationMs: resolved.durationMs,
+              invocationId: resolved.invocationId,
+              approvalId: resolved.approvalId,
+            };
+            ctx.trace.toolCalls.push(traceItem);
+            if (stage.writeToolIds.has(call.name)) {
+              pendingApprovals.push(traceItem);
+            }
+            emit({
+              event: 'tool_result',
+              data: {
+                callId: call.id,
+                toolId: call.name,
+                status: 'pending_approval',
+                stageId: stage.stageId,
+                durationMs: resolved.durationMs,
+                invocationId: resolved.invocationId,
+                approvalId: resolved.approvalId,
+                expiresAt: resolved.expiresAt,
+              },
+            });
+            stage.workingMessages.push({
+              role: 'tool',
+              toolCallId: call.id,
+              name: call.name,
+              content: JSON.stringify({
+                status: 'pending_approval',
+                approvalId: resolved.approvalId,
+                expiresAt: resolved.expiresAt,
+                note: 'Esta acción requiere aprobación humana del administrador en la pantalla de Aprobaciones.',
+              }),
+            });
+            continue;
+          }
+
+          // resolved.kind === 'failed'
+          const prev = failedCallCounts.get(key);
+          failedCallCounts.set(key, { count: (prev?.count ?? 0) + 1, code: resolved.errorCode });
+          const expectedParameters =
+            resolved.errorCode === 'invalid_arguments'
+              ? summarizeExpectedParameters(call.name, stage.toolSpecs, ctx.allRoleAndLocalityTools)
+              : undefined;
+          const hint = buildRecoveryHint(call.name, resolved.errorCode, resolved.message);
+          const traceItem: ToolExecutionTraceItem = {
+            callId: call.id,
+            toolId: call.name,
+            arguments: call.arguments,
+            status: 'failed',
+            stageId: stage.stageId,
+            step: step + 1,
+            durationMs: resolved.durationMs,
+            errorCode: resolved.errorCode,
+            message: resolved.message,
+          };
+          ctx.trace.toolCalls.push(traceItem);
+          failedTools.push(traceItem);
+          emit({
+            event: 'tool_result',
+            data: {
+              callId: call.id,
+              toolId: call.name,
+              status: 'failed',
+              stageId: stage.stageId,
+              durationMs: resolved.durationMs,
+              errorCode: resolved.errorCode,
+              message: resolved.message,
+            },
+          });
+          stage.workingMessages.push({
+            role: 'tool',
+            toolCallId: call.id,
+            name: call.name,
+            content: JSON.stringify({
+              error: resolved.errorCode,
+              message: resolved.baseMessage,
+              ...(resolved.details && { details: resolved.details }),
+              ...(expectedParameters && { expectedParameters }),
+              ...(hint && { hint }),
+            }),
+          });
+        }
+
+        if (loopBrokenCount > 0 && loopBrokenCount === stepCalls.length) {
+          forceNoToolsNextStep = true;
         }
       }
       const status = resolveStageStatus();
@@ -1580,6 +2053,7 @@ export class ChatService {
         pendingApprovals,
         failedTools,
         readResultsSummary,
+        verifiedEntities,
         summary: buildStageSummary(status),
       };
     } finally {

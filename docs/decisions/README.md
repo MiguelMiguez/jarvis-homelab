@@ -51,6 +51,7 @@ Un ADR aceptado no se edita en su sustancia: si cambia la decisión se crea uno 
 | [0027](./0027-handsfree-voice-satellite-and-local-usb-vision.md) | Satélite de voz manos libres (`openWakeWord` + PipeWire AEC) y visión USB local bajo demanda | Propuesta |
 | [0028](./0028-desktop-pwa-local-screen-vision-and-knowledge-graph.md) | PWA de escritorio, visión local de pantalla, navegación transversal y mapa mental | Propuesta |
 | [0029](./0029-external-integrations-notion-github-spotify-drive.md) | Integraciones personales externas (Notion, GitHub, Spotify, Google Drive) | Propuesta |
+| [0030](./0030-qwen3-orchestration-semantic-tool-routing.md) | Orquestación optimizada para `qwen3:8b` (enrutamiento semántico, descubrimiento dinámico, muestreo adaptativo y estado estructurado) | Propuesta |
 
 ## Decisiones pendientes
 

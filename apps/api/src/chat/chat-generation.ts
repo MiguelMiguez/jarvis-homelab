@@ -24,7 +24,7 @@ export interface ToolCallEventData {
 export interface ToolResultEventData {
   callId: string;
   toolId: string;
-  status: 'succeeded' | 'pending_approval' | 'failed';
+  status: 'succeeded' | 'pending_approval' | 'deferred' | 'failed';
   stageId?: string;
   durationMs?: number;
   invocationId?: string;

@@ -1,4 +1,5 @@
 import type { ClassConstructor } from 'class-transformer';
+import type { ProviderLocality } from '../ai/llm.types.js';
 import type { AuthenticatedUser } from '../auth/auth.constants.js';
 import type { RiskLevel, ToolInvocationSource, UserRole } from '../generated/prisma/client.js';
 
@@ -23,6 +24,8 @@ export interface ToolContext {
   signal: AbortSignal;
   /** Who requested the invocation (UI/API or a model). Undefined is treated as `llm` by personal tools. */
   source?: ToolInvocationSource;
+  /** Locality of the LLM provider proposing the call (fail closed for `llm` calls). */
+  providerLocality?: ProviderLocality;
 }
 
 export interface ToolDefinition<TArgs extends object = object, TResult = unknown> {

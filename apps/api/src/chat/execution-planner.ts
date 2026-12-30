@@ -99,7 +99,7 @@ function buildDirectPlan(input: ExecutionPlanBuildInput, reason: string): Execut
         agent: input.primaryAgent,
         prompt: input.userMessage,
         expectedMutations,
-        maxSteps: Math.max(input.primaryAgent.maxSteps, expectedMutations > 0 ? Math.min(8, expectedMutations + 3) : 5),
+        maxSteps: Math.max(input.primaryAgent.maxSteps, expectedMutations > 0 ? Math.min(10, expectedMutations + 4) : 6),
         isBatchStage: false,
       },
     ],
@@ -171,10 +171,13 @@ export function buildExecutionPlan(input: ExecutionPlanBuildInput): ExecutionPla
         capped[MAX_PLAN_STAGES - 1] = cleanedItems.slice(MAX_PLAN_STAGES - 1).join('\n');
       }
 
+      const priorClauses: string[] = structuredList.preamble ? [structuredList.preamble] : [];
       for (let i = 0; i < capped.length; i++) {
         const objectiveText = capped[i]!;
         const id = `stage_${i + 1}`;
-        const resolved = input.agents.resolve(input.requestedAgentId, objectiveText, input.recentUserMessages);
+        const stageRecentContext = [...priorClauses.slice(-2).reverse(), ...input.recentUserMessages];
+        const resolved = input.agents.resolve(input.requestedAgentId, objectiveText, stageRecentContext);
+        priorClauses.push(objectiveText);
         const stageExpected = extractExpectedMutationCount(objectiveText);
         const promptParts = [
           structuredList.preamble ? `Contexto general: ${structuredList.preamble}` : '',
@@ -198,7 +201,7 @@ export function buildExecutionPlan(input: ExecutionPlanBuildInput): ExecutionPla
           agent: resolved,
           prompt: promptParts.join('\n\n'),
           expectedMutations: stageExpected,
-          maxSteps: Math.max(4, Math.min(7, (stageExpected || 1) + 3)),
+          maxSteps: Math.max(5, Math.min(10, (stageExpected || 1) + 4)),
           isBatchStage: false,
         });
       }
@@ -255,7 +258,7 @@ export function buildExecutionPlan(input: ExecutionPlanBuildInput): ExecutionPla
         agent: input.primaryAgent,
         prompt: stagePrompt,
         expectedMutations: chunk.length,
-        maxSteps: Math.max(4, Math.min(7, chunk.length + 3)),
+        maxSteps: Math.max(5, Math.min(10, chunk.length + 4)),
         isBatchStage: true,
       });
     }
@@ -282,10 +285,13 @@ export function buildExecutionPlan(input: ExecutionPlanBuildInput): ExecutionPla
       const stages: ExecutionPlanStage[] = [];
       const stageSpecs = new Map<string, StageExecutionSpec>();
 
+      const priorClauses: string[] = [];
       for (let i = 0; i < clauses.length; i++) {
         const clause = clauses[i]!;
         const id = `stage_${i + 1}`;
-        const resolved = input.agents.resolve(input.requestedAgentId, clause, input.recentUserMessages);
+        const stageRecentContext = [...priorClauses.slice(-2).reverse(), ...input.recentUserMessages];
+        const resolved = input.agents.resolve(input.requestedAgentId, clause, stageRecentContext);
+        priorClauses.push(clause);
         const stageExpected = extractExpectedMutationCount(clause);
         const promptParts = [
           `Objetivo de esta etapa (${i + 1}/${clauses.length}): ${clause}`,
@@ -307,7 +313,7 @@ export function buildExecutionPlan(input: ExecutionPlanBuildInput): ExecutionPla
           agent: resolved,
           prompt: promptParts.join('\n\n'),
           expectedMutations: stageExpected,
-          maxSteps: Math.max(4, Math.min(7, (stageExpected || 1) + 3)),
+          maxSteps: Math.max(5, Math.min(10, (stageExpected || 1) + 4)),
           isBatchStage: false,
         });
       }

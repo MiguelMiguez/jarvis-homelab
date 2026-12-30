@@ -1014,7 +1014,7 @@ describe('ChatService.list search (q) and summarize', () => {
     expect(tools.invoke).toHaveBeenCalledWith(expect.objectContaining({ toolId: 'system.current_time' }));
     expect(events).toContainEqual({
       event: 'tool_result',
-      data: expect.objectContaining({ callId: 'w1', toolId: 'memory.remember', status: 'failed', errorCode: 'deferred' }),
+      data: expect.objectContaining({ callId: 'w1', toolId: 'memory.remember', status: 'deferred', errorCode: 'deferred' }),
     });
     const deferredMsg = capturedInputs[1]?.messages.find((m) => m.role === 'tool' && m.toolCallId === 'w1');
     expect(deferredMsg?.content).toContain('"deferred":true');

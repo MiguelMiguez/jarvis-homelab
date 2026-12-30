@@ -29,6 +29,8 @@ export interface AiChatInput {
   tools?: LlmToolSpec[];
   sensitivity: DataSensitivity;
   temperature?: number;
+  topP?: number;
+  topK?: number;
   maxOutputTokens?: number;
   think?: boolean;
   signal: AbortSignal;
@@ -152,6 +154,8 @@ export class AiService {
           messages: input.messages,
           tools: input.tools,
           temperature: input.temperature,
+          topP: input.topP,
+          topK: input.topK,
           maxOutputTokens: input.maxOutputTokens,
           think: input.think,
         },

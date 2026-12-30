@@ -166,4 +166,49 @@ describe('OllamaProvider', () => {
     const sent = JSON.parse(server.requests[0]!.body) as { think: boolean };
     expect(sent.think).toBe(true);
   });
+
+  it('forwards top_p and top_k sampling options when provided', async () => {
+    server = await startFakeServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      res.end('{"message":{"content":"ok"},"done":true,"done_reason":"stop","prompt_eval_count":5,"eval_count":1}\n');
+    });
+
+    await collect(
+      provider(server.url).chat(
+        { ...request, temperature: 0.6, topP: 0.95, topK: 20, maxOutputTokens: 2048 },
+        new AbortController().signal,
+      ),
+    );
+
+    const sent = JSON.parse(server.requests[0]!.body) as { options: Record<string, number> };
+    expect(sent.options).toEqual({ temperature: 0.6, top_p: 0.95, top_k: 20, num_predict: 2048 });
+  });
+
+  it('flags malformed or non-object JSON tool arguments instead of silently coercing to {}', async () => {
+    server = await startFakeServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      res.write(
+        '{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"notion.search","arguments":"{bad json"}},{"function":{"name":"media.search","arguments":"[1,2,3]"}}]},"done":false}\n',
+      );
+      res.end('{"message":{"content":""},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":5}\n');
+    });
+
+    const chunks = await collect(provider(server.url).chat(request, new AbortController().signal));
+    const tc = chunks.find((c) => c.type === 'tool_calls');
+    expect(tc).toBeDefined();
+    if (tc?.type === 'tool_calls') {
+      expect(tc.calls[0]).toMatchObject({
+        name: 'notion.search',
+        arguments: {},
+        rawArguments: '{bad json',
+        parseError: expect.stringContaining('Malformed JSON arguments'),
+      });
+      expect(tc.calls[1]).toMatchObject({
+        name: 'media.search',
+        arguments: {},
+        rawArguments: '[1,2,3]',
+        parseError: 'Tool arguments must be a JSON object',
+      });
+    }
+  });
 });

@@ -242,6 +242,7 @@ export class ToolsService {
           invocationId: invocation.id,
           signal: controller.signal,
           source: request.source,
+          providerLocality: request.providerLocality,
         }),
         timeout,
       ]);

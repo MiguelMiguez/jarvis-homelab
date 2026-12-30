@@ -87,10 +87,10 @@ describe('AgentRegistry', () => {
     expect(greeting.id).toBe('orchestrator');
     expect(greeting.allowedToolPrefixes).toEqual(ORCHESTRATOR_AUTO_TOOL_PREFIXES);
     expect(registry.resolve('orchestrator', 'Hola').allowedToolPrefixes).toEqual(['*']);
-    // Multi-domain chained requests compose only the matched specialists with maxSteps=8
+    // Multi-domain chained requests compose only the matched specialists with maxSteps=10
     const chainedDockerMedia = registry.resolve('auto', 'Revisá Docker y buscame una película');
     expect(chainedDockerMedia.id).toBe('orchestrator');
-    expect(chainedDockerMedia.maxSteps).toBe(8);
+    expect(chainedDockerMedia.maxSteps).toBe(10);
     expect(chainedDockerMedia.allowedToolPrefixes).toContain('homelab.');
     expect(chainedDockerMedia.allowedToolPrefixes).toContain('media.');
     expect(chainedDockerMedia.allowedToolPrefixes).not.toContain('*');
@@ -101,7 +101,7 @@ describe('AgentRegistry', () => {
       'conectate al notion y generame un resumen de lo que paso en argentina la semana pasada',
     );
     expect(chainedNotionNews.id).toBe('orchestrator');
-    expect(chainedNotionNews.maxSteps).toBe(8);
+    expect(chainedNotionNews.maxSteps).toBe(10);
     expect(chainedNotionNews.allowedToolPrefixes).toContain('notion.');
     expect(chainedNotionNews.allowedToolPrefixes).toContain('web.');
     expect(chainedNotionNews.allowedToolPrefixes).not.toContain('host.');
@@ -128,7 +128,7 @@ describe('AgentRegistry', () => {
     );
     expect(yesterdaySummaryNotion.allowedToolPrefixes).toContain('notion.');
     expect(yesterdaySummaryNotion.allowedToolPrefixes).toContain('web.search');
-    expect(yesterdaySummaryNotion.maxSteps).toBe(8);
+    expect(yesterdaySummaryNotion.maxSteps).toBe(10);
 
     const continuationMerged = registry.resolve(
       'auto',
@@ -138,7 +138,7 @@ describe('AgentRegistry', () => {
     expect(continuationMerged.id).toBe('orchestrator');
     expect(continuationMerged.allowedToolPrefixes).toContain('notion.');
     expect(continuationMerged.allowedToolPrefixes).toContain('web.');
-    expect(continuationMerged.maxSteps).toBe(8);
+    expect(continuationMerged.maxSteps).toBe(10);
 
     // Scheduled multi-domain automation includes automation.*, notion.*, web.*, notify.send
     const scheduledNews = registry.resolve(
@@ -149,7 +149,7 @@ describe('AgentRegistry', () => {
     expect(scheduledNews.allowedToolPrefixes).toContain('notion.');
     expect(scheduledNews.allowedToolPrefixes).toContain('web.');
     expect(scheduledNews.allowedToolPrefixes).toContain('notify.send');
-    expect(scheduledNews.maxSteps).toBe(8);
+    expect(scheduledNews.maxSteps).toBe(10);
   });
 
   it('filters tools according to least-privilege prefixes', () => {

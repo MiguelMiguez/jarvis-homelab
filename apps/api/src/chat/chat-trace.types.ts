@@ -10,6 +10,12 @@ export interface RoutingCandidateTrace {
   matchedKeywords: string[];
 }
 
+export interface SemanticToolCandidateTrace {
+  toolId: string;
+  score: number;
+  source: 'semantic' | 'lexical' | 'hybrid';
+}
+
 export interface RoutingDecisionTrace {
   requested: AgentSelector;
   selectedAgentId: AgentId;
@@ -19,6 +25,8 @@ export interface RoutingDecisionTrace {
   candidates: RoutingCandidateTrace[];
   composedAgents?: { id: AgentId; name: string }[];
   offeredTools: string[];
+  semanticToolCandidates?: SemanticToolCandidateTrace[];
+  unlockedTools?: string[];
   unconfiguredIntegrations?: string[];
 }
 
@@ -30,6 +38,8 @@ export interface ContextThreadingTrace {
   memoriesCount: number;
   knowledgeChunksCount: number;
   remindersCount: number;
+  historyBudgetChars?: number;
+  toolSchemaChars?: number;
   locality: ProviderLocality;
   sensitivity: DataSensitivity;
 }
@@ -59,7 +69,7 @@ export interface ExecutionPlanTrace {
   stages: ExecutionPlanStage[];
 }
 
-export type ToolTraceStatus = 'succeeded' | 'pending_approval' | 'failed';
+export type ToolTraceStatus = 'succeeded' | 'pending_approval' | 'deferred' | 'failed';
 
 export interface ToolExecutionTraceItem {
   callId: string;
@@ -169,6 +179,12 @@ export function sanitizeTraceForPersistence(trace: MessageExecutionTrace): Messa
       ...trace.routing,
       candidates: trace.routing.candidates.slice(0, 8),
       offeredTools: trace.routing.offeredTools.slice(0, 64),
+      ...(trace.routing.semanticToolCandidates && {
+        semanticToolCandidates: trace.routing.semanticToolCandidates.slice(0, 16),
+      }),
+      ...(trace.routing.unlockedTools && {
+        unlockedTools: [...new Set(trace.routing.unlockedTools)].slice(0, 32),
+      }),
     },
     context: { ...trace.context },
     plan: {
