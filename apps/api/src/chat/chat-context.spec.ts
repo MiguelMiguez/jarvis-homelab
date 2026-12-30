@@ -175,6 +175,7 @@ describe('buildSystemPrompt', () => {
     expect(local).toContain('Nunca inventes identificadores');
     const cloud = buildSystemPrompt(undefined, { hasTools: true, hasPersonalTools: false });
     expect(cloud).toContain('herramientas');
+    expect(cloud).toContain('proveedor local (Ollama)');
     expect(cloud).toContain('Nunca inventes identificadores');
     expect(cloud).not.toMatch(/recuerdos|recordatorios|Home Assistant|Jellyfin|Gaming Mode/);
     expect(buildSystemPrompt()).toBe(SYSTEM_PROMPT);
@@ -241,6 +242,8 @@ describe('buildSystemPrompt', () => {
       { id: 'workspace', name: 'Notion y Google Drive', systemInstructions: 'Operá solo Notion.' },
     );
     expect(prompt).toContain('Herramientas disponibles en este turno: notion.search, notion.update_page.');
+    expect(prompt).toContain('invocá tools.discover para desbloquearla');
+    expect(prompt).not.toContain('Usá únicamente estas herramientas.');
     expect(prompt).toContain('NUNCA repitas ni copies esta advertencia');
     expect(prompt).not.toContain('Gaming Mode');
   });

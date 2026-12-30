@@ -96,13 +96,14 @@ export function buildSystemPrompt(
   if (tools.hasPersonalTools) {
     const toolsSummary =
       agent && tools.offeredToolIds && tools.offeredToolIds.length > 0
-        ? `Herramientas disponibles en este turno: ${tools.offeredToolIds.join(', ')}. Usá únicamente estas herramientas.`
+        ? `Herramientas disponibles en este turno: ${tools.offeredToolIds.join(', ')}. Si falta una capacidad o dominio, invocá tools.discover para desbloquearla.`
         : 'Herramientas disponibles (solo local): observabilidad (homelab.*), web privada (web.search, web.fetch_page), navegación/recuerdos y base de conocimiento (knowledge.*, memory.*), recordatorios, productividad/automatizaciones (productivity.*, automation.*), Notion, Drive, Git/GitHub, domótica/TV (Home Assistant), visión USB local (vision.*), Spotify, multimedia/*arr (media.*) y Gaming Mode.';
     sections.push([toolsSummary, TOOL_DISCIPLINE].join(' '));
   } else if (tools.hasTools) {
     sections.push(
       [
         'Tenés herramientas disponibles para consultar el estado del servidor.',
+        'Las herramientas personales (tareas, proyectos, notas y automatizaciones) solo están disponibles con el proveedor local (Ollama); si el usuario las pide usando un proveedor cloud, indicáselo claramente.',
         TOOL_DISCIPLINE,
       ].join(' '),
     );

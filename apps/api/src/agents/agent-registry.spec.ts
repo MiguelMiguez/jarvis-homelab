@@ -3,6 +3,7 @@ import {
   AgentRegistry,
   ORCHESTRATOR_AUTO_TOOL_PREFIXES,
   assertValidAgents,
+  isFallbackOrchestrator,
 } from './agent-registry.js';
 
 describe('AgentRegistry', () => {
@@ -185,6 +186,7 @@ describe('AgentRegistry', () => {
       'web.search',
       'web.fetch_page',
       'knowledge.search',
+      'knowledge.save_note',
       'memory.recall',
     ]);
     expect(registry.filterTools(registry.get('memory'), allTools).map((t) => t.id)).toEqual([
@@ -242,5 +244,41 @@ describe('AgentRegistry', () => {
     const fallback = registry.resolveWithTrace('auto', 'Hola buenas tardes');
     expect(fallback.trace.mode).toBe('fallback');
     expect(fallback.trace.selectedAgentId).toBe('orchestrator');
+    expect(isFallbackOrchestrator(fallback.profile)).toBe(true);
+    expect(isFallbackOrchestrator(composed.profile)).toBe(false);
+    expect(isFallbackOrchestrator(registry.get('orchestrator'))).toBe(false);
+  });
+
+  it('wires tools.discover and missing specialist cross-domain tools cleanly without breaking reminder routing', () => {
+    const sampleTools = [
+      { id: 'tools.discover' },
+      { id: 'gaming.status' },
+      { id: 'knowledge.list' },
+      { id: 'knowledge.read' },
+      { id: 'knowledge.navigate' },
+      { id: 'knowledge.save_note' },
+      { id: 'home.list_entities' },
+    ];
+
+    for (const agent of registry.list()) {
+      expect(registry.filterTools(agent, sampleTools).map((t) => t.id)).toContain('tools.discover');
+    }
+    expect(registry.filterTools(registry.get('homelab'), sampleTools).map((t) => t.id)).toContain('gaming.status');
+    expect(registry.filterTools(registry.get('media'), sampleTools).map((t) => t.id)).toContain('home.list_entities');
+    for (const id of ['developer', 'workspace', 'productivity'] as const) {
+      const ids = registry.filterTools(registry.get(id), sampleTools).map((t) => t.id);
+      expect(ids).toEqual(expect.arrayContaining(['knowledge.list', 'knowledge.read']));
+    }
+    expect(registry.filterTools(registry.get('research'), sampleTools).map((t) => t.id)).toEqual(
+      expect.arrayContaining(['knowledge.navigate', 'knowledge.save_note']),
+    );
+
+    expect(registry.resolve('auto', 'poneme en pendientes comprar cafe').id).toBe('productivity');
+    expect(registry.resolve('auto', 'agregame un to-do para llamar al medico').id).toBe('productivity');
+    expect(registry.resolve('auto', 'crea un pendiente: llamar al contador').id).toBe('productivity');
+    const pendingBackup = registry.resolve('auto', 'crea un pendiente: revisar backups');
+    expect(pendingBackup.allowedToolPrefixes).toEqual(expect.arrayContaining(['productivity.', 'homelab.']));
+    // Reminder queries with "pendientes" still stay strictly on memory.
+    expect(registry.resolve('auto', 'dictame todos los recordadorios que tengo pendientes').id).toBe('memory');
   });
 });

@@ -1,12 +1,12 @@
-import { Injectable } from '@nestjs/common';
-import { Type } from 'class-transformer';
+import { Injectable, Optional } from '@nestjs/common';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
   IsBoolean,
-  IsDateString,
   IsIn,
   IsInt,
+  IsISO8601,
   IsOptional,
   IsString,
   Max,
@@ -23,11 +23,50 @@ import {
   type TaskStatusValue,
 } from '../../productivity/dto/productivity.dto.js';
 import { ProductivityService } from '../../productivity/productivity.service.js';
+import { DEFAULT_TIMEZONE, normalizeReminderDueAt } from '../../profile/locale.js';
+import { ProfileService } from '../../profile/profile.service.js';
 import { ToolError } from '../tool-error.js';
 import type { ToolContext, ToolDefinition, ToolParametersSchema } from '../tool.types.js';
 import { isUuid, normalizeLookup, resolveUniqueEntity } from './entity-match.js';
 
 const ROLES = ['admin', 'member'] as const;
+
+const IGNORED_PROJECT_PLACEHOLDERS = new Set(['ninguno', 'ninguna', 'none', 'sin proyecto', 'null', 'n a', 'na']);
+
+const PRIORITY_ALIASES: Readonly<Record<string, TaskPriorityValue>> = {
+  low: 'low',
+  baja: 'low',
+  medium: 'medium',
+  media: 'medium',
+  normal: 'medium',
+  high: 'high',
+  alta: 'high',
+  urgent: 'urgent',
+  urgente: 'urgent',
+};
+
+function normalizeOptionalString({ value }: { value: unknown }): unknown {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function normalizeOptionalDueAt({ value }: { value: unknown }): unknown {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}(?::\d{2})?)$/.test(trimmed) ? trimmed.replace(' ', 'T') : trimmed;
+}
+
+function normalizeTaskPriority({ value }: { value: unknown }): unknown {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value !== 'string') return value;
+  const key = normalizeLookup(value);
+  if (!key) return undefined;
+  return PRIORITY_ALIASES[key] ?? value.trim().toLowerCase();
+}
 
 async function resolveProjectId(
   productivity: ProductivityService,
@@ -37,6 +76,7 @@ async function resolveProjectId(
 ): Promise<string | undefined> {
   const raw = projectId?.trim() || projectName?.trim();
   if (!raw) return undefined;
+  if (IGNORED_PROJECT_PLACEHOLDERS.has(normalizeLookup(raw))) return undefined;
   if (isUuid(raw)) return raw;
   const projects = await productivity.listProjects(user);
   return resolveUniqueEntity(projects, raw, {
@@ -267,26 +307,31 @@ export class CreateTaskArgs {
   title!: string;
 
   @IsOptional()
+  @Transform(normalizeOptionalString)
   @IsString()
   @MaxLength(2000)
   notes?: string;
 
   @IsOptional()
+  @Transform(normalizeOptionalString)
   @IsString()
   @MaxLength(120)
   projectId?: string;
 
   @IsOptional()
+  @Transform(normalizeOptionalString)
   @IsString()
   @MaxLength(120)
   projectName?: string;
 
   @IsOptional()
+  @Transform(normalizeTaskPriority)
   @IsIn(TASK_PRIORITIES)
   priority?: TaskPriorityValue;
 
   @IsOptional()
-  @IsDateString()
+  @Transform(normalizeOptionalDueAt)
+  @IsISO8601()
   dueAt?: string;
 }
 
@@ -294,7 +339,7 @@ export class CreateTaskArgs {
 export class ProductivityCreateTaskTool implements ToolDefinition<CreateTaskArgs> {
   readonly id = 'productivity.create_task';
   readonly description =
-    'Crea una tarea personal (opcionalmente vinculada a un proyecto por UUID o projectName, con prioridad y vencimiento ISO 8601).';
+    'Crea o agrega una tarea personal o pendiente (opcional: projectId/projectName, prioridad low/medium/high/urgent y dueAt ISO 8601). Omití proyecto si el usuario no indicó ninguno.';
   readonly category = 'write' as const;
   readonly riskLevel = 'L1' as const;
   readonly requiredRoles = ROLES;
@@ -304,20 +349,31 @@ export class ProductivityCreateTaskTool implements ToolDefinition<CreateTaskArgs
     properties: {
       title: { type: 'string', minLength: 1, maxLength: 200 },
       notes: { type: 'string', maxLength: 2000 },
-      projectId: { type: 'string', maxLength: 120, description: 'UUID o nombre del proyecto.' },
-      projectName: { type: 'string', maxLength: 120, description: 'Nombre aproximado del proyecto.' },
+      projectId: { type: 'string', maxLength: 120, description: 'UUID o nombre del proyecto (opcional).' },
+      projectName: { type: 'string', maxLength: 120, description: 'Nombre aproximado del proyecto (opcional).' },
       priority: { type: 'string', enum: [...TASK_PRIORITIES] },
-      dueAt: { type: 'string', description: 'Fecha/hora ISO 8601.' },
+      dueAt: {
+        type: 'string',
+        description: 'Fecha/hora ISO 8601 (ej. 2026-12-31T10:00:00-03:00 o 2026-12-31 10:00). Sin offset usa la zona horaria local.',
+      },
     },
     required: ['title'],
     additionalProperties: false,
   };
   readonly argsType = CreateTaskArgs;
 
-  constructor(private readonly productivity: ProductivityService) {}
+  constructor(
+    private readonly productivity: ProductivityService,
+    @Optional() private readonly profile?: ProfileService,
+  ) {}
 
   async execute(args: CreateTaskArgs, ctx: ToolContext): Promise<unknown> {
     const projectId = await resolveProjectId(this.productivity, ctx.user, args.projectId, args.projectName);
+    let dueAt = args.dueAt;
+    if (dueAt) {
+      const profile = this.profile ? await this.profile.getProfile(ctx.user) : undefined;
+      dueAt = normalizeReminderDueAt(dueAt, profile?.timezone ?? DEFAULT_TIMEZONE);
+    }
     return this.productivity.createTask(
       ctx.user,
       {
@@ -325,7 +381,7 @@ export class ProductivityCreateTaskTool implements ToolDefinition<CreateTaskArgs
         notes: args.notes,
         projectId,
         priority: args.priority,
-        dueAt: args.dueAt,
+        dueAt,
       },
       'assistant',
     );
@@ -352,6 +408,7 @@ export class UpdateTaskArgs {
   title?: string;
 
   @IsOptional()
+  @Transform(normalizeOptionalString)
   @IsString()
   @MaxLength(2000)
   notes?: string;
@@ -361,19 +418,23 @@ export class UpdateTaskArgs {
   status?: TaskStatusValue;
 
   @IsOptional()
+  @Transform(normalizeTaskPriority)
   @IsIn(TASK_PRIORITIES)
   priority?: TaskPriorityValue;
 
   @IsOptional()
-  @IsDateString()
+  @Transform(normalizeOptionalDueAt)
+  @IsISO8601()
   dueAt?: string;
 
   @IsOptional()
+  @Transform(normalizeOptionalString)
   @IsString()
   @MaxLength(120)
   projectId?: string;
 
   @IsOptional()
+  @Transform(normalizeOptionalString)
   @IsString()
   @MaxLength(120)
   projectName?: string;
@@ -397,7 +458,10 @@ export class ProductivityUpdateTaskTool implements ToolDefinition<UpdateTaskArgs
       notes: { type: 'string', maxLength: 2000, description: 'Descripción o notas de la tarea.' },
       status: { type: 'string', enum: [...TASK_STATUSES] },
       priority: { type: 'string', enum: [...TASK_PRIORITIES] },
-      dueAt: { type: 'string', description: 'Fecha/hora ISO 8601.' },
+      dueAt: {
+        type: 'string',
+        description: 'Fecha/hora ISO 8601 (si no trae offset usa la zona horaria local del usuario).',
+      },
       projectId: { type: 'string', maxLength: 120, description: 'UUID o nombre del proyecto.' },
       projectName: { type: 'string', maxLength: 120, description: 'Nombre aproximado del proyecto.' },
     },
@@ -405,7 +469,10 @@ export class ProductivityUpdateTaskTool implements ToolDefinition<UpdateTaskArgs
   };
   readonly argsType = UpdateTaskArgs;
 
-  constructor(private readonly productivity: ProductivityService) {}
+  constructor(
+    private readonly productivity: ProductivityService,
+    @Optional() private readonly profile?: ProfileService,
+  ) {}
 
   async execute(args: UpdateTaskArgs, ctx: ToolContext): Promise<unknown> {
     const id = await resolveTaskId(this.productivity, ctx.user, args.id, args.currentTitle);
@@ -415,7 +482,10 @@ export class ProductivityUpdateTaskTool implements ToolDefinition<UpdateTaskArgs
     if (args.notes !== undefined) dto.notes = args.notes;
     if (args.status !== undefined) dto.status = args.status;
     if (args.priority !== undefined) dto.priority = args.priority;
-    if (args.dueAt !== undefined) dto.dueAt = args.dueAt;
+    if (args.dueAt !== undefined) {
+      const profile = this.profile ? await this.profile.getProfile(ctx.user) : undefined;
+      dto.dueAt = normalizeReminderDueAt(args.dueAt, profile?.timezone ?? DEFAULT_TIMEZONE);
+    }
     if (projectId !== undefined) dto.projectId = projectId;
     if (Object.keys(dto).length === 0) {
       throw new ToolError('invalid_arguments', 'Indicá al menos un campo a actualizar en la tarea.');

@@ -759,4 +759,111 @@ describe('Agent orchestration eval harness (qwen3:8b, 94+1 tools)', () => {
     expect(hybridHits).toBe(INDIRECT_CASES.length);
     expect(Math.max(...offeredCounts)).toBeLessThanOrEqual(14);
   });
+
+  // 19: Multi-domain task creation fairness seed (github / homelab / adguard + task)
+  it.each([
+    'crea una tarea para revisar el repo jarvis-homelab en github',
+    'crea una tarea para configurar el backup de restic en el homelab',
+    'agregame esta tarea al tablero: actualizar adguard dns',
+  ])('keeps productivity.create_task and list_projects offered for multi-domain prompt: %s', async (prompt) => {
+    const resolved = agents.resolveWithTrace('auto', prompt);
+    const selected = await agents.selectToolsForTurn({
+      agent: resolved.profile,
+      routingMode: resolved.trace.mode,
+      userMessage: prompt,
+      candidates: catalog,
+    });
+    const offeredIds = selected.offeredTools.map((t) => t.id);
+    expect(offeredIds).toContain('productivity.create_task');
+    expect(offeredIds).toContain('productivity.list_projects');
+    expect(offeredIds.length).toBeLessThanOrEqual(14);
+  });
+
+  // 20: Multi-stage batch of 3 technical tasks must NOT degrade to fallback orchestrator
+  it('keeps composed specialist scope and offers productivity.create_task in multi-stage technical task batches', async () => {
+    const prompt = [
+      'Creá estas 3 tareas:',
+      '1. Revisar logs de docker',
+      '2. Actualizar AdGuard DNS',
+      '3. Probar backup restic',
+    ].join('\n');
+
+    const { service, capturedInputs } = makeChatHarness(catalog, 'local', [
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: 'Etapa 1 revisada.' },
+        { type: 'done', usage: { promptTokens: 20, completionTokens: 5 }, finishReason: 'stop' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: 'Etapa 2 revisada.' },
+        { type: 'done', usage: { promptTokens: 20, completionTokens: 5 }, finishReason: 'stop' },
+      ],
+      [
+        { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+        { type: 'delta', text: 'Consolidado.' },
+        { type: 'done', usage: { promptTokens: 20, completionTokens: 5 }, finishReason: 'stop' },
+      ],
+    ]);
+
+    await collectEvents(await service.startReply(ADMIN, CONV_ID, { content: prompt }));
+    const stage1Tools = capturedInputs[0]?.tools?.map((t) => t.name) ?? [];
+    expect(stage1Tools).toContain('productivity.create_task');
+  });
+
+  // 21: tools.discover handles "agregar tarea" and non-prefix domain="tareas" fallback
+  it('discovers productivity.create_task for "agregar tarea" and non-prefix domain="tareas"', async () => {
+    const discoverTool = catalog.find((t) => t.id === 'tools.discover')!;
+    const ctx = {
+      user: ADMIN,
+      invocationId: 'disc-task-1',
+      signal: new AbortController().signal,
+      source: 'llm' as const,
+      providerLocality: 'local' as const,
+    };
+
+    const byPhrase = (await discoverTool.execute({ query: 'agregar tarea' }, ctx)) as { matches: { id: string }[] };
+    expect(byPhrase.matches.map((m) => m.id)).toContain('productivity.create_task');
+
+    const byWrongDomain = (await discoverTool.execute(
+      { query: 'crear tarea', domain: 'tareas' },
+      ctx,
+    )) as { matches: { id: string }[] };
+    expect(byWrongDomain.matches.map((m) => m.id)).toContain('productivity.create_task');
+  });
+
+  // 22: Direct write tool call outside initial stage.toolSpecs still counts as verified mutation
+  it('counts a succeeded write tool outside initial stage.toolSpecs as verified without spurious retry', async () => {
+    const { service, tools } = makeChatHarness(
+      catalog,
+      'local',
+      [
+        [
+          { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+          {
+            type: 'tool_calls',
+            calls: [{ id: 't1', name: 'productivity.create_task', arguments: { title: 'Comprar café' } }],
+          },
+          { type: 'done', usage: { promptTokens: 20, completionTokens: 5 }, finishReason: 'tool_calls' },
+        ],
+        [
+          { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' },
+          { type: 'delta', text: 'Tarea creada: Comprar café.' },
+          { type: 'done', usage: { promptTokens: 25, completionTokens: 6 }, finishReason: 'stop' },
+        ],
+      ],
+      async (req) => ({
+        invocationId: 'inv-task-1',
+        toolId: req.toolId,
+        status: 'succeeded',
+        result: { id: 'task-1', title: 'Comprar café' },
+      }),
+    );
+
+    const events = await collectEvents(await service.startReply(ADMIN, CONV_ID, { content: 'Hola' }));
+    const done = events.find((e) => e.event === 'done');
+    expect(tools.invoke).toHaveBeenCalledTimes(1);
+    expect(done?.data.trace?.verifiedMutations).toBe(1);
+    expect(done?.data.trace?.guardInterventions).toBe(0);
+  });
 });

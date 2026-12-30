@@ -30,7 +30,7 @@ export const AGENT_PROFILES: readonly AgentProfile[] = [
     description: 'Estado del servidor, contenedores, discos, SMART, GPU, backups y acciones host.*.',
     systemInstructions:
       'Infraestructura Linux/Docker. Diagnosticá solo con métricas reales de herramientas; agrupá lecturas (status, logs, metrics) en paralelo y separá hechos de hipótesis.',
-    allowedToolPrefixes: ['homelab.', 'host.', 'system.', 'ai.', 'notify.send'],
+    allowedToolPrefixes: ['homelab.', 'host.', 'system.', 'ai.', 'gaming.status', 'notify.send', 'tools.discover'],
     maxSteps: 7,
     taskModelKey: 'homelab',
   },
@@ -40,7 +40,16 @@ export const AGENT_PROFILES: readonly AgentProfile[] = [
     description: 'Búsqueda web privada (SearXNG) y lectura de fuentes externas con citas.',
     systemInstructions:
       'Investigación web (web.search, web.fetch_page con https://). Intentá siempre antes de decir que no accedés. Citá título, URL y fecha.',
-    allowedToolPrefixes: ['web.', 'knowledge.search', 'memory.recall', 'system.current_time', 'notify.send'],
+    allowedToolPrefixes: [
+      'web.',
+      'knowledge.search',
+      'knowledge.navigate',
+      'knowledge.save_note',
+      'memory.recall',
+      'system.current_time',
+      'notify.send',
+      'tools.discover',
+    ],
     maxSteps: 8,
     taskModelKey: 'research',
   },
@@ -54,6 +63,8 @@ export const AGENT_PROFILES: readonly AgentProfile[] = [
       'git.',
       'github.',
       'knowledge.search',
+      'knowledge.list',
+      'knowledge.read',
       'knowledge.save_note',
       'knowledge.navigate',
       'memory.recall',
@@ -61,6 +72,7 @@ export const AGENT_PROFILES: readonly AgentProfile[] = [
       'web.fetch_page',
       'system.current_time',
       'notify.send',
+      'tools.discover',
     ],
     maxSteps: 8,
     taskModelKey: 'coding',
@@ -71,7 +83,7 @@ export const AGENT_PROFILES: readonly AgentProfile[] = [
     description: 'Recuerdos personales, recordatorios (pendientes/completados), base de conocimiento RAG y mapa mental.',
     systemInstructions:
       'Memoria, RAG y recordatorios (CRUD completo por UUID o título). Antes de editar/completar/borrar, resolvé el ID real con reminder.list / memory.recall / knowledge.navigate y ejecutá la escritura en el mismo turno.',
-    allowedToolPrefixes: ['memory.', 'reminder.', 'knowledge.', 'system.current_time', 'notify.send'],
+    allowedToolPrefixes: ['memory.', 'reminder.', 'knowledge.', 'system.current_time', 'notify.send', 'tools.discover'],
     maxSteps: 7,
     taskModelKey: 'general',
   },
@@ -87,11 +99,14 @@ export const AGENT_PROFILES: readonly AgentProfile[] = [
       'web.search',
       'web.fetch_page',
       'knowledge.search',
+      'knowledge.list',
+      'knowledge.read',
       'knowledge.navigate',
       'knowledge.save_note',
       'memory.recall',
       'system.current_time',
       'notify.send',
+      'tools.discover',
     ],
     maxSteps: 9,
     taskModelKey: 'general',
@@ -101,17 +116,20 @@ export const AGENT_PROFILES: readonly AgentProfile[] = [
     name: 'Proyectos, tareas y agenda',
     description: 'Proyectos, tareas, notas, agenda unificada, Google Calendar y automatizaciones programadas.',
     systemInstructions:
-      'Productividad y automatizaciones (CRUD por UUID o nombre). Creá el proyecto antes de create_task con su projectId/projectName. Para rutinas que consulten web/Notion/Drive/GitHub usá actionType="assistant_prompt" (sin notify_message estático); en horario silencioso pasá notifyOnComplete:false y respectQuietHours:false.',
+      'Productividad y automatizaciones (CRUD por UUID o nombre). En productivity.create_task, projectId/projectName son opcionales: omitilos si la tarea no pertenece a un proyecto; solo creá o vinculá un proyecto si el usuario lo pidió. Para rutinas que consulten web/Notion/Drive/GitHub usá actionType="assistant_prompt" (sin notify_message estático); en horario silencioso pasá notifyOnComplete:false y respectQuietHours:false.',
     allowedToolPrefixes: [
       'productivity.',
       'automation.',
       'home.calendar_',
       'reminder.',
       'knowledge.navigate',
+      'knowledge.list',
+      'knowledge.read',
       'knowledge.search',
       'memory.recall',
       'system.current_time',
       'notify.send',
+      'tools.discover',
     ],
     maxSteps: 8,
     taskModelKey: 'general',
@@ -122,7 +140,16 @@ export const AGENT_PROFILES: readonly AgentProfile[] = [
     description: 'Jellyfin, Radarr, Sonarr, descargas, Spotify, TV Samsung y Gaming Mode.',
     systemInstructions:
       'Multimedia, Spotify y Gaming. Usá media.search→media.request, gaming.status antes de opinar, spotify.search/devices→spotify.control. Invocá siempre media.status antes de informar avances o cancelar descargas (para obtener source y queueId).',
-    allowedToolPrefixes: ['media.', 'spotify.', 'gaming.', 'home.get_state', 'system.current_time', 'notify.send'],
+    allowedToolPrefixes: [
+      'media.',
+      'spotify.',
+      'gaming.',
+      'home.get_state',
+      'home.list_entities',
+      'system.current_time',
+      'notify.send',
+      'tools.discover',
+    ],
     maxSteps: 7,
     taskModelKey: 'general',
   },
@@ -141,6 +168,7 @@ export const AGENT_PROFILES: readonly AgentProfile[] = [
       'vision.',
       'system.current_time',
       'notify.send',
+      'tools.discover',
     ],
     maxSteps: 6,
     taskModelKey: 'general',
@@ -350,7 +378,10 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
       'tarea',
       'tareas',
       'nueva tarea',
+      'crear tarea',
+      'creame una tarea',
       'agregar tarea',
+      'lista de tareas',
       'agregale',
       'subtarea',
       'subtareas',
@@ -359,6 +390,13 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
       'tareas pendientes',
       'pendientes de',
       'mis pendientes',
+      'en pendientes',
+      'un pendiente',
+      'nuevo pendiente',
+      'to-do',
+      'backlog',
+      'anotame',
+      'anota',
       'proyecto',
       'proyectos',
       'nuevo proyecto',
@@ -506,6 +544,23 @@ export const ORCHESTRATOR_AUTO_TOOL_PREFIXES: readonly string[] = [
   'productivity.agenda',
 ];
 
+export function isFallbackOrchestrator(agent: Pick<AgentProfile, 'id' | 'allowedToolPrefixes'>): boolean {
+  return (
+    agent.id === 'orchestrator' &&
+    agent.allowedToolPrefixes.length === ORCHESTRATOR_AUTO_TOOL_PREFIXES.length &&
+    agent.allowedToolPrefixes.every((p, idx) => p === ORCHESTRATOR_AUTO_TOOL_PREFIXES[idx])
+  );
+}
+
+const SHARED_UTILITY_PREFIXES = new Set([
+  'system.current_time',
+  'notify.send',
+  'memory.recall',
+  'knowledge.search',
+  'knowledge.navigate',
+  'tools.discover',
+]);
+
 const CHAINED_STEPS_DIRECTIVE =
   'Multidominio: lecturas en paralelo primero → verificá IDs reales → escrituras en el paso siguiente. Usá tools.discover si falta capacidad; sin placeholders.';
 
@@ -545,8 +600,22 @@ const PAIRED_READ_PREREQUISITES: Readonly<Record<string, readonly string[]>> = {
   'notion.append_blocks': ['notion.search'],
   'notion.archive_page': ['notion.search'],
   'productivity.create_task': ['productivity.list_projects'],
+  'productivity.update_task': ['productivity.list_tasks'],
+  'productivity.delete_task': ['productivity.list_tasks'],
+  'productivity.update_note': ['productivity.list_notes'],
+  'productivity.delete_note': ['productivity.list_notes'],
   'productivity.update_project': ['productivity.list_projects'],
   'productivity.delete_project': ['productivity.list_projects'],
+  'automation.update': ['automation.list'],
+  'automation.toggle': ['automation.list'],
+  'automation.delete': ['automation.list'],
+  'automation.run_now': ['automation.list'],
+  'memory.update': ['memory.recall'],
+  'memory.forget': ['memory.recall'],
+  'knowledge.delete_note': ['knowledge.list'],
+  'knowledge.read': ['knowledge.list'],
+  'github.update_issue': ['github.list_issues'],
+  'github.comment_issue': ['github.list_issues'],
 };
 
 interface DetailedMatch {
@@ -753,6 +822,9 @@ export class AgentRegistry {
       return this.get(matched[0]!.agentId);
     }
     const chosen = matched.slice(0, 3).map((m) => this.get(m.agentId));
+    const composedDomainPrefixes = chosen
+      .map((a) => a.allowedToolPrefixes.filter((p) => !SHARED_UTILITY_PREFIXES.has(p)))
+      .filter((prefixes) => prefixes.length > 0);
     return {
       id: 'orchestrator',
       name: chosen.map((a) => a.name).join(' + '),
@@ -762,6 +834,7 @@ export class AgentRegistry {
         CHAINED_STEPS_DIRECTIVE,
       ].join('\n'),
       allowedToolPrefixes: [...new Set(chosen.flatMap((a) => a.allowedToolPrefixes))],
+      ...(composedDomainPrefixes.length > 0 && { composedDomainPrefixes }),
       maxSteps: 10,
       taskModelKey: chosen[0]?.taskModelKey ?? 'general',
     };
@@ -837,6 +910,7 @@ export class AgentRegistry {
       const specialistAvailable = this.filterTools(params.agent, nonDiscover);
       const ranked = await this.retriever.retrieve(params.userMessage, specialistAvailable, {
         limit: Math.max(contentCap, Math.min(specialistAvailable.length, MAX_OFFERED_TOOLS)),
+        skipCap: Boolean(params.agent.composedDomainPrefixes?.length),
         signal: params.signal,
       });
       for (const item of ranked) {
@@ -849,6 +923,20 @@ export class AgentRegistry {
       if (specialistAvailable.length <= contentCap) {
         for (const tool of specialistAvailable) addTool(tool);
       } else {
+        // Fairness seed for composed multi-domain specialists so one dominant domain cannot crowd out the others.
+        if (params.agent.composedDomainPrefixes?.length) {
+          for (const domainPrefixes of params.agent.composedDomainPrefixes) {
+            let domainAdded = 0;
+            for (const item of ranked) {
+              if (domainAdded >= 2 || selected.size >= contentCap) break;
+              if (toolMatchesPrefixes(item.tool.id, domainPrefixes)) {
+                const before = selected.size;
+                addWithPrerequisites(item.tool);
+                if (selected.size > before) domainAdded += 1;
+              }
+            }
+          }
+        }
         for (const item of ranked) {
           addWithPrerequisites(item.tool);
         }

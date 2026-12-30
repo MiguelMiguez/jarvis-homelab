@@ -65,7 +65,8 @@ export class ToolsDiscoverTool implements ToolDefinition<DiscoverToolsArgs, Disc
       domain: {
         type: 'string',
         maxLength: 40,
-        description: 'Filtro opcional de prefijo de dominio (ej. "notion", "homelab", "github", "home", "media").',
+        description:
+          'Filtro opcional de prefijo de dominio (ej. "productivity", "automation", "memory", "notion", "homelab", "github", "home", "media").',
       },
       limit: {
         type: 'integer',

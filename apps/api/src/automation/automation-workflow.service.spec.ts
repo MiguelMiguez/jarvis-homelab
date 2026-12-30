@@ -210,4 +210,101 @@ describe('AutomationWorkflowService', () => {
     expect(toolMsgsSeen.some((m) => m.includes('"deferred":true'))).toBe(true);
     expect(res.summary).toContain('https://notion.so/real');
   });
+
+  it('uses selectToolsForTurn when available and unlocks safe discovered tools mid-run without exposing L2 or automation.*', async () => {
+    const offeredSeen: string[][] = [];
+    const toolMsgsSeen: string[] = [];
+    let callCount = 0;
+
+    const selectToolsForTurn = vi.fn(async ({ candidates }: { candidates: { id: string }[] }) => ({
+      offeredTools: candidates.filter((c) => c.id === 'tools.discover' || c.id === 'productivity.agenda'),
+      unavailableTools: [],
+      semanticToolCandidates: [],
+    }));
+    const agentsWithSelector = {
+      resolve: agents.resolve.bind(agents),
+      filterTools: agents.filterTools.bind(agents),
+      selectToolsForTurn,
+    };
+
+    const ai = {
+      resolveRoute: vi.fn(async () => ({
+        kind: 'provider',
+        provider: { id: 'ollama', locality: 'local' },
+        rerouted: false,
+      })),
+      streamChat: vi.fn(async function* (input: {
+        tools?: { name: string }[];
+        messages: { role: string; content: string }[];
+      }) {
+        offeredSeen.push((input.tools ?? []).map((t) => t.name));
+        for (const m of input.messages) {
+          if (m.role === 'tool' && !toolMsgsSeen.includes(m.content)) toolMsgsSeen.push(m.content);
+        }
+        yield { type: 'start', provider: 'ollama', model: 'qwen3:8b', locality: 'local' };
+        callCount += 1;
+        if (callCount === 1) {
+          yield {
+            type: 'tool_calls',
+            calls: [{ id: 'd1', name: 'tools.discover', arguments: { query: 'crear tarea' } }],
+          };
+        } else if (callCount === 2) {
+          yield {
+            type: 'tool_calls',
+            calls: [{ id: 't1', name: 'productivity.create_task', arguments: { title: 'Revisar agenda' } }],
+          };
+        } else {
+          yield { type: 'delta', text: 'Tarea creada.' };
+        }
+        yield { type: 'done', usage: { promptTokens: 40, completionTokens: 10 }, finishReason: 'stop' };
+      }),
+    };
+
+    const available = [
+      { id: 'tools.discover', category: 'read', description: 'discover', riskLevel: 'L0', parameters: { type: 'object', properties: {} } },
+      { id: 'productivity.agenda', category: 'read', description: 'agenda', riskLevel: 'L0', personal: true, parameters: { type: 'object', properties: {} } },
+      { id: 'productivity.create_task', category: 'write', description: 'crear tarea', riskLevel: 'L1', personal: true, parameters: { type: 'object', properties: {} } },
+      { id: 'automation.create', category: 'write', description: 'auto', riskLevel: 'L1', personal: true, parameters: { type: 'object', properties: {} } },
+      { id: 'host.restart_service', category: 'write', description: 'l2', riskLevel: 'L2', parameters: { type: 'object', properties: {} } },
+    ];
+
+    const toolsService = {
+      invoke: vi.fn(async ({ toolId }: { toolId: string }) => {
+        if (toolId === 'tools.discover') {
+          return {
+            invocationId: 'inv-d',
+            toolId,
+            status: 'succeeded',
+            result: {
+              matches: [
+                { id: 'productivity.create_task' },
+                { id: 'automation.create' },
+                { id: 'host.restart_service' },
+              ],
+            },
+          };
+        }
+        return { invocationId: 'inv-t', toolId, status: 'succeeded', result: { id: 'task-1' } };
+      }),
+    };
+
+    const service = new AutomationWorkflowService(
+      ai as never,
+      { getPromptContext: vi.fn(async () => undefined) } as never,
+      { isActive: vi.fn(async () => false) } as never,
+      { availableTo: vi.fn(() => available) } as never,
+      toolsService as never,
+      agentsWithSelector as never,
+    );
+
+    const res = await service.run(ADMIN, 'Organizá mis tareas de hoy');
+
+    expect(selectToolsForTurn).toHaveBeenCalledTimes(1);
+    expect(offeredSeen[0]).toEqual(['tools.discover', 'productivity.agenda']);
+    expect(offeredSeen[1]).toContain('productivity.create_task');
+    expect(offeredSeen[1]).not.toContain('automation.create');
+    expect(offeredSeen[1]).not.toContain('host.restart_service');
+    expect(toolMsgsSeen.some((m) => m.includes('"unlockedTools":["productivity.create_task"]'))).toBe(true);
+    expect(res.toolsExecuted).toEqual(['tools.discover', 'productivity.create_task']);
+  });
 });

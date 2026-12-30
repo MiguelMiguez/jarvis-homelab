@@ -24,6 +24,8 @@ export interface AgentProfile {
   readonly systemInstructions: string;
   /** '*' allows every tool already granted by role & locality; otherwise exact id or prefix ending in '.' or '_'. */
   readonly allowedToolPrefixes: readonly string[];
+  /** Preserves per-specialist primary prefixes when multiple specialists are composed. */
+  readonly composedDomainPrefixes?: readonly (readonly string[])[];
   /** Bounded sequential LLM ↔ tool round-trips (1–10). */
   readonly maxSteps: number;
   /** Optional SettingsModule override key (local models only). */

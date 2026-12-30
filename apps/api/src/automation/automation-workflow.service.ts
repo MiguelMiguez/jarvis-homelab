@@ -1,13 +1,15 @@
 import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
-import { AgentRegistry } from '../agents/agent-registry.js';
+import { AgentRegistry, DISCOVER_TOOL_ID, isFallbackOrchestrator } from '../agents/agent-registry.js';
 import { AiService, GAMING_HOLD_PROVIDER } from '../ai/ai.service.js';
 import type { ChatMessage, LlmToolSpec, ToolCall } from '../ai/llm.types.js';
 import type { AuthenticatedUser } from '../auth/auth.constants.js';
 import { buildSystemPrompt } from '../chat/chat-context.js';
 import { GamingModeStateService } from '../gaming/gaming-mode.state.js';
 import { ProfileService } from '../profile/profile.service.js';
+import { MAX_DISCOVERED_TOOLS_PER_CALL, MAX_TOTAL_STAGE_TOOLS } from '../tools/semantic-tool-retriever.service.js';
 import { ToolError } from '../tools/tool-error.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
+import type { ToolDefinition } from '../tools/tool.types.js';
 import { ToolsService } from '../tools/tools.service.js';
 
 const MAX_TOOL_MESSAGE_CHARS = 5_000;
@@ -22,6 +24,45 @@ function capToolContent(text: string): string {
   return text.length > MAX_TOOL_MESSAGE_CHARS
     ? `${text.slice(0, MAX_TOOL_MESSAGE_CHARS - 16)}\n[...truncado...]`
     : text;
+}
+
+function unlockDiscoveredWorkflowTools(
+  safeById: ReadonlyMap<string, ToolDefinition>,
+  toolSpecs: LlmToolSpec[],
+  readToolIds: Set<string>,
+  writeToolIds: Set<string>,
+  result: unknown,
+): string[] {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return [];
+  const matches = (result as { matches?: unknown }).matches;
+  if (!Array.isArray(matches)) return [];
+
+  const existing = new Set(toolSpecs.map((s) => s.name));
+  const unlocked: string[] = [];
+
+  for (const match of matches) {
+    if (unlocked.length >= MAX_DISCOVERED_TOOLS_PER_CALL) break;
+    if (toolSpecs.length >= MAX_TOTAL_STAGE_TOOLS) break;
+    const id =
+      match && typeof match === 'object' && typeof (match as { id?: unknown }).id === 'string'
+        ? (match as { id: string }).id
+        : undefined;
+    if (!id || existing.has(id)) continue;
+    const tool = safeById.get(id);
+    if (!tool) continue;
+
+    existing.add(tool.id);
+    toolSpecs.push({
+      name: tool.id,
+      description: tool.description,
+      parameters: tool.parameters,
+    });
+    if (tool.category === 'read') readToolIds.add(tool.id);
+    else writeToolIds.add(tool.id);
+    unlocked.push(tool.id);
+  }
+
+  return unlocked;
 }
 
 export interface AutomationWorkflowResult {
@@ -60,11 +101,24 @@ export class AutomationWorkflowService {
       throw new Error('Omitida: proveedor local no disponible.');
     }
 
+    const signal = AbortSignal.timeout(WORKFLOW_TIMEOUT_MS);
     const safeTools = this.registry
       .availableTo(user.role)
       .filter((t) => t.riskLevel !== 'L2' && !t.id.startsWith('automation.') && t.isAvailable?.() !== false);
+    const safeById = new Map(safeTools.filter((t) => t.id !== DISCOVER_TOOL_ID).map((t) => [t.id, t]));
     const activeAgent = this.agents.resolve('auto', prompt);
-    const offeredTools = this.agents.filterTools(activeAgent, safeTools);
+    const offeredTools =
+      typeof this.agents.selectToolsForTurn === 'function'
+        ? (
+            await this.agents.selectToolsForTurn({
+              agent: activeAgent,
+              routingMode: isFallbackOrchestrator(activeAgent) ? 'fallback' : 'auto',
+              userMessage: prompt,
+              candidates: safeTools,
+              signal,
+            })
+          ).offeredTools
+        : this.agents.filterTools(activeAgent, safeTools);
     const readToolIds = new Set(offeredTools.filter((t) => t.category === 'read').map((t) => t.id));
     const writeToolIds = new Set(offeredTools.filter((t) => t.category === 'write').map((t) => t.id));
     const toolSpecs: LlmToolSpec[] = offeredTools.map((t) => ({
@@ -94,7 +148,6 @@ export class AutomationWorkflowService {
     ];
 
     const maxSteps = Math.max(activeAgent.maxSteps, 8);
-    const signal = AbortSignal.timeout(WORKFLOW_TIMEOUT_MS);
     const toolsExecuted: string[] = [];
     let finalText = '';
 
@@ -176,11 +229,22 @@ export class AutomationWorkflowService {
           });
           if (outcome.status === 'succeeded') {
             toolsExecuted.push(call.name);
+            const unlocked =
+              call.name === DISCOVER_TOOL_ID
+                ? unlockDiscoveredWorkflowTools(safeById, toolSpecs, readToolIds, writeToolIds, outcome.result)
+                : [];
+            const payload =
+              unlocked.length > 0 &&
+              outcome.result &&
+              typeof outcome.result === 'object' &&
+              !Array.isArray(outcome.result)
+                ? { ...(outcome.result as Record<string, unknown>), unlockedTools: unlocked }
+                : (outcome.result ?? null);
             workingMessages.push({
               role: 'tool',
               toolCallId: call.id,
               name: call.name,
-              content: capToolContent(JSON.stringify(outcome.result ?? null)),
+              content: capToolContent(JSON.stringify(payload)),
             });
           } else {
             workingMessages.push({

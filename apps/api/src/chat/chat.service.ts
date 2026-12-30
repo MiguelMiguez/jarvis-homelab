@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
-import { AgentRegistry, DISCOVER_TOOL_ID } from '../agents/agent-registry.js';
+import { AgentRegistry, DISCOVER_TOOL_ID, isFallbackOrchestrator } from '../agents/agent-registry.js';
 import type { AgentProfile } from '../agents/agent.types.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AiService, GAMING_HOLD_PROVIDER, type AiStreamEvent } from '../ai/ai.service.js';
@@ -795,7 +795,7 @@ export class ChatService {
             allRoleAndLocalityTools,
             agent: firstStageSpec.agent,
             agents: this.agents,
-            routingMode: firstStageSpec.agent.id === 'orchestrator' ? 'fallback' : 'auto',
+            routingMode: isFallbackOrchestrator(firstStageSpec.agent) ? 'fallback' : 'auto',
             userMessage: firstStageSpec.prompt,
             signal,
           })
@@ -1114,7 +1114,7 @@ export class ChatService {
             allRoleAndLocalityTools: ctx.allRoleAndLocalityTools,
             agent: spec.agent,
             agents: this.agents,
-            routingMode: spec.agent.id === 'orchestrator' ? 'fallback' : 'auto',
+            routingMode: isFallbackOrchestrator(spec.agent) ? 'fallback' : 'auto',
             userMessage: spec.prompt,
             signal: ctx.signal,
           });
@@ -1327,6 +1327,10 @@ export class ChatService {
     let forceNoToolsNextStep = false;
     const failedCallCounts = new Map<string, { count: number; code: string }>();
     const mutationRequired = stage.expectedMutations > 0;
+    const allWriteToolIds = new Set(
+      ctx.allRoleAndLocalityTools.filter((t) => t.category === 'write').map((t) => t.id),
+    );
+    const isWriteTool = (toolId: string) => stage.writeToolIds.has(toolId) || allWriteToolIds.has(toolId);
     const collectedTextParts: string[] = [];
 
     const buildStageSummary = (status: PlanStageStatus): string => {
@@ -1688,7 +1692,7 @@ export class ChatService {
           const call = stepCalls[idx]!;
           const key = callKeyOf(call);
 
-          if (hasReadCall && stage.writeToolIds.has(call.name)) {
+          if (hasReadCall && isWriteTool(call.name)) {
             precomputed.set(idx, {
               kind: 'deferred',
               message:
@@ -1908,7 +1912,7 @@ export class ChatService {
               resultPreview,
             };
             ctx.trace.toolCalls.push(traceItem);
-            if (stage.writeToolIds.has(call.name)) {
+            if (isWriteTool(call.name)) {
               succeededWrites.push(traceItem);
               ctx.trace.verifiedMutations += 1;
             } else {
@@ -1963,7 +1967,7 @@ export class ChatService {
               approvalId: resolved.approvalId,
             };
             ctx.trace.toolCalls.push(traceItem);
-            if (stage.writeToolIds.has(call.name)) {
+            if (isWriteTool(call.name)) {
               pendingApprovals.push(traceItem);
             }
             emit({

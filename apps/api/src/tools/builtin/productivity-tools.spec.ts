@@ -1,7 +1,10 @@
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { vi } from 'vitest';
 import type { AuthenticatedUser } from '../../auth/auth.constants.js';
 import { assertValidTool } from '../tool-registry.js';
 import {
+  CreateTaskArgs,
   ProductivityAgendaTool,
   ProductivityCreateNoteTool,
   ProductivityCreateProjectTool,
@@ -15,6 +18,7 @@ import {
   ProductivityUpdateNoteTool,
   ProductivityUpdateProjectTool,
   ProductivityUpdateTaskTool,
+  UpdateTaskArgs,
 } from './productivity-tools.js';
 
 const USER: AuthenticatedUser = {
@@ -99,5 +103,83 @@ describe('PRODUCTIVITY_TOOLS (Stage 5)', () => {
     expect(service.deleteTask).toHaveBeenLastCalledWith(USER, taskId, 'assistant');
     await tools[4]!.execute({ name: 'Improvements Home Lab' } as never, ctx);
     expect(service.deleteProject).toHaveBeenLastCalledWith(USER, projectId, 'assistant');
+  });
+
+  it('normalizes flexible dueAt, Spanish priority aliases, empty optionals and placeholder project names', async () => {
+    const validateArgs = async <T extends object>(cls: new () => T, raw: Record<string, unknown>) => {
+      const instance = plainToInstance(cls, raw);
+      const errors = await validate(instance, { whitelist: true, forbidNonWhitelisted: true, forbidUnknownValues: false });
+      return { instance, errors };
+    };
+
+    const createParsed = await validateArgs(CreateTaskArgs, {
+      title: 'Revisar backups',
+      notes: '   ',
+      priority: 'Alta',
+      dueAt: '2026-12-31 10:00',
+      projectName: 'ninguno',
+    });
+    expect(createParsed.errors).toEqual([]);
+    expect(createParsed.instance.notes).toBeUndefined();
+    expect(createParsed.instance.priority).toBe('high');
+    expect(createParsed.instance.dueAt).toBe('2026-12-31T10:00');
+
+    const emptyDueParsed = await validateArgs(CreateTaskArgs, {
+      title: 'Comprar leche',
+      dueAt: '',
+      projectId: '',
+    });
+    expect(emptyDueParsed.errors).toEqual([]);
+    expect(emptyDueParsed.instance.dueAt).toBeUndefined();
+    expect(emptyDueParsed.instance.projectId).toBeUndefined();
+
+    const updateParsed = await validateArgs(UpdateTaskArgs, {
+      currentTitle: 'Revisar backups',
+      priority: 'urgente',
+      dueAt: '2026-12-31 18:30',
+      notes: '',
+    });
+    expect(updateParsed.errors).toEqual([]);
+    expect(updateParsed.instance.priority).toBe('urgent');
+    expect(updateParsed.instance.dueAt).toBe('2026-12-31T18:30');
+    expect(updateParsed.instance.notes).toBeUndefined();
+
+    const service = {
+      listProjects: vi.fn(async () => []),
+      listTasks: vi.fn(async () => [{ id: '22222222-2222-3333-4444-555555555555', title: 'Revisar backups' }]),
+      createTask: vi.fn(async () => ({ id: 't-1' })),
+      updateTask: vi.fn(async () => ({ id: '22222222-2222-3333-4444-555555555555' })),
+    };
+    const profileService = {
+      getProfile: vi.fn(async () => ({ timezone: 'America/Argentina/Buenos_Aires' })),
+    };
+    const ctx = { user: USER, invocationId: 'inv-2', signal: new AbortController().signal };
+
+    const createTool = new ProductivityCreateTaskTool(service as never, profileService as never);
+    await createTool.execute(createParsed.instance, ctx);
+    expect(service.listProjects).not.toHaveBeenCalled();
+    expect(service.createTask).toHaveBeenCalledWith(
+      USER,
+      {
+        title: 'Revisar backups',
+        notes: undefined,
+        projectId: undefined,
+        priority: 'high',
+        dueAt: '2026-12-31T10:00:00-03:00',
+      },
+      'assistant',
+    );
+
+    const updateTool = new ProductivityUpdateTaskTool(service as never, profileService as never);
+    await updateTool.execute(updateParsed.instance, ctx);
+    expect(service.updateTask).toHaveBeenCalledWith(
+      USER,
+      '22222222-2222-3333-4444-555555555555',
+      {
+        priority: 'urgent',
+        dueAt: '2026-12-31T18:30:00-03:00',
+      },
+      'assistant',
+    );
   });
 });

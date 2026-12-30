@@ -24,6 +24,7 @@ export interface RetrievedToolCandidate<T extends Pick<ToolDefinition, 'id' | 'd
 
 export interface RetrieveToolsOptions {
   limit?: number;
+  skipCap?: boolean;
   domain?: string;
   minScore?: number;
   signal?: AbortSignal;
@@ -57,7 +58,8 @@ const PREFIX_SYNONYMS: ReadonlyArray<[prefix: string, terms: string]> = [
   ['drive.', 'google drive gdrive nube archivos carpeta carpetas documento documentos sheets docs mi unidad pdf'],
   ['productivity.', 'proyecto proyectos tarea tareas subtarea kanban tablero nota notas agenda mi dia pendientes trabajo organizar'],
   ['automation.', 'automatizacion automatizaciones rutina rutinas programada programar cron horario silencioso recurrente diario semanal'],
-  ['home.', 'domotica casa hogar home assistant luz luces lampara iluminar iluminacion oscuro comedor living cuarto habitacion enchufe aire clima ventilador termostato escena script tele tv samsung calendario evento reunion'],
+  ['home.calendar_', 'calendario google calendar evento eventos reunion agenda fecha'],
+  ['home.', 'domotica casa hogar home assistant luz luces lampara iluminar iluminacion oscuro comedor living cuarto habitacion enchufe aire clima ventilador termostato escena script tele tv samsung'],
   ['media.', 'multimedia pelicula peliculas serie series capitulo episodio temporada jellyfin radarr sonarr descarga descargar descargando torrent bajar bajando avance progreso cola cancelar tv reproducir'],
   ['spotify.', 'spotify musica cancion canciones album artista playlist tema escuchar reproducir pausa volumen dispositivos parlante'],
   ['gaming.', 'gaming juego juegos jugar steam pcsx2 modo juego emulador hdmi'],
@@ -71,6 +73,20 @@ const TOOL_SYNONYMS: Readonly<Record<string, string>> = {
   'home.call_service': 'iluminar encender prender apagar regular dimmer brillo luz luces lampara dispositivo comedor living cuarto',
   'media.status': 'cuanto falta progreso avance torrent bajar bajando descargando cola estado descargas',
   'productivity.agenda': 'compromisos semana hoy manana calendario eventos agenda pendientes organizar plan',
+  'productivity.create_task':
+    'crear nueva agregar agregame anadir anotar anotame tarea tareas subtarea pendiente pendientes to-do todo backlog tablero kanban hacer',
+  'productivity.list_tasks':
+    'listar ver mostrar consultar buscar tareas pendientes hechas abiertas backlog tablero kanban',
+  'productivity.update_task':
+    'editar modificar actualizar cambiar completar terminar marcar hecha estado prioridad vencimiento tarea',
+  'productivity.delete_task': 'eliminar borrar quitar sacar suprimir tarea',
+  'productivity.create_project': 'crear nuevo agregar proyecto proyectos iniciativa',
+  'productivity.list_projects': 'listar ver mostrar proyectos disponibles existentes',
+  'productivity.create_note': 'crear nueva guardar anotar nota notas apunte apuntes markdown',
+  'productivity.list_notes': 'listar ver buscar notas apuntes',
+  'automation.create': 'crear nueva programar configurar automatizacion rutina cron diario semanal',
+  'reminder.create': 'crear nuevo recordar recordame acordame avisame alarma recordatorio',
+  'memory.remember': 'recordar memorizar guardar dato preferencia hecho memoria recuerdo',
   'github.list_workflow_runs': 'ci actions workflow run pipeline build fallo',
   'drive.search': 'archivo pdf documento factura nube carpeta buscar',
   'homelab.metrics_history': 'rendimiento historico historial cpu ram disco gpu temperatura',
@@ -135,9 +151,21 @@ function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
   return Math.max(0, Math.min(1, raw));
 }
 
+const ENTITY_INTENT_BOOSTS: ReadonlyArray<{ pattern: RegExp; toolToken: string }> = [
+  { pattern: /\b(?:tarea|tareas|subtarea|subtareas|to-do|todo|un pendiente|nuevo pendiente|en pendientes|backlog)\b/, toolToken: 'task' },
+  { pattern: /\b(?:proyecto|proyectos)\b/, toolToken: 'project' },
+  { pattern: /\b(?:nota|notas|apunte|apuntes)\b/, toolToken: 'note' },
+  { pattern: /\b(?:recordatorio|recordatorios|recordadorio|recordadorios|alarma|alarmas)\b/, toolToken: 'reminder.' },
+  { pattern: /\b(?:automatizacion|automatizaciones|rutina|rutinas)\b/, toolToken: 'automation.' },
+  { pattern: /\b(?:calendario|evento|eventos|reunion|reuniones)\b/, toolToken: 'calendar' },
+];
+
+const CREATE_ACTION_RE = /\b(?:crea|creame|crear|agrega|agregame|agregale|agregar|anade|anadir|nueva|nuevo|anota|anotame)\b/;
+
 function synonymsForTool(toolId: string): string {
   const parts: string[] = [];
   for (const [prefix, terms] of PREFIX_SYNONYMS) {
+    if (prefix === 'home.' && toolId.startsWith('home.calendar_')) continue;
     if (toolId.startsWith(prefix)) parts.push(terms);
   }
   const specific = TOOL_SYNONYMS[toolId];
@@ -218,13 +246,17 @@ export class SemanticToolRetriever {
     candidates: readonly T[],
     options: RetrieveToolsOptions = {},
   ): Promise<RetrievedToolCandidate<T>[]> {
-    const limit = Math.max(1, Math.min(MAX_TOTAL_STAGE_TOOLS, options.limit ?? DEFAULT_OFFERED_TOOL_CAP));
+    const limit = options.skipCap
+      ? Math.max(1, candidates.length)
+      : Math.max(1, Math.min(MAX_TOTAL_STAGE_TOOLS, options.limit ?? DEFAULT_OFFERED_TOOL_CAP));
     const minScore = options.minScore ?? 0;
     const domainFilter = options.domain ? normalizeText(options.domain).replace(/\.+$/, '') : undefined;
 
-    const pool = domainFilter
+    const domainFiltered = domainFilter
       ? candidates.filter((t) => normalizeText(t.id).startsWith(`${domainFilter}.`) || normalizeText(t.id) === domainFilter)
       : [...candidates];
+    // Fall back to the full permitted pool when a model guesses a non-prefix domain name (e.g. "tareas" / "task").
+    const pool = domainFiltered.length > 0 ? domainFiltered : [...candidates];
     if (pool.length === 0) return [];
 
     const trimmedQuery = query.trim();
@@ -374,10 +406,19 @@ export class SemanticToolRetriever {
     }
 
     const maxBm25 = Math.max(...rawBm25, 0);
+    const wantsCreate = CREATE_ACTION_RE.test(queryNorm);
+    const activeEntityTokens = ENTITY_INTENT_BOOSTS.filter((b) => b.pattern.test(queryNorm)).map((b) => b.toolToken);
     return docs.map((_, i) => {
+      const idNorm = normalizeText(pool[i]!.id);
       const normBm25 = maxBm25 > 0 ? rawBm25[i]! / maxBm25 : 0;
       const tri = trigramScores[i]!;
-      const boost = exactIdBoosts[i]!;
+      let boost = exactIdBoosts[i]!;
+      for (const token of activeEntityTokens) {
+        if (idNorm.includes(token)) boost += 0.22;
+      }
+      if (wantsCreate && (idNorm.includes('.create_') || idNorm.endsWith('.create'))) {
+        boost += 0.18;
+      }
       return Math.min(1, 0.72 * normBm25 + 0.28 * Math.min(1, tri * 2.5) + boost);
     });
   }
