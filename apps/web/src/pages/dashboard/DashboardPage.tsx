@@ -89,12 +89,12 @@ export const DashboardPage = () => {
 
         <HostSection host={data.host} />
 
-        <div className="dashboard-page__grid">
+        <div className="dashboard-page__grid dashboard-page__grid--trio">
           <DisksSection disks={data.disks} />
           <ServicesSection database={data.database} backups={data.backups} />
         </div>
 
-        <div className="dashboard-page__grid dashboard-page__grid--wide">
+        <div className="dashboard-page__grid">
           <GpuSection gpu={data.gpu} />
           <TemperaturesSection temperatures={data.temperatures} />
         </div>
@@ -107,7 +107,7 @@ export const DashboardPage = () => {
 
         <ContainersSection containers={data.containers} canViewLogs={isAdmin} />
 
-        <div className="dashboard-page__grid dashboard-page__grid--wide">
+        <div className="dashboard-page__grid">
           <OllamaSection ollama={data.ollama} />
           {isAdmin && <AdguardSection />}
         </div>

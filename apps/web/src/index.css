@@ -186,6 +186,13 @@
   --chart-grid-min-column: 26rem;
   --chart-area-opacity: 0.18;
   --dashboard-section-min-column: 20rem;
+  /* Dashboard column system (fixed counts so rows always fill; overridden per breakpoint below). */
+  --dashboard-grid-columns: 4;
+  --dashboard-trio-columns: 3;
+  --dashboard-pair-columns: 2;
+  /* Span for a trailing card that would otherwise leave empty cells in its row. */
+  --dashboard-host-fill-span: span 2;
+  --dashboard-trio-fill-span: auto;
 
   /* Responsive behaviour switches (overridden in the media queries below) */
   --sidebar-position: sticky;
@@ -373,9 +380,19 @@
 /* -------------------------------------------------------------------------
    Responsive token overrides (keep in sync with --breakpoint-*)
    ------------------------------------------------------------------------- */
+@media (max-width: 80rem) {
+  /* --breakpoint-lg: content area too narrow for 4 dashboard columns next to the sidebar */
+  :root {
+    --dashboard-grid-columns: 2;
+    --dashboard-host-fill-span: 1 / -1;
+  }
+}
+
 @media (max-width: 64rem) {
   /* --breakpoint-md: sidebar becomes an off-canvas drawer */
   :root {
+    --dashboard-trio-columns: 2;
+    --dashboard-trio-fill-span: 1 / -1;
     --sidebar-position: fixed;
     --sidebar-closed-offset: -100%;
     --sidebar-closed-visibility: hidden;
@@ -404,6 +421,11 @@
     /* Single-column section grids: a rem minimum wider than the viewport would push the page sideways. */
     --chart-grid-min-column: 100%;
     --dashboard-section-min-column: 100%;
+    --dashboard-grid-columns: 1;
+    --dashboard-trio-columns: 1;
+    --dashboard-pair-columns: 1;
+    --dashboard-host-fill-span: auto;
+    --dashboard-trio-fill-span: auto;
     --form-field-width-sm: 100%;
     --form-field-width-md: 100%;
     --toast-width: calc(100vw - 2 * var(--spacing-md));

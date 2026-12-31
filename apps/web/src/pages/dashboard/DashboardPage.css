@@ -20,11 +20,19 @@
   gap: var(--spacing-sm);
 }
 
+/* Summary and host share the same column track so their cards line up across rows. */
 .dashboard-page__host,
 .dashboard-page__summary {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(var(--stat-grid-min-column), 1fr));
+  grid-template-columns: repeat(var(--dashboard-grid-columns), minmax(0, 1fr));
+  align-items: stretch;
   gap: var(--spacing-md);
+}
+
+/* The sr-only <h2> is the first child (absolutely positioned, takes no cell), so an even
+   last child means an odd card count (e.g. 7 without CPU usage): stretch it to close the row. */
+.dashboard-page__host > :last-child:nth-child(even) {
+  grid-column: var(--dashboard-host-fill-span);
 }
 
 .dashboard-page__stack {
@@ -65,15 +73,29 @@
   flex-shrink: 0;
 }
 
+/* Paired section grids: cards in a row stretch to the same height. */
 .dashboard-page__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(var(--dashboard-section-min-column), 100%), 1fr));
+  grid-template-columns: repeat(var(--dashboard-pair-columns), minmax(0, 1fr));
+  align-items: stretch;
   gap: var(--spacing-md);
-  align-items: start;
 }
 
-.dashboard-page__grid--wide {
-  grid-template-columns: repeat(auto-fit, minmax(min(var(--chart-grid-min-column), 100%), 1fr));
+.dashboard-page__grid > * {
+  height: 100%;
+}
+
+/* A lone card (e.g. Ollama without the admin-only AdGuard) takes the whole row. */
+.dashboard-page__grid > :only-child {
+  grid-column: 1 / -1;
+}
+
+.dashboard-page__grid--trio {
+  grid-template-columns: repeat(var(--dashboard-trio-columns), minmax(0, 1fr));
+}
+
+.dashboard-page__grid--trio > :last-child:nth-child(odd) {
+  grid-column: var(--dashboard-trio-fill-span);
 }
 
 .dashboard-page__disks {
